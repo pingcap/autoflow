@@ -1,3 +1,4 @@
+from fastapi import HTTPException
 import logging
 import dspy
 
@@ -111,7 +112,9 @@ class ChatEngineConfig(BaseModel):
         )
 
     @classmethod
-    def load_from_db(cls, session: Session, engine_name: str) -> "ChatEngineConfig":
+    def load_from_db(
+        cls, session: Session, engine_name: str, *, need_public: bool = False
+    ) -> "ChatEngineConfig":
         if not engine_name or engine_name == "default":
             db_chat_engine = chat_engine_repo.get_default_engine(session)
         else:
@@ -123,6 +126,18 @@ class ChatEngineConfig(BaseModel):
             )
             db_chat_engine = chat_engine_repo.get_default_engine(session)
 
+        return cls.from_engine(db_chat_engine, need_public=need_public)
+
+    @classmethod
+    def from_engine(
+        cls, db_chat_engine: DBChatEngine | None, *, need_public: bool
+    ) -> "ChatEngineConfig":
+        if (
+            not db_chat_engine
+            or db_chat_engine.deleted_at
+            or (need_public and not db_chat_engine.is_public)
+        ):
+            raise HTTPException(status_code=404, detail="Chat engine not found")
         obj = cls.model_validate(db_chat_engine.engine_options)
         obj._db_chat_engine = db_chat_engine
         obj._db_llm = db_chat_engine.llm

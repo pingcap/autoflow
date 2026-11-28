@@ -171,7 +171,7 @@ def get_chat_subgraph(session: SessionDep, user: OptionalUserDep, chat_message_i
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
             )
 
-        result = get_chat_message_subgraph(session, chat_message)
+        result = get_chat_message_subgraph(session, chat_message, user)
         return result.model_dump(exclude_none=True)
     except HTTPException as e:
         raise e
@@ -192,7 +192,7 @@ def get_recommended_questions(
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
             )
 
-        return get_chat_message_recommend_questions(session, chat_message)
+        return get_chat_message_recommend_questions(session, chat_message, user)
     except HTTPException as e:
         raise e
     except Exception as e:
@@ -214,7 +214,7 @@ def refresh_recommended_questions(
 
         remove_chat_message_recommend_questions(session, chat_message_id)
 
-        return get_chat_message_recommend_questions(session, chat_message)
+        return get_chat_message_recommend_questions(session, chat_message, user)
     except HTTPException as e:
         raise e
     except Exception as e:

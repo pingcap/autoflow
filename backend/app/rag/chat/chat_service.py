@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import text, delete
 from sqlmodel import Session, select, func
 
+from app.auth.chat_engines import can_use_private_engines
 from app.api.routes.models import (
     RequiredConfigStatus,
     OptionalConfigStatus,
@@ -92,11 +93,18 @@ def get_final_chat_result(
 
 
 def user_can_view_chat(chat: DBChat, user: Optional[User]) -> bool:
-    # Anonymous or public chat can be accessed by anyone
-    # Non-anonymous chat can be accessed by owner or superuser
-    if not chat.user_id or chat.visibility == ChatVisibility.PUBLIC:
+    if can_use_private_engines(user):
         return True
-    return user is not None and (user.is_superuser or chat.user_id == user.id)
+    return bool(
+        not chat.deleted_at
+        and chat.engine
+        and not chat.engine.deleted_at
+        and chat.engine.is_public
+        and (
+            chat.visibility == ChatVisibility.PUBLIC
+            or (user and chat.user_id == user.id)
+        )
+    )
 
 
 def user_can_edit_chat(chat: DBChat, user: Optional[User]) -> bool:
@@ -174,11 +182,12 @@ def get_graph_data_from_chat_message(
 
 
 def get_chat_message_subgraph(
-    db_session: Session, chat_message: DBChatMessage
+    db_session: Session, chat_message: DBChatMessage, user: User | None = None
 ) -> KnowledgeGraphRetrievalResult:
     chat_engine: ChatEngine = chat_message.chat.engine
-    engine_name = chat_engine.name
-    engine_config = ChatEngineConfig.load_from_db(db_session, chat_engine.name)
+    engine_config = ChatEngineConfig.from_engine(
+        chat_engine, need_public=not can_use_private_engines(user)
+    )
 
     # Try to get subgraph from `chat_message.graph_data`.
     try:
@@ -196,7 +205,7 @@ def get_chat_message_subgraph(
     # Notice: it use current chat engine config, not the snapshot stored in chat_message.
     retriever = RetrieveFlow(
         db_session=db_session,
-        engine_name=engine_name,
+        engine_name=chat_engine.name,
         engine_config=engine_config,
     )
     knowledge_graph, _ = retriever.search_knowledge_graph(chat_message.content)
@@ -268,9 +277,11 @@ def remove_chat_message_recommend_questions(
 def get_chat_message_recommend_questions(
     db_session: Session,
     chat_message: DBChatMessage,
-    engine_name: str = "default",
+    user: User | None = None,
 ) -> List[str]:
-    chat_engine_config = ChatEngineConfig.load_from_db(db_session, engine_name)
+    chat_engine_config = ChatEngineConfig.from_engine(
+        chat_message.chat.engine, need_public=not can_use_private_engines(user)
+    )
     llm = chat_engine_config.get_llama_llm(db_session)
 
     statement = (

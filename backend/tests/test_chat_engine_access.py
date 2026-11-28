@@ -1,0 +1,173 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from llama_index.core.base.llms.types import ChatMessage
+
+from app.models import ChatVisibility
+from app.rag.chat import chat_flow, chat_service, config
+from app.rag.chat.config import ChatEngineConfig
+
+
+def engine(public=True):
+    return SimpleNamespace(
+        id=1,
+        name="fixture",
+        is_public=public,
+        deleted_at=None,
+        engine_options={},
+        llm=None,
+        fast_llm=None,
+        reranker=None,
+    )
+
+
+def account(staff=False):
+    return SimpleNamespace(
+        id=uuid4(), is_verified=True, is_active=True, is_superuser=staff
+    )
+
+
+@pytest.mark.parametrize("name", ["default", "fixture"])
+def test_public_resolution_checks_named_and_default_engines(monkeypatch, name):
+    selected = engine()
+    monkeypatch.setattr(
+        config.chat_engine_repo, "get_default_engine", lambda _: selected
+    )
+    monkeypatch.setattr(
+        config.chat_engine_repo, "get_engine_by_name", lambda _, name: selected
+    )
+    assert (
+        ChatEngineConfig.load_from_db(None, name, need_public=True).get_db_chat_engine()
+        is selected
+    )
+    selected.is_public = False
+    with pytest.raises(HTTPException) as exc:
+        ChatEngineConfig.load_from_db(None, name, need_public=True)
+    assert exc.value.status_code == 404
+
+
+@pytest.mark.parametrize("new", [True, False])
+@pytest.mark.parametrize(
+    "visitor,staff_job,allowed",
+    [
+        (None, False, False),
+        (account(), False, False),
+        (account(True), False, True),
+        (None, True, True),
+    ],
+)
+def test_execution_authorizes_before_history_or_creation(
+    monkeypatch, new, visitor, staff_job, allowed
+):
+    selected = engine(False)
+    monkeypatch.setattr(
+        config.chat_engine_repo, "get_engine_by_name", lambda _, name: selected
+    )
+    monkeypatch.setattr(
+        chat_flow.chat_repo, "get", lambda *_: SimpleNamespace(engine=selected)
+    )
+
+    class ReachedConversation(Exception):
+        pass
+
+    conversation = Mock(side_effect=ReachedConversation)
+    monkeypatch.setattr(chat_flow.chat_repo, "get_messages", conversation)
+    monkeypatch.setattr(chat_flow.chat_repo, "create", conversation)
+    with pytest.raises(ReachedConversation if allowed else HTTPException) as exc:
+        chat_flow.ChatFlow(
+            db_session=None,
+            user=visitor,
+            browser_id="fixture",
+            origin="fixture",
+            chat_messages=[ChatMessage(role="user", content="Hello")],
+            engine_name=selected.name,
+            chat_id=None if new else uuid4(),
+            trusted_evaluation=staff_job,
+        )
+    assert conversation.called == allowed
+    if not allowed:
+        assert exc.value.status_code == 404
+
+
+def test_retired_engine_never_falls_back_on_continuation(monkeypatch):
+    original = engine()
+    original.deleted_at = "2025-01-01"
+    monkeypatch.setattr(
+        chat_flow.chat_repo, "get", lambda *_: SimpleNamespace(engine=original)
+    )
+    fallback = Mock()
+    monkeypatch.setattr(ChatEngineConfig, "load_from_db", fallback)
+    with pytest.raises(HTTPException) as exc:
+        chat_flow.ChatFlow(
+            db_session=None,
+            user=account(True),
+            browser_id="fixture",
+            origin="fixture",
+            chat_messages=[ChatMessage(role="user", content="Continue")],
+            engine_name="default",
+            chat_id=uuid4(),
+        )
+    assert exc.value.status_code == 404
+    fallback.assert_not_called()
+
+
+def test_public_share_tracks_live_engine_visibility():
+    selected = engine()
+    owner = account()
+    chat = SimpleNamespace(
+        engine=selected,
+        deleted_at=None,
+        visibility=ChatVisibility.PUBLIC,
+        user_id=owner.id,
+    )
+    assert chat_service.user_can_view_chat(chat, None)
+    selected.is_public = False
+    assert not chat_service.user_can_view_chat(chat, None)
+    assert not chat_service.user_can_view_chat(chat, owner)
+    assert chat_service.user_can_view_chat(chat, account(True))
+
+
+def test_chat_list_returns_only_visible_conversations(monkeypatch):
+    from importlib import import_module
+    from sqlmodel import Session, create_engine
+    from app.models import Chat, ChatFilters
+    from app.repositories import chat_repo
+
+    db = create_engine("sqlite://")
+    visitor = account()
+    ids = [uuid4() for _ in range(5)]
+    with db.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE chat_engines(id integer, deleted_at text, is_public integer)"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE chats(id text, user_id text, engine_id integer, browser_id text, visibility integer, deleted_at text, created_at text)"
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO chat_engines VALUES (1, NULL, 1), (2, NULL, 0)"
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO chats VALUES (?, ?, ?, 'browser', ?, NULL, NULL)",
+            [
+                (ids[0].hex, visitor.id.hex, 1, 0),
+                (ids[1].hex, None, 1, 1),
+                (ids[2].hex, visitor.id.hex, 2, 0),
+                (ids[3].hex, uuid4().hex, 1, 0),
+                (ids[4].hex, None, 1, 0),
+            ],
+        )
+
+    def visible_ids(session, query, params):
+        return set(session.execute(query.with_only_columns(Chat.id)).scalars())
+
+    monkeypatch.setattr(import_module("app.repositories.chat"), "paginate", visible_ids)
+    with Session(db) as session:
+        assert chat_repo.paginate(session, visitor, "browser", ChatFilters()) == {
+            ids[0],
+            ids[1],
+        }
+        assert chat_repo.paginate(session, None, "browser", ChatFilters()) == {ids[1]}
+    db.dispose()

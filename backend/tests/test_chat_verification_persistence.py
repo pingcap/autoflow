@@ -1,5 +1,4 @@
 from contextlib import nullcontext
-from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -9,6 +8,7 @@ from sqlmodel import Session, create_engine
 
 from app.models import Chat, ChatMessage
 from app.rag.chat import chat_flow
+from app.rag.chat.config import ChatEngineConfig
 
 
 @pytest.mark.parametrize(
@@ -38,9 +38,8 @@ def test_completed_answer_is_saved_when_verification_is_optional(
     monkeypatch.setattr(chat_flow.requests, "post", provider)
 
     flow = chat_flow.ChatFlow.__new__(chat_flow.ChatFlow)
-    flow.engine_config = SimpleNamespace(
+    flow.engine_config = ChatEngineConfig(
         post_verification_url=None if outcome == "disabled" else verifier_url,
-        post_verification_token=None,
     )
     flow._trace_manager = Mock()
     flow._trace_manager.span.return_value = nullcontext(Mock())

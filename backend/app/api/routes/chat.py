@@ -1,3 +1,4 @@
+from app.security.audit import data_read
 from app.auth.chat_access import user_can_use_engine
 from app.utils.public_chat import chat_hides_sources, public_chat_message
 import logging
@@ -134,6 +135,7 @@ def chats(
 
 
 @router.get("/chats")
+@data_read
 def list_chats(
     request: Request,
     session: SessionDep,
@@ -146,6 +148,7 @@ def list_chats(
 
 
 @router.get("/chats/{chat_id}")
+@data_read
 def get_chat(
     request: Request, session: SessionDep, user: OptionalUserDep, chat_id: UUID
 ):
@@ -211,6 +214,7 @@ def delete_chat(
     "/chat-messages/{chat_message_id}/subgraph",
     response_model=KnowledgeGraphRetrievalResult,
 )
+@data_read
 def get_chat_subgraph(
     request: Request, session: SessionDep, user: OptionalUserDep, chat_message_id: int
 ):
@@ -236,6 +240,7 @@ def get_chat_subgraph(
 
 
 @router.get("/chat-messages/{chat_message_id}/recommended-questions")
+@data_read
 def get_recommended_questions(
     request: Request, session: SessionDep, user: OptionalUserDep, chat_message_id: int
 ) -> List[str]:

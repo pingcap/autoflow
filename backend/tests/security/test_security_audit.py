@@ -18,6 +18,7 @@ from app.security.audit import (
     SecurityEventFormatter,
     audit_context,
     bind_actor,
+    data_read,
     install_audit_hooks,
     security_logger,
 )
@@ -311,7 +312,7 @@ def test_synopsis_and_kb_scoped_audit_commit_together(database, monkeypatch):
 
 
 def test_security_events_use_route_templates_and_server_request_ids_without_credentials():
-    from fastapi import FastAPI, HTTPException
+    from fastapi import APIRouter, FastAPI, HTTPException
     from fastapi.testclient import TestClient
 
     records = []
@@ -320,9 +321,13 @@ def test_security_events_use_route_templates_and_server_request_ids_without_cred
     security_logger.addHandler(handler)
     app = FastAPI()
 
-    @app.post("/api/v1/auth/login")
+    auth_router = APIRouter()
+
+    @auth_router.post("/login", name="auth:database.login")
     def login():
         raise HTTPException(400, "invalid login")
+
+    app.include_router(auth_router, prefix="/api/v1/auth")
 
     @app.put("/api/v1/admin/objects/{identifier}")
     def update(identifier):
@@ -360,6 +365,71 @@ def test_security_events_use_route_templates_and_server_request_ids_without_cred
         assert updated.headers["x-request-id"] == rows[1]["request_id"]
         assert "canary" not in "".join(encoded) and "forged" not in "".join(encoded)
         assert audit_context.get() is None
+    finally:
+        security_logger.removeHandler(handler)
+
+
+def test_data_reads_record_actor_and_opaque_targets_without_request_values():
+    from fastapi import APIRouter, FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    router = APIRouter()
+    actor = SimpleNamespace(id=uuid4(), is_superuser=False)
+    records = []
+    handler = logging.Handler()
+    handler.emit = records.append
+
+    @router.get("/documents/{doc_id}")
+    @data_read
+    def document(doc_id: str):
+        return "document-content"
+
+    @app.get("/personal/{doc_id}")
+    def private_read(doc_id: str):
+        bind_actor(actor)
+        return "document-content"
+
+    @router.post("/retrieve/{kb_id}")
+    @data_read
+    def retrieve(kb_id: str):
+        bind_actor(actor)
+        return []
+
+    @app.get("/documents/{doc_id}/missing", tags=["documents"])
+    def missing(doc_id: str):
+        raise HTTPException(404)
+
+    @app.get("/health")
+    def health():
+        return {}
+
+    app.include_router(router, prefix="/v1")
+    app.add_middleware(AuditMiddleware)
+    security_logger.addHandler(handler)
+    try:
+        with TestClient(app) as client:
+            public = client.get("/v1/documents/target-canary?query=query-canary")
+            private = client.get("/personal/target-canary")
+            search = client.post(
+                "/v1/retrieve/target-canary", json={"query": "body-canary"}
+            )
+            assert [public.status_code, private.status_code, search.status_code] == [
+                200
+            ] * 3
+            assert client.get("/documents/target-canary/missing").status_code == 404
+            assert client.get("/health").status_code == 200
+        encoded = [SecurityEventFormatter().format(record) for record in records]
+        rows = [json.loads(row) for row in encoded]
+        assert [row["event"] for row in rows] == ["data_read"] * 3
+        assert [row["actor_type"] for row in rows] == ["anonymous", "user", "user"]
+        assert rows[1]["actor_id"] == rows[2]["actor_id"] == str(actor.id)
+        assert rows[0]["request_id"] == public.headers["x-request-id"]
+        assert rows[0]["target_tags"]["doc_id"] == rows[1]["target_tags"]["doc_id"]
+        assert rows[2]["target_tags"]["kb_id"] != rows[0]["target_tags"]["doc_id"]
+        assert "canary" not in "".join(encoded) and "document-content" not in "".join(
+            encoded
+        )
     finally:
         security_logger.removeHandler(handler)
 

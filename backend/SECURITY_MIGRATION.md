@@ -540,6 +540,15 @@ privileged HTTP request outcomes. Request logs describe the HTTP outcome; the
 database rows identify committed mutations. Events use route templates, omit
 queries/bodies/cookies/credential values and HMAC the source address. Each response
 gets a fresh `X-Request-ID`, overriding untrusted inbound correlation values.
+
+The `data_read` event records successful authenticated GET and HEAD requests,
+chat reads, document downloads and the POST endpoints that retrieve stored
+chunks or graph data. It records the response status, including 304. Matched
+resource IDs appear as keyed tags. Events can correlate reads of the same ID
+field until the deployment rotates its key. Streamed downloads record the
+response status when serving begins. The response body and search terms stay
+out of the event.
+
 Collect this stream and the audit table in the deployment's restricted logging
 system, configure retention/alerts for authentication failures and privilege
 denials, and validate actual collector ingestion during rollout.

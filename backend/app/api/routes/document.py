@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func
 from sqlmodel import select
 
+from app.security.audit import data_read
 from app.api.deps import SessionDep, OptionalUserDep
 from app.auth.chat_access import user_can_view_chat, user_can_use_engine
 from app.models import ChatMessage
@@ -19,6 +20,7 @@ router = APIRouter()
 
 
 @router.get("/documents/{doc_id}/download")
+@data_read
 def download_file(
     request: Request,
     doc_id: int,

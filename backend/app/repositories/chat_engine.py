@@ -8,7 +8,10 @@ from fastapi_pagination import Params, Page
 from fastapi_pagination.ext.sqlmodel import paginate
 from sqlalchemy.orm.attributes import flag_modified
 
-from app.models.chat_engine import ChatEngine, ChatEngineUpdate
+from fastapi import HTTPException
+from pydantic import ValidationError
+from app.models.chat_engine import ChatEngine, ChatEngineUpdate, KnowledgeBaseOption
+from app.repositories.knowledge_base import knowledge_base_repo
 from app.repositories.base_repo import BaseRepo
 
 
@@ -70,7 +73,19 @@ class ChatEngineRepo(BaseRepo):
             )
         ).first()
 
+    def lock_linked_knowledge_bases(self, session: Session, options: dict | None):
+        if not options or options.get("knowledge_base") is None:
+            return
+        try:
+            links = KnowledgeBaseOption.model_validate(options["knowledge_base"])
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=422, detail="Invalid knowledge base links"
+            ) from exc
+        knowledge_base_repo.lock_active_ids(session, links.ids())
+
     def create(self, session: Session, obj: ChatEngine):
+        self.lock_linked_knowledge_bases(session, obj.engine_options)
         if obj.is_default:
             session.exec(
                 update(ChatEngine)
@@ -88,6 +103,7 @@ class ChatEngineRepo(BaseRepo):
         chat_engine: ChatEngine,
         chat_engine_update: ChatEngineUpdate,
     ) -> ChatEngine:
+        self.lock_linked_knowledge_bases(session, chat_engine_update.engine_options)
         set_default = chat_engine_update.is_default
         for field, value in chat_engine_update.model_dump(exclude_unset=True).items():
             setattr(chat_engine, field, value)

@@ -2,7 +2,8 @@ import logging
 import dspy
 
 from typing import Optional, List
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
+from app.models.chat_engine import KnowledgeBaseOption
 from sqlmodel import Session
 
 from llama_index.core.postprocessor.types import BaseNodePostprocessor
@@ -60,17 +61,6 @@ class ExternalChatEngine(BaseModel):
     stream_chat_api_url: str = None
 
 
-class LinkedKnowledgeBase(BaseModel):
-    id: int
-
-
-class KnowledgeBaseOption(BaseModel):
-    linked_knowledge_base: LinkedKnowledgeBase = None
-    linked_knowledge_bases: Optional[List[LinkedKnowledgeBase]] = Field(
-        default_factory=list
-    )
-
-
 class ChatEngineConfig(BaseModel):
     external_engine_config: Optional[ExternalChatEngine] = None
 
@@ -106,9 +96,8 @@ class ChatEngineConfig(BaseModel):
     def get_linked_knowledge_base(self, session: Session) -> KnowledgeBase | None:
         if not self.knowledge_base:
             return None
-        return knowledge_base_repo.must_get(
-            session, self.knowledge_base.linked_knowledge_base.id
-        )
+        ids = self.knowledge_base.ids()
+        return knowledge_base_repo.must_get(session, ids[0]) if ids else None
 
     @classmethod
     def load_from_db(cls, session: Session, engine_name: str) -> "ChatEngineConfig":
@@ -180,18 +169,7 @@ class ChatEngineConfig(BaseModel):
     def get_knowledge_bases(self, db_session: Session) -> List[KnowledgeBase]:
         if not self.knowledge_base:
             return []
-        kb_config: KnowledgeBaseOption = self.knowledge_base
-        linked_knowledge_base_ids = []
-        if len(kb_config.linked_knowledge_bases) == 0:
-            linked_knowledge_base_ids.append(kb_config.linked_knowledge_base.id)
-        else:
-            linked_knowledge_base_ids.extend(
-                [kb.id for kb in kb_config.linked_knowledge_bases]
-            )
-        knowledge_bases = knowledge_base_repo.get_by_ids(
-            db_session, knowledge_base_ids=linked_knowledge_base_ids
-        )
-        return knowledge_bases
+        return knowledge_base_repo.get_by_ids(db_session, self.knowledge_base.ids())
 
     def screenshot(self) -> dict:
         return self.model_dump(

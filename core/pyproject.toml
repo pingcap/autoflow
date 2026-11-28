@@ -12,7 +12,7 @@ requires-python = ">=3.10"
 # Dependencies
 
 dependencies = [
-    "litellm>=1.77.5",
+    "litellm>=1.108.3",
     "llama-index-core>=0.13.0",
     "llama-index-llms-litellm>=0.6.0",
     "llama-index-readers-file>=0.5.6",

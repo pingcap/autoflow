@@ -2,7 +2,7 @@ import logging
 from typing import List
 import json
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from fastapi.encoders import jsonable_encoder
 
@@ -14,6 +14,7 @@ from app.api.admin_routes.knowledge_base.graph.models import (
     GraphSearchRequest,
 )
 from app.api.deps import SessionDep
+from app.auth.users import current_superuser
 from app.exceptions import KBNotFound, InternalServerError
 from app.models import (
     EntityPublic,
@@ -31,7 +32,7 @@ from app.rag.retrievers.knowledge_graph.simple_retriever import (
 )
 from app.repositories import knowledge_base_repo
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(current_superuser)])
 logger = logging.getLogger(__name__)
 
 

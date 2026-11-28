@@ -49,6 +49,8 @@ services:
         max-file: "6"
 
   background:
+    environment:
+      SECRET_KEY: ${E2E_BACKEND_SECRET_KEY:-}
     image: tidbai/backend:${E2E_DOCKER_TAG_BACKEND}
     platform: ${E2E_DOCKER_PLATFORM}
     restart: always
@@ -58,8 +60,6 @@ services:
       - "5555:5555"
     env_file:
       - .env.backend
-    environment:
-      SECRET_KEY: ${E2E_BACKEND_SECRET_KEY:-}
     command: /usr/bin/supervisord
     volumes:
       - ${E2E_DATA_STORAGE_DIR:-.data/storage}:/shared/data

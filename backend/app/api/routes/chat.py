@@ -13,6 +13,7 @@ from fastapi_pagination import Params, Page
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 
 from app.api.deps import SessionDep, OptionalUserDep, CurrentUserDep
+from app.rag.chat.source_visibility import chat_sources_visible, message_for_reader
 from app.rag.chat.chat_flow import ChatFlow
 from app.rag.retrievers.knowledge_graph.schema import KnowledgeGraphRetrievalResult
 from app.repositories import chat_repo
@@ -114,9 +115,13 @@ def get_chat(session: SessionDep, user: OptionalUserDep, chat_id: UUID):
     if not user_can_view_chat(chat, user):
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Access denied")
 
+    show_sources = chat_sources_visible(chat)
     return {
         "chat": chat,
-        "messages": chat_repo.get_messages(session, chat),
+        "messages": [
+            message_for_reader(m, show_sources)
+            for m in chat_repo.get_messages(session, chat)
+        ],
     }
 
 

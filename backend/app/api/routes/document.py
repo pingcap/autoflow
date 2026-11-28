@@ -1,4 +1,3 @@
-import json
 import os
 from functools import partial
 from urllib.parse import quote
@@ -6,27 +5,15 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import TypeAdapter
 from sqlalchemy import func, or_
 from sqlmodel import select
 
 from app.api.deps import OptionalUserDep, SessionDep
+from app.rag.chat.source_visibility import sources_visible
 from app.file_storage import get_file_storage
 from app.models import Chat, ChatEngine, ChatMessage, ChatVisibility, Document, Upload
 
 router = APIRouter()
-boolean_option = TypeAdapter(bool)
-
-
-def sources_visible(options) -> bool:
-    try:
-        if isinstance(options, str):
-            options = json.loads(options)
-        return isinstance(options, dict) and not boolean_option.validate_python(
-            options.get("hide_sources", False)
-        )
-    except ValueError:
-        return False
 
 
 class UploadResponse(StreamingResponse):

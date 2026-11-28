@@ -35,13 +35,11 @@ services:
       dockerfile: Dockerfile
       args:
         BUILDKIT_INLINE_CACHE: 1
-    ports:
-      - "5556:5555"
     env_file:
       - .env
     volumes:
       - ./data:/shared/data
-    command: /usr/bin/supervisord
+    command: /usr/bin/supervisord -c /usr/etc/supervisord.conf
     depends_on:
       - redis
 

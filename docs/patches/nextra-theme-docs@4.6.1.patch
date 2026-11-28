@@ -1,0 +1,21 @@
+diff --git a/dist/layout.js b/dist/layout.js
+index 57a511faacf75820f822be305d66c61494ca998a..e4ac98cce56306e640012e7272f854f7c44cffc2 100644
+--- a/dist/layout.js
++++ b/dist/layout.js
+@@ -6,6 +6,7 @@ import { z } from "zod";
+ import { MobileNav } from "./components/sidebar";
+ import { LayoutPropsSchema } from "./schemas";
+ import { ConfigProvider, ThemeConfigProvider } from "./stores";
++const ThemeConfigSchema = LayoutPropsSchema.omit({ children: true });
+ const Layout = (t0) => {
+   const $ = _c(26);
+   let children;
+@@ -27,7 +28,7 @@ const Layout = (t0) => {
+     const {
+       data: t12,
+       error
+-    } = LayoutPropsSchema.safeParse(themeConfig);
++    } = ThemeConfigSchema.safeParse(themeConfig);
+     data = t12;
+     if (error) {
+       throw z.prettifyError(error);

@@ -1,6 +1,6 @@
 import { authenticationHeaders, handleErrors, handleResponse, type Page, type PageParams, requestUrl, zodPage } from '@/lib/request';
 import { zodJsonDate } from '@/lib/zod';
-import { z, type ZodType, type ZodTypeDef } from 'zod';
+import { z, type ZodType } from 'zod';
 
 export interface ApiKey {
   created_at: Date;
@@ -28,7 +28,7 @@ const apiKeySchema = z.object({
   is_active: z.boolean(),
   user_id: z.string(),
   id: z.number(),
-}) satisfies ZodType<ApiKey, ZodTypeDef, any>;
+}) satisfies ZodType<ApiKey>;
 
 const createApiKeyResponseSchema = z.object({
   api_key: z.string(),

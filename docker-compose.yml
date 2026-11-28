@@ -9,6 +9,9 @@ services:
     command: ["redis-server", "--loglevel", "warning"]
 
   backend:
+    networks:
+      - default
+      - models
     image: tidbai/backend:0.4.0
     restart: always
     depends_on:
@@ -41,6 +44,9 @@ services:
         max-file: "6"
 
   background:
+    networks:
+      - default
+      - models
     image: tidbai/backend:0.4.0
     restart: always
     depends_on:
@@ -60,8 +66,8 @@ services:
 
   local-embedding-reranker:
     image: tidbai/local-embedding-reranker:v4-with-cache
-    ports:
-      - 5001:5001
+    networks:
+      - models
     environment:
       - PRE_LOAD_DEFAULT_EMBEDDING_MODEL=true
       # If you want to pre-load the default reranker model, change the following environment to true
@@ -79,3 +85,7 @@ services:
     #           capabilities: [gpu]
     profiles:
       - local-embedding-reranker
+
+networks:
+  models:
+    internal: true

@@ -37,6 +37,8 @@ AutoFlow is an open source graph rag (graphrag: knowledge graph rag) based knowl
 
 - [Deploy with Docker Compose](https://autoflow.tidb.ai/deploy-with-docker) (with: 4 CPU cores and 8GB RAM)
 
+  With the optional local model profile, the backend and background worker reach `local-embedding-reranker:5001` on a private Compose network. For host-based development, `docker-compose.dev.yml` publishes the model service on `127.0.0.1:5002`.
+
 ## Tech Stack
 
 - [TiDB](https://www.pingcap.com/ai?utm_source=tidb.ai&utm_medium=community) – Database to store chat history, vector, json, and analytic

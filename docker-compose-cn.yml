@@ -9,6 +9,9 @@ services:
     command: ["redis-server", "--loglevel", "warning"]
 
   backend:
+    networks:
+      - default
+      - models
     image: registry.cn-beijing.aliyuncs.com/pingcap-ee/tidb.ai-backend:0.4.0
     restart: always
     depends_on:
@@ -41,6 +44,9 @@ services:
         max-file: "6"
 
   background:
+    networks:
+      - default
+      - models
     image: registry.cn-beijing.aliyuncs.com/pingcap-ee/tidb.ai-backend:0.4.0
     restart: always
     depends_on:
@@ -60,8 +66,8 @@ services:
 
   local-embedding-reranker:
     image: registry.cn-beijing.aliyuncs.com/pingcap-ee/tidb.ai-local-embedding-reranker:v4-with-cache
-    ports:
-      - 5001:5001
+    networks:
+      - models
     environment:
       - HF_ENDPOINT=https://hf-mirror.com
       - PRE_LOAD_DEFAULT_EMBEDDING_MODEL=true
@@ -80,3 +86,7 @@ services:
     #           capabilities: [gpu]
     profiles:
       - local-embedding-reranker
+
+networks:
+  models:
+    internal: true

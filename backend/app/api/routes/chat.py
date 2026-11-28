@@ -26,7 +26,7 @@ from app.rag.chat.chat_service import (
     user_can_edit_chat,
     get_chat_message_subgraph,
     get_chat_message_recommend_questions,
-    remove_chat_message_recommend_questions,
+    read_chat_message_recommend_questions,
 )
 from app.exceptions import InternalServerError
 
@@ -193,8 +193,13 @@ def get_chat_subgraph(session: SessionDep, user: OptionalUserDep, chat_message_i
 
 @router.get("/chat-messages/{chat_message_id}/recommended-questions")
 def get_recommended_questions(
-    session: SessionDep, user: OptionalUserDep, chat_message_id: int
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    user: OptionalUserDep,
+    chat_message_id: int,
 ) -> List[str]:
+    response.headers["Cache-Control"] = "private, no-store"
     try:
         chat_message = chat_repo.must_get_message(session, chat_message_id)
 
@@ -203,6 +208,8 @@ def get_recommended_questions(
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
             )
 
+        if not can_continue_chat(chat_message.chat, user, request.state.browser_id):
+            return read_chat_message_recommend_questions(session, chat_message_id) or []
         return get_chat_message_recommend_questions(session, chat_message, user)
     except HTTPException as e:
         raise e
@@ -213,8 +220,13 @@ def get_recommended_questions(
 
 @router.post("/chat-messages/{chat_message_id}/recommended-questions")
 def refresh_recommended_questions(
-    session: SessionDep, user: OptionalUserDep, chat_message_id: int
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    user: OptionalUserDep,
+    chat_message_id: int,
 ) -> List[str]:
+    response.headers["Cache-Control"] = "private, no-store"
     try:
         chat_message = chat_repo.must_get_message(session, chat_message_id)
 
@@ -223,9 +235,13 @@ def refresh_recommended_questions(
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
             )
 
-        remove_chat_message_recommend_questions(session, chat_message_id)
-
-        return get_chat_message_recommend_questions(session, chat_message, user)
+        if not can_continue_chat(chat_message.chat, user, request.state.browser_id):
+            raise HTTPException(
+                status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
+            )
+        return get_chat_message_recommend_questions(
+            session, chat_message, user, refresh=True
+        )
     except HTTPException as e:
         raise e
     except Exception as e:

@@ -287,6 +287,46 @@ def test_denied_chat_does_not_charge_and_denied_quota_does_not_create_chat(
     config.get_llama_llm.assert_not_called()
 
 
+def test_guest_chat_checks_proof_before_creating_a_chat_or_loading_a_model(
+    redis_server, monkeypatch
+):
+    from unittest.mock import Mock
+    from fastapi import HTTPException
+    from app.api.routes import chat as routes
+    from app.core.config import settings
+    from app.rag.chat.config import ChatEngineConfig
+    from app.security.chat_challenge import ChatChallengeConfig
+
+    service = limiter(redis_server)
+    monkeypatch.setattr(generation, "get_generation_limiter", lambda: service)
+    challenge = ChatChallengeConfig(
+        mode="v3",
+        site_key="fixture",
+        verifier_key="fixture",
+        hostnames={"chat.example"},
+    )
+    monkeypatch.setattr(settings, "CHAT_RECAPTCHA", challenge)
+    engine = Mock()
+    engine.get_db_chat_engine.return_value.id = 1
+    monkeypatch.setattr(
+        ChatEngineConfig, "load_from_db", lambda *args, **kwargs: engine
+    )
+    create = Mock()
+    monkeypatch.setattr(routes.chat_repo, "create", create)
+    with pytest.raises(HTTPException) as denied:
+        routes.chats(
+            request(),
+            Mock(),
+            None,
+            routes.ChatRequest(messages=[{"role": "user", "content": "hello"}]),
+        )
+    assert denied.value.status_code == 403
+    assert redis_server.zcard(service.prefix + "global:active") == 0
+    assert redis_server.hget(service.prefix + "global:day", "count") == "1"
+    create.assert_not_called()
+    engine.get_llama_llm.assert_not_called()
+
+
 def test_generator_context_survives_thread_changes_and_closes_on_disconnect(
     redis_server, monkeypatch
 ):

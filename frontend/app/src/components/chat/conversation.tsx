@@ -5,10 +5,9 @@ import type { ChatController } from '@/components/chat/chat-controller';
 import { ChatControllerProvider, useChatController, useChatMessageControllers, useChatMessageGroups, useChatPostState } from '@/components/chat/chat-hooks';
 import { ConversationMessageGroups } from '@/components/chat/conversation-message-groups';
 import { MessageInput } from '@/components/chat/message-input';
-import { SecuritySettingContext, withReCaptcha } from '@/components/security-setting-provider';
 import { useSize } from '@/components/use-size';
 import { cn } from '@/lib/utils';
-import { type ChangeEvent, type FormEvent, type ReactNode, type Ref, useContext, useImperativeHandle, useState } from 'react';
+import { type ChangeEvent, type FormEvent, type ReactNode, type Ref, useImperativeHandle, useState } from 'react';
 
 export interface ConversationProps {
   chatId?: string;
@@ -39,24 +38,10 @@ export function Conversation ({ open, chat, chatId, history, placeholder, preven
 
   const { ref, size } = useSize();
 
-  const security = useContext(SecuritySettingContext);
-
-  const submitWithReCaptcha = async (e: FormEvent<HTMLFormElement>) => {
+  const submitMessage = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    withReCaptcha({
-      action: 'chat',
-      siteKey: security?.google_recaptcha_site_key || '',
-      mode: security?.google_recaptcha,
-    }, ({ token, action }) => {
-      controller.post({
-        content: input,
-        headers: {
-          'X-Recaptcha-Token': token,
-          'X-Recaptcha-Action': action,
-        },
-      });
-      setInput('');
-    });
+    controller.post({ content: input });
+    setInput('');
   };
 
   const disabled = !!postState.params;
@@ -76,7 +61,7 @@ export function Conversation ({ open, chat, chatId, history, placeholder, preven
         <ConversationMessageGroups groups={groups} />
         <div className="h-24"></div>
       </div>
-      {size && open && <form className={cn('block h-max p-4 fixed bottom-0', preventShiftMessageInput && 'absolute pb-0')} onSubmit={submitWithReCaptcha} style={{ left: (preventShiftMessageInput ? 0 : size.x) + 16, width: size.width - 32 }}>
+      {size && open && <form className={cn('block h-max p-4 fixed bottom-0', preventShiftMessageInput && 'absolute pb-0')} onSubmit={submitMessage} style={{ left: (preventShiftMessageInput ? 0 : size.x) + 16, width: size.width - 32 }}>
         <MessageInput inputRef={setInputElement} className="w-full transition-all" disabled={disabled} actionDisabled={actionDisabled} inputProps={{ value: input, onChange: handleInputChange, disabled }} />
       </form>}
     </ChatControllerProvider>

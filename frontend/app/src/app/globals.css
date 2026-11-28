@@ -133,7 +133,3 @@
     --success-foreground: 0 0% 98%;
   }
 }
-
-.grecaptcha-badge {
-  visibility: hidden;
-}

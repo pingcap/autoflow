@@ -11,7 +11,8 @@ from pydantic import (
     field_validator,
     Field,
 )
-from fastapi import APIRouter, Depends, HTTPException, Request, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
+from app.core.config import settings
 from app.security.generation import (
     GenerationScope,
     GenerationIterator,
@@ -39,6 +40,16 @@ from app.exceptions import InternalServerError
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+@router.get("/chat-challenge")
+def chat_challenge(response: Response, user: OptionalUserDep):
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Cookie, Authorization"
+    config = settings.CHAT_RECAPTCHA
+    if user is not None or config is None:
+        return {"mode": "off"}
+    return {"mode": config.mode, "site_key": config.site_key}
 
 
 class ClientChatMessage(BaseModel):

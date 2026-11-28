@@ -83,7 +83,13 @@ if settings.BACKEND_CORS_ORIGINS:
         ],
         allow_credentials=True,
         allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization", "X-CSRF-Guard", "X-Request-ID"],
+        allow_headers=[
+            "Content-Type",
+            "Authorization",
+            "X-CSRF-Guard",
+            "X-Request-ID",
+            "X-Recaptcha-Token",
+        ],
     )
 
 app.add_middleware(AuditMiddleware, prefix=settings.API_V1_STR)

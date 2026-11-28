@@ -84,7 +84,7 @@ class GenerationScope:
             else f"guest:{self.request.state.browser_id}"
         )
         try:
-            self.lease = get_generation_limiter().acquire(
+            lease = get_generation_limiter().acquire(
                 actor=actor,
                 authenticated=self.user is not None,
                 client_ip=client_ip(
@@ -102,6 +102,18 @@ class GenerationScope:
             raise HTTPException(
                 503, "Generation temporarily unavailable.", headers={"Retry-After": "5"}
             ) from None
+        if self.user is None and settings.CHAT_RECAPTCHA is not None:
+            from app.security.chat_challenge import verify_chat_challenge
+
+            try:
+                verify_chat_challenge(
+                    settings.CHAT_RECAPTCHA,
+                    self.request.headers.get("X-Recaptcha-Token"),
+                )
+            except Exception:
+                lease.close()
+                raise
+        self.lease = lease
 
     def check(self):
         if self.lease:

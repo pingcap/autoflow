@@ -7,11 +7,12 @@ from pydantic import (
     BaseModel,
     field_validator,
 )
-from fastapi import APIRouter, Depends, HTTPException, Request, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
 from fastapi.responses import StreamingResponse
 from fastapi_pagination import Params, Page
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 
+from app.auth.chat_access import can_continue_chat
 from app.api.deps import SessionDep, OptionalUserDep, CurrentUserDep
 from app.rag.chat.chat_flow import ChatFlow
 from app.rag.retrievers.knowledge_graph.schema import KnowledgeGraphRetrievalResult
@@ -98,17 +99,26 @@ def chats(
 @router.get("/chats")
 def list_chats(
     request: Request,
+    response: Response,
     session: SessionDep,
     user: OptionalUserDep,
     filters: Annotated[ChatFilters, Query()],
     params: Params = Depends(),
 ) -> Page[Chat]:
+    response.headers["Cache-Control"] = "private, no-store"
     browser_id = request.state.browser_id
     return chat_repo.paginate(session, user, browser_id, filters, params)
 
 
 @router.get("/chats/{chat_id}")
-def get_chat(session: SessionDep, user: OptionalUserDep, chat_id: UUID):
+def get_chat(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    user: OptionalUserDep,
+    chat_id: UUID,
+):
+    response.headers["Cache-Control"] = "private, no-store"
     chat = chat_repo.must_get(session, chat_id)
 
     if not user_can_view_chat(chat, user):
@@ -116,6 +126,7 @@ def get_chat(session: SessionDep, user: OptionalUserDep, chat_id: UUID):
 
     return {
         "chat": chat,
+        "can_continue": can_continue_chat(chat, user, request.state.browser_id),
         "messages": chat_repo.get_messages(session, chat),
     }
 

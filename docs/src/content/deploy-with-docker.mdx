@@ -45,21 +45,15 @@ This document provides instructions for deploying the entire Autoflow applicatio
 4. Bootstrap the database with initial data:
 
     ```bash
-    # Use default admin credentials (admin@example.com with random password)
-    docker compose run backend /bin/sh -c "python bootstrap.py"
-
-    # Or specify a custom admin email
-    docker compose run backend /bin/sh -c "python bootstrap.py --email new-admin@example.com"
+    # Create the initial administrator. Enter and confirm the password at the hidden prompt.
+    docker compose run --rm backend python bootstrap.py --email admin@example.com
     ```
 
-    Running the bootstrap script creates an admin user. You can find the username and password in the output.
+    To reset an existing administrator password, run `docker compose run --rm backend python bootstrap.py -r`.
+    For automation, pass a password from your secret store on standard input:
 
     ```bash
-    # Reset admin password (random generated)
-    docker compose run backend /bin/sh -c "python bootstrap.py -r"
-
-    # Or specify a new password
-    docker compose run backend /bin/sh -c "python bootstrap.py -r --password <new_password>"
+    docker compose run --rm -T backend python bootstrap.py --password-stdin < /path/to/private/password-file
     ```
 
 5. Start the services:

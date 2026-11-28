@@ -1,9 +1,5 @@
 import { expect, test } from '@playwright/test';
 
-test.use({
-  trace: !!process.env.CI ? 'off' : 'on',
-});
-
 test('Bootstrap', async ({ browser, page }) => {
   test.slow();
 

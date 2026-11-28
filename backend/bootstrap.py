@@ -1,5 +1,5 @@
-import secrets
 import asyncio
+import sys
 from sqlmodel import select, func
 from sqlmodel.ext.asyncio.session import AsyncSession
 from colorama import Fore, Style
@@ -9,32 +9,39 @@ from app.core.db import get_db_async_session_context
 from app.models import User, ChatEngine
 
 
+def admin_password(value: str | None) -> str:
+    if value:
+        return value
+    if not sys.stdin.isatty():
+        raise click.ClickException(
+            "Provide an administrator password with --password-stdin."
+        )
+    return click.prompt(
+        "Administrator password", hide_input=True, confirmation_prompt=True
+    )
+
+
 async def ensure_admin_user(
     session: AsyncSession, email: str | None = None, password: str | None = None
-) -> None:
+) -> bool:
     result = await session.exec(select(User).where(User.is_superuser == True))
     user = result.first()
     if not user:
         from app.auth.users import create_user
 
         admin_email = email or "admin@example.com"
-        admin_password = password or secrets.token_urlsafe(16)
-        user = await create_user(
+        await create_user(
             session,
             email=admin_email,
-            password=admin_password,
+            password=admin_password(password),
             is_active=True,
             is_verified=True,
             is_superuser=True,
         )
-        print(Fore.RED + "\n" + "!" * 80)
-        print(
-            Fore.RED + "[IMPORTANT] Admin user created with email: "
-            f"{admin_email} and password: {admin_password}"
-        )
-        print(Fore.RED + "!" * 80 + "\n" + Style.RESET_ALL)
-    else:
-        print(Fore.YELLOW + "Admin user already exists, skipping...")
+        click.echo("Admin user created.")
+        return True
+    click.echo("Admin user already exists, skipping...")
+    return False
 
 
 async def reset_admin_password(
@@ -47,17 +54,12 @@ async def reset_admin_password(
     else:
         from app.auth.users import update_user_password
 
-        admin_password = new_password or secrets.token_urlsafe(16)
-        updated_user = await update_user_password(
+        await update_user_password(
             session,
             user_id=user.id,
-            new_password=admin_password,
+            new_password=admin_password(new_password),
         )
-        print(
-            Fore.GREEN + "Admin user password reset SUCCESS!\n"
-            f"email: {updated_user.email} \n"
-            f"password: {admin_password}" + Style.RESET_ALL
-        )
+        click.echo("Admin user password reset.")
 
 
 async def ensure_default_chat_engine(session: AsyncSession) -> None:
@@ -81,9 +83,9 @@ async def bootstrap(
     email: str | None = None, password: str | None = None, reset_password: bool = False
 ) -> None:
     async with get_db_async_session_context() as session:
-        await ensure_admin_user(session, email, password)
+        created = await ensure_admin_user(session, email, password)
         await ensure_default_chat_engine(session)
-        if reset_password:
+        if reset_password and not created:
             await reset_admin_password(session, password)
 
 
@@ -92,11 +94,24 @@ async def bootstrap(
     "--email", default=None, help="Admin user email, default=admin@example.com"
 )
 @click.option(
-    "--password", default=None, help="Admin user password, default=random generated"
+    "--password",
+    default=None,
+    help="Admin password. Prefer the terminal prompt or --password-stdin.",
+)
+@click.option(
+    "--password-stdin", is_flag=True, help="Read one password line from standard input."
 )
 @click.option("--reset-password", "-r", is_flag=True, help="Reset admin user password.")
-def main(email: str | None, password: str | None, reset_password: bool):
+def main(
+    email: str | None, password: str | None, password_stdin: bool, reset_password: bool
+):
     """Bootstrap the application with optional admin credentials."""
+    if password_stdin:
+        if password is not None:
+            raise click.UsageError("Choose one password input method.")
+        password = click.get_text_stream("stdin").readline().rstrip("\r\n")
+        if not password:
+            raise click.UsageError("Expected a password on standard input.")
     print(Fore.GREEN + "Bootstrapping the application..." + Style.RESET_ALL)
     asyncio.run(bootstrap(email, password, reset_password))
     print(Fore.GREEN + "Bootstrapping completed." + Style.RESET_ALL)

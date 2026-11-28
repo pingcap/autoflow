@@ -1,26 +1,106 @@
-from fastapi import HTTPException, APIRouter
+import json
+import os
+from functools import partial
+from urllib.parse import quote
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from app.api.deps import SessionDep
-from app.repositories import document_repo
+from pydantic import TypeAdapter
+from sqlalchemy import func, or_
+from sqlmodel import select
+
+from app.api.deps import OptionalUserDep, SessionDep
 from app.file_storage import get_file_storage
+from app.models import Chat, ChatEngine, ChatMessage, ChatVisibility, Document, Upload
 
 router = APIRouter()
+boolean_option = TypeAdapter(bool)
+
+
+def sources_visible(options) -> bool:
+    try:
+        if isinstance(options, str):
+            options = json.loads(options)
+        return isinstance(options, dict) and not boolean_option.validate_python(
+            options.get("hide_sources", False)
+        )
+    except ValueError:
+        return False
+
+
+class UploadResponse(StreamingResponse):
+    def __init__(self, file, mime_type, filename):
+        self.file = file
+        super().__init__(
+            iter(partial(file.read, 64 * 1024), b""),
+            media_type=mime_type,
+            headers={
+                "Content-Length": str(os.fstat(file.fileno()).st_size),
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}",
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
+            },
+        )
+
+    async def __call__(self, scope, receive, send):
+        with self.file:
+            await super().__call__(scope, receive, send)
 
 
 @router.get("/documents/{doc_id}/download")
-def download_file(doc_id: int, session: SessionDep):
-    doc = document_repo.must_get(session, doc_id)
+def download_file(
+    doc_id: int, session: SessionDep, user: OptionalUserDep, chat_id: UUID | None = None
+):
+    missing = HTTPException(status_code=404, detail="File not found")
+    query = (
+        select(Upload.path, Upload.name, Upload.mime_type)
+        .select_from(Document)
+        .join(Upload, Upload.path == Document.source_uri)
+        .where(Document.id == doc_id)
+    )
+    verified = user is not None and user.is_active and user.is_verified
+    if not (verified and user.is_superuser):
+        if chat_id is None:
+            raise missing
+        visible = Chat.visibility == ChatVisibility.PUBLIC
+        if verified:
+            visible = or_(visible, Chat.user_id == user.id)
+        query = (
+            query.add_columns(Chat.engine_options, ChatEngine.engine_options)
+            .join(Chat, Chat.id == chat_id)
+            .join(ChatEngine, ChatEngine.id == Chat.engine_id)
+            .where(
+                visible,
+                Chat.deleted_at.is_(None),
+                ChatEngine.deleted_at.is_(None),
+                ChatEngine.is_public.is_(True),
+            )
+        )
+        # Bind the citation to the current upload as well as the document ID.
+        citation = (
+            select(ChatMessage.id)
+            .where(
+                ChatMessage.chat_id == Chat.id,
+                ChatMessage.role == "assistant",
+                func.json_contains(
+                    ChatMessage.sources,
+                    func.json_object("id", Document.id, "source_uri", Upload.path),
+                ),
+            )
+            .correlate(Document, Upload, Chat)
+        )
+        query = query.where(citation.exists())
 
-    name = doc.source_uri
-    filestorage = get_file_storage()
-    if filestorage.exists(name):
-        file_size = filestorage.size(name)
-        headers = {"Content-Length": str(file_size)}
-
-        def iterfile():
-            with filestorage.open(name) as f:
-                yield from f
-
-        return StreamingResponse(iterfile(), media_type=doc.mime_type, headers=headers)
-    else:
-        raise HTTPException(status_code=404, detail="File not found")
+    upload = session.exec(query.limit(1)).first()
+    if upload is None or not all(sources_visible(options) for options in upload[3:]):
+        raise missing
+    try:
+        file = get_file_storage().open_upload(upload.path)
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        raise missing from None
+    try:
+        return UploadResponse(file, upload.mime_type, upload.name)
+    except BaseException:
+        file.close()
+        raise

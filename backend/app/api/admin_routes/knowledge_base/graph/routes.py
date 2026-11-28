@@ -286,7 +286,6 @@ def stream_entire_knowledge_graph(session: SessionDep, kb_id: int):
             headers={
                 "Cache-Control": "no-cache",
                 "Connection": "keep-alive",
-                "Access-Control-Allow-Origin": "*",
             },
         )
 

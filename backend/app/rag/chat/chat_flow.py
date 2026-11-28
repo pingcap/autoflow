@@ -14,6 +14,8 @@ from llama_index.core.schema import NodeWithScore
 from llama_index.core.prompts.rich import RichPromptTemplate
 
 from sqlmodel import Session
+from app.auth.chat_access import can_continue_chat
+from app.auth.chat_engines import can_use_private_engines
 from app.core.config import settings
 from app.exceptions import ChatNotFound
 from app.models import (
@@ -56,12 +58,13 @@ class ChatFlow:
         self,
         *,
         db_session: Session,
-        user: User,
+        user: User | None,
         browser_id: str,
         origin: str,
         chat_messages: List[ChatMessage],
         engine_name: str = "default",
         chat_id: Optional[UUID] = None,
+        trusted_evaluation: bool = False,
     ) -> None:
         self.chat_id = chat_id
         self.db_session = db_session
@@ -71,24 +74,17 @@ class ChatFlow:
 
         # Load chat engine and chat session.
         self.user_question, self.chat_history = parse_chat_messages(chat_messages)
+        need_public = not (trusted_evaluation or can_use_private_engines(user))
         if chat_id:
-            # FIXME:
-            #   only chat owner or superuser can access the chat,
-            #   anonymous user can only access anonymous chat by track_id
             self.db_chat_obj = chat_repo.get(self.db_session, chat_id)
-            if not self.db_chat_obj:
+            if not self.db_chat_obj or not can_continue_chat(
+                self.db_chat_obj, user, browser_id
+            ):
                 raise ChatNotFound(chat_id)
-            try:
-                self.engine_config = ChatEngineConfig.load_from_db(
-                    db_session, self.db_chat_obj.engine.name
-                )
-                self.db_chat_engine = self.engine_config.get_db_chat_engine()
-            except Exception as e:
-                logger.error(f"Failed to load chat engine config: {e}")
-                self.engine_config = ChatEngineConfig.load_from_db(
-                    db_session, engine_name
-                )
-                self.db_chat_engine = self.engine_config.get_db_chat_engine()
+            self.engine_config = ChatEngineConfig.from_engine(
+                self.db_chat_obj.engine, need_public=need_public
+            )
+            self.db_chat_engine = self.engine_config.get_db_chat_engine()
             logger.info(
                 f"Init ChatFlow for chat {chat_id} (chat_engine: {self.db_chat_obj.engine.name})"
             )
@@ -97,7 +93,9 @@ class ChatFlow:
                 for m in chat_repo.get_messages(self.db_session, self.db_chat_obj)
             ]
         else:
-            self.engine_config = ChatEngineConfig.load_from_db(db_session, engine_name)
+            self.engine_config = ChatEngineConfig.load_from_db(
+                db_session, engine_name, need_public=need_public
+            )
             self.db_chat_engine = self.engine_config.get_db_chat_engine()
             self.db_chat_obj = chat_repo.create(
                 self.db_session,

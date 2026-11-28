@@ -7,11 +7,12 @@ from pydantic import (
     BaseModel,
     field_validator,
 )
-from fastapi import APIRouter, Depends, HTTPException, Request, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
 from fastapi.responses import StreamingResponse
 from fastapi_pagination import Params, Page
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 
+from app.auth.chat_access import can_continue_chat
 from app.api.deps import SessionDep, OptionalUserDep, CurrentUserDep
 from app.rag.chat.source_visibility import chat_sources_visible, message_for_reader
 from app.rag.chat.chat_flow import ChatFlow
@@ -26,7 +27,7 @@ from app.rag.chat.chat_service import (
     user_can_edit_chat,
     get_chat_message_subgraph,
     get_chat_message_recommend_questions,
-    remove_chat_message_recommend_questions,
+    read_chat_message_recommend_questions,
 )
 from app.exceptions import InternalServerError
 
@@ -99,17 +100,26 @@ def chats(
 @router.get("/chats")
 def list_chats(
     request: Request,
+    response: Response,
     session: SessionDep,
     user: OptionalUserDep,
     filters: Annotated[ChatFilters, Query()],
     params: Params = Depends(),
 ) -> Page[Chat]:
+    response.headers["Cache-Control"] = "private, no-store"
     browser_id = request.state.browser_id
     return chat_repo.paginate(session, user, browser_id, filters, params)
 
 
 @router.get("/chats/{chat_id}")
-def get_chat(session: SessionDep, user: OptionalUserDep, chat_id: UUID):
+def get_chat(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    user: OptionalUserDep,
+    chat_id: UUID,
+):
+    response.headers["Cache-Control"] = "private, no-store"
     chat = chat_repo.must_get(session, chat_id)
 
     if not user_can_view_chat(chat, user):
@@ -118,6 +128,7 @@ def get_chat(session: SessionDep, user: OptionalUserDep, chat_id: UUID):
     show_sources = chat_sources_visible(chat)
     return {
         "chat": chat,
+        "can_continue": can_continue_chat(chat, user, request.state.browser_id),
         "messages": [
             message_for_reader(m, show_sources)
             for m in chat_repo.get_messages(session, chat)
@@ -176,7 +187,7 @@ def get_chat_subgraph(session: SessionDep, user: OptionalUserDep, chat_message_i
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
             )
 
-        result = get_chat_message_subgraph(session, chat_message)
+        result = get_chat_message_subgraph(session, chat_message, user)
         return result.model_dump(exclude_none=True)
     except HTTPException as e:
         raise e
@@ -187,8 +198,13 @@ def get_chat_subgraph(session: SessionDep, user: OptionalUserDep, chat_message_i
 
 @router.get("/chat-messages/{chat_message_id}/recommended-questions")
 def get_recommended_questions(
-    session: SessionDep, user: OptionalUserDep, chat_message_id: int
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    user: OptionalUserDep,
+    chat_message_id: int,
 ) -> List[str]:
+    response.headers["Cache-Control"] = "private, no-store"
     try:
         chat_message = chat_repo.must_get_message(session, chat_message_id)
 
@@ -197,7 +213,9 @@ def get_recommended_questions(
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
             )
 
-        return get_chat_message_recommend_questions(session, chat_message)
+        if not can_continue_chat(chat_message.chat, user, request.state.browser_id):
+            return read_chat_message_recommend_questions(session, chat_message_id) or []
+        return get_chat_message_recommend_questions(session, chat_message, user)
     except HTTPException as e:
         raise e
     except Exception as e:
@@ -207,8 +225,13 @@ def get_recommended_questions(
 
 @router.post("/chat-messages/{chat_message_id}/recommended-questions")
 def refresh_recommended_questions(
-    session: SessionDep, user: OptionalUserDep, chat_message_id: int
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    user: OptionalUserDep,
+    chat_message_id: int,
 ) -> List[str]:
+    response.headers["Cache-Control"] = "private, no-store"
     try:
         chat_message = chat_repo.must_get_message(session, chat_message_id)
 
@@ -217,9 +240,13 @@ def refresh_recommended_questions(
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
             )
 
-        remove_chat_message_recommend_questions(session, chat_message_id)
-
-        return get_chat_message_recommend_questions(session, chat_message)
+        if not can_continue_chat(chat_message.chat, user, request.state.browser_id):
+            raise HTTPException(
+                status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
+            )
+        return get_chat_message_recommend_questions(
+            session, chat_message, user, refresh=True
+        )
     except HTTPException as e:
         raise e
     except Exception as e:

@@ -9,6 +9,8 @@ from fastapi_pagination import Params, Page
 from fastapi_pagination.ext.sqlmodel import paginate
 
 from app.models import Chat, User, ChatMessage, ChatUpdate, ChatFilters, ChatOrigin
+from app.auth.chat_engines import can_use_private_engines
+from app.models import ChatEngine, ChatVisibility
 from app.repositories.base_repo import BaseRepo
 from app.exceptions import ChatNotFound, ChatMessageNotFound
 
@@ -25,13 +27,18 @@ class ChatRepo(BaseRepo):
         params: Params | None = Params(),
     ) -> Page[Chat]:
         query = select(Chat).where(Chat.deleted_at == None)
-        if user:
-            if not user.is_superuser:
-                query = query.where(
-                    or_(Chat.user_id == user.id, Chat.browser_id == browser_id)
-                )
-        else:
-            query = query.where(Chat.browser_id == browser_id, Chat.user_id == None)
+        if not can_use_private_engines(user):
+            query = query.join(ChatEngine, ChatEngine.id == Chat.engine_id).where(
+                ChatEngine.deleted_at == None, ChatEngine.is_public == True
+            )
+            guest_chat = (
+                (Chat.user_id == None)
+                & (Chat.browser_id == browser_id)
+                & (Chat.visibility == ChatVisibility.PUBLIC)
+            )
+            query = query.where(
+                or_(Chat.user_id == user.id, guest_chat) if user else guest_chat
+            )
 
         # filters
         if filters.created_at_start:

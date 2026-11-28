@@ -5,6 +5,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from fastapi import Request, Response
 
 from app.api.routes import chat as chat_routes
 from app.models import Chat, ChatEngine, ChatMessage, ChatVisibility
@@ -41,7 +42,11 @@ def test_citations_follow_saved_and_current_visibility(
     )
     monkeypatch.setattr(chat_routes.chat_repo, "must_get", lambda *_: chat)
     monkeypatch.setattr(chat_routes.chat_repo, "get_messages", lambda *_: [msg])
-    history = chat_routes.get_chat(None, None, chat.id)["messages"][0]
+    request = Request({"type": "http"})
+    request.state.browser_id = None
+    history = chat_routes.get_chat(request, Response(), None, None, chat.id)[
+        "messages"
+    ][0]
     assert bool(history.sources) is visible
     assert bool(history.trace_url) is visible
 

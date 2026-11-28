@@ -1,7 +1,7 @@
 import enum
 from uuid import UUID
 from typing import Optional, Dict
-from pydantic import BaseModel
+from pydantic import BaseModel, field_serializer
 from datetime import datetime
 
 from sqlmodel import (
@@ -48,6 +48,11 @@ class Chat(UUIDBaseModel, UpdatableBaseModel, table=True):
             default=ChatVisibility.PRIVATE,
         )
     )
+
+    @field_serializer("browser_id")
+    def serialize_browser_id(self, value) -> None:
+        # Keep the existing nullable response field for older clients.
+        return None
 
     __tablename__ = "chats"
 

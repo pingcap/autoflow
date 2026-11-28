@@ -2,6 +2,7 @@ import json
 
 from pydantic import TypeAdapter
 
+from app.rag.chat.public_options import public_engine_options
 from app.models import Chat, ChatMessage
 
 boolean_option = TypeAdapter(bool)
@@ -31,3 +32,9 @@ def message_for_reader(message: ChatMessage, show_sources: bool) -> ChatMessage:
         return message
     # Keep stored citations available to administrators and for authorization.
     return message.model_copy(update={"sources": [], "trace_url": None})
+
+
+def chat_for_reader(chat: Chat) -> Chat:
+    return chat.model_copy(
+        update={"engine_options": public_engine_options(chat.engine_options)}
+    )

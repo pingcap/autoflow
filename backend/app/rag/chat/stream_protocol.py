@@ -4,7 +4,11 @@ from dataclasses import InitVar, dataclass
 from pydantic import BaseModel
 
 from app.models import ChatMessage, Chat
-from app.rag.chat.source_visibility import chat_sources_visible, message_for_reader
+from app.rag.chat.source_visibility import (
+    chat_sources_visible,
+    message_for_reader,
+    chat_for_reader,
+)
 from app.rag.types import ChatEventType, ChatMessageSate
 
 
@@ -23,6 +27,7 @@ class ChatStreamDataPayload(ChatStreamPayload):
 
     def __post_init__(self, hide_sources: bool):
         show_sources = not hide_sources and chat_sources_visible(self.chat)
+        self.chat = chat_for_reader(self.chat)
         self.user_message = message_for_reader(self.user_message, show_sources)
         self.assistant_message = message_for_reader(
             self.assistant_message, show_sources

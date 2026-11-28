@@ -2,17 +2,23 @@ name: tidb-ai-build
 
 services:
   backend:
+    user: "10001:10001"
+    init: true
+    pids_limit: 512
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     build:
       context: backend
       dockerfile: Dockerfile
+      target: api
       args:
         BUILDKIT_INLINE_CACHE: 1
     ports:
-      - "8006:80"
+      - "8006:8080"
     env_file:
       - .env
     volumes:
-      - ./data:/shared/data
+      - ${AUTOFLOW_DATA_MOUNT:-./data}:/shared/data
     depends_on:
       - redis
 
@@ -25,20 +31,26 @@ services:
     ports:
       - "3001:3000"
     environment:
-      BASE_URL: http://backend
+      BASE_URL: http://backend:8080
     depends_on:
       - backend
 
   background:
+    user: "10001:10001"
+    init: true
+    pids_limit: 1024
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     build:
       context: backend
       dockerfile: Dockerfile
+      target: worker
       args:
         BUILDKIT_INLINE_CACHE: 1
     env_file:
       - .env
     volumes:
-      - ./data:/shared/data
+      - ${AUTOFLOW_DATA_MOUNT:-./data}:/shared/data
     command: /usr/bin/supervisord
     depends_on:
       - redis
@@ -68,3 +80,6 @@ services:
     volumes:
       - ./redis-data:/data
     command: ["redis-server", "--loglevel", "warning"]
+
+volumes:
+  autoflow-data:

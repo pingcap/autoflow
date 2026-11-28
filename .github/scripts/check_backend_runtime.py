@@ -1,0 +1,120 @@
+"""Exercise the image entry points as their default user on an isolated network."""
+
+import base64
+from pathlib import Path
+import os
+import secrets
+import subprocess
+import sys
+import uuid
+
+
+def docker(*args, **kwargs):
+    return subprocess.run(["docker", *args], check=True, **kwargs)
+
+
+def check(api, worker):
+    environment = {
+        **os.environ,
+        "SECRET_KEY": secrets.token_urlsafe(48),
+        "DATA_ENCRYPTION_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
+        "TIDB_DATABASE": "container_check",
+        "CELERY_BROKER_URL": "memory://",
+        "CELERY_RESULT_BACKEND": "cache+memory://",
+    }
+    volume = "autoflow-check-" + uuid.uuid4().hex
+    docker("volume", "create", volume, stdout=subprocess.DEVNULL)
+    try:
+        options = ["run", "--rm", "--network", "none", "--cap-drop", "ALL",
+                   "--security-opt", "no-new-privileges", "-v", volume + ":/shared/data"]
+        for name in ("SECRET_KEY", "DATA_ENCRYPTION_KEY", "TIDB_DATABASE", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND"):
+            options.extend(["-e", name])
+        for image, component in [(api, "api"), (worker, "worker")]:
+            docker(*options, "-i", image, "python", "-", component, env=environment,
+                   input=Path(__file__).read_bytes(), timeout=150)
+    finally:
+        docker("volume", "rm", volume, stdout=subprocess.DEVNULL)
+
+
+def check_inside(component):
+    import shutil
+    import time
+    import tempfile
+
+    assert os.geteuid() == os.getegid() == 10001
+    assert not any(shutil.which(tool) for tool in ("gcc", "cc", "uv"))
+    assert not os.access("/app/app/api_server.py", os.W_OK)
+    shared = Path("/shared/data/runtime-check")
+    if component == "api":
+        from app.api_server import app
+        from uvicorn import Config, Server
+        import asyncio
+
+        assert not Path("/opt/playwright").exists()
+        assert not shutil.which("supervisord")
+        shared.write_text("created by API")
+
+        # Only the database-backed lifespan is skipped. The actual ASGI application
+        # and HTTP server bind a high port and handle an HTTP request.
+        async def serve():
+            server = Server(Config(app, host="127.0.0.1", port=8080, lifespan="off"))
+            task = asyncio.create_task(server.serve())
+            try:
+                while not server.started:
+                    if task.done():
+                        await task
+                        raise RuntimeError("API stopped before listening")
+                    await asyncio.sleep(0.1)
+                reader, writer = await asyncio.open_connection("127.0.0.1", 8080)
+                writer.write(b"GET /api/v1/openapi.json HTTP/1.0\r\nHost: localhost\r\n\r\n")
+                await writer.drain()
+                assert b" 200 " in await reader.readline()
+                writer.close()
+                await writer.wait_closed()
+            finally:
+                server.should_exit = True
+                await task
+        asyncio.run(asyncio.wait_for(serve(), timeout=45))
+    else:
+        from playwright.sync_api import sync_playwright
+        import psutil
+
+        assert shared.read_text() == "created by API"
+        shared.unlink()
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                page.set_content("<title>local import</title>")
+                assert page.title() == "local import"
+            finally:
+                browser.close()
+        log = Path(tempfile.gettempdir()) / "autoflow-worker-check.log"
+        with log.open("w") as output, subprocess.Popen(
+            ["/usr/bin/supervisord", "-c", "/etc/supervisor/supervisord.conf"],
+            stdout=output, stderr=subprocess.STDOUT,
+        ) as supervisor:
+            try:
+                for _ in range(300):
+                    if supervisor.poll() is not None:
+                        raise RuntimeError("Supervisor exited")
+                    children = psutil.Process(supervisor.pid).children()
+                    lines = log.read_text(errors="replace").splitlines()
+                    ready = {role for role in ("worker-default@", "worker-evaluation@")
+                             if any(role in line and line.rstrip().endswith(" ready.") for line in lines)}
+                    if len(ready) == 2 and Path("/home/autoflow/supervisord.pid").is_file():
+                        assert all(child.uids().effective == 10001 for child in children)
+                        break
+                    time.sleep(0.25)
+                else:
+                    raise RuntimeError("Worker queues did not become ready:\n" + "\n".join(lines[-35:]))
+            finally:
+                supervisor.terminate()
+                supervisor.wait(timeout=30)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3:
+        check(*sys.argv[1:])
+    else:
+        check_inside(sys.argv[1])

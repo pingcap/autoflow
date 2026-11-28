@@ -1,33 +1,35 @@
-FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim
+FROM python:3.11.18-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS python-base
+WORKDIR /app
+ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
-WORKDIR /app/
+FROM python-base AS dependencies
+COPY --from=ghcr.io/astral-sh/uv:0.11.10@sha256:bca7f6959666f3524e0c42129f9d8bbcfb0c180d847f5187846b98ff06125ead /uv /usr/local/bin/uv
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY uv.lock pyproject.toml ./
+RUN uv sync --frozen --no-dev --no-cache
 
-# Setup supervisord.
-RUN apt-get update && apt-get install -y supervisor gcc
-COPY supervisord.conf /usr/etc/supervisord.conf
+FROM python-base AS runtime
+COPY --from=dependencies /app/.venv /app/.venv
+ENV HOME=/home/autoflow PYTHONPATH=/app NLTK_DATA=/opt/nltk_data WEB_CONCURRENCY=4 AUTOFLOW_PORT=8080
+RUN groupadd --gid 10001 autoflow \
+    && useradd --uid 10001 --gid autoflow --create-home --shell /usr/sbin/nologin autoflow \
+    && install -d -m 0700 -o autoflow -g autoflow /shared/data \
+    && python -c 'import nltk; [nltk.download(name, download_dir="/opt/nltk_data", raise_on_error=True) for name in ("stopwords", "punkt", "punkt_tab")]'
+EXPOSE 8080
+CMD ["sh", "-c", "exec uvicorn app.api_server:app --host 0.0.0.0 --port \"${AUTOFLOW_PORT}\" --no-proxy-headers --workers \"${WEB_CONCURRENCY}\""]
 
-# Install dependencies.
-COPY uv.lock /app/uv.lock
-COPY pyproject.toml /app/pyproject.toml
-
-RUN PYTHONDONTWRITEBYTECODE=1 uv sync --frozen
-ENV PATH="/app/.venv/bin:$PATH"
-
-# Pre-download playwright dependencies.
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
-RUN playwright install --with-deps chromium
-
-# Pre-download nltk data.
-RUN python -c 'import nltk; \
-download_dir = "/usr/local/lib/python3.11/site-packages/llama_index/core/_static/nltk_cache";\
-nltk.download("stopwords", download_dir=download_dir);\
-nltk.download("punkt", download_dir=download_dir);'
-
-ENV PYTHONPATH=/app
-
+FROM runtime AS api
 COPY . /app/
+USER 10001:10001
 
-# Default number of workers
-ENV WEB_CONCURRENCY=4
-
-CMD ["sh", "-c", "uvicorn app.api_server:app --host 0.0.0.0 --port 80 --no-proxy-headers --workers ${WEB_CONCURRENCY}"]
+# This final stage remains compatible with releases that share one image between
+# API and Celery. The Compose API target omits the worker's browser and supervisor.
+FROM runtime AS worker
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
+RUN apt-get update && apt-get install -y --no-install-recommends supervisor \
+    && playwright install --with-deps --only-shell chromium \
+    && chmod -R a+rX /opt/playwright && rm -rf /var/lib/apt/lists/*
+COPY . /app/
+COPY supervisord.conf /etc/supervisor/supervisord.conf
+USER 10001:10001

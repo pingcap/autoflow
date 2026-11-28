@@ -9,16 +9,23 @@ services:
     command: ["redis-server", "--loglevel", "warning"]
 
   backend:
-    image: registry.cn-beijing.aliyuncs.com/pingcap-ee/tidb.ai-backend:0.4.0
+    user: "10001:10001"
+    init: true
+    pids_limit: 512
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    build:
+      context: backend
+      target: api
     restart: always
     depends_on:
       - redis
     ports:
-      - "8000:80"
+      - "8000:8080"
     env_file:
       - .env
     volumes:
-      - ./data:/shared/data
+      - ${AUTOFLOW_DATA_MOUNT:-./data}:/shared/data
     logging:
       driver: json-file
       options:
@@ -33,7 +40,7 @@ services:
     ports:
       - 3000:3000
     environment:
-      BASE_URL: http://backend
+      BASE_URL: http://backend:8080
     logging:
       driver: json-file
       options:
@@ -41,14 +48,21 @@ services:
         max-file: "6"
 
   background:
-    image: registry.cn-beijing.aliyuncs.com/pingcap-ee/tidb.ai-backend:0.4.0
+    user: "10001:10001"
+    init: true
+    pids_limit: 1024
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    build:
+      context: backend
+      target: worker
     restart: always
     depends_on:
       - redis
     env_file:
       - .env
     volumes:
-      - ./data:/shared/data
+      - ${AUTOFLOW_DATA_MOUNT:-./data}:/shared/data
     command: /usr/bin/supervisord
     logging:
       driver: json-file
@@ -84,3 +98,6 @@ services:
     #           capabilities: [gpu]
     profiles:
       - local-embedding-reranker
+
+volumes:
+  autoflow-data:

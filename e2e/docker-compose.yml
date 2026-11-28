@@ -18,12 +18,16 @@ services:
       - "5001:80"
     env_file:
       - .env.backend
+    # E2E may select a previously published backend that still listens on port 80.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "80"
     environment:
+      AUTOFLOW_PORT: "80"
       SECRET_KEY: ${SECRET_KEY:-}
       DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
       CRAWLER_ALLOWED_PRIVATE_ORIGINS: '["http://static-web-server"]'
     volumes:
-      - ${E2E_DATA_STORAGE_DIR:-.data/storage}:/shared/data
+      - e2e-storage:/shared/data
     logging:
       driver: json-file
       options:
@@ -64,7 +68,7 @@ services:
       CRAWLER_ALLOWED_PRIVATE_ORIGINS: '["http://static-web-server"]'
     command: /usr/bin/supervisord
     volumes:
-      - ${E2E_DATA_STORAGE_DIR:-.data/storage}:/shared/data
+      - e2e-storage:/shared/data
     logging:
       driver: json-file
       options:
@@ -80,3 +84,7 @@ services:
       - "4001:80"
     volumes:
       - ./test-html:/public
+
+volumes:
+  e2e-storage:
+    name: ${E2E_STORAGE_VOLUME:-autoflow-e2e-storage}

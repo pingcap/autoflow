@@ -20,6 +20,7 @@ PATH=${PATH}:/home/runner/.tiup/bin
 
 echo -e "$TAG Creating temp dir"
 export E2E_DATA_STORAGE_DIR=$(mktemp -d "${TMPDIR:-/tmp/}"/tidbai-storage.XXXXXXXX | sed 's#//#/#g')
+export E2E_STORAGE_VOLUME="autoflow-e2e-$(basename "$E2E_DATA_STORAGE_DIR" | tr '[:upper:]' '[:lower:]')"
 export E2E_DATA_REDIS_DIR=$(mktemp -d "${TMPDIR:-/tmp/}"/tidbai-redis.XXXXXXXX | sed 's#//#/#g')
 echo E2E_DOCKER_TAG_FRONTEND: ${E2E_DOCKER_TAG_FRONTEND}
 echo E2E_DOCKER_TAG_BACKEND: ${E2E_DOCKER_TAG_BACKEND}
@@ -40,6 +41,7 @@ function clean_up {
   # Stop dockers
   echo -e "$TAG Shutdown dockers..."
   docker compose down frontend background backend redis static-web-server
+  docker volume rm "$E2E_STORAGE_VOLUME" >/dev/null 2>&1 || true
 
   # Stop tiup playground and cleanup data
   echo -e "$TAG Stopping tiup playground cluster..."
@@ -79,7 +81,13 @@ docker compose run --rm backend /bin/sh -c "alembic upgrade head"
 
 echo -e "$TAG Execute bootstrap"
 openssl rand -base64 32 > "$E2E_DATA_STORAGE_DIR/.bootstrap-admin-password"
-docker compose run --rm backend python bootstrap.py --password-file /shared/data/.bootstrap-admin-password
+docker compose run --rm -T backend sh -eu -c '
+  umask 077
+  password_file=$(mktemp)
+  cat > "$password_file"
+  python bootstrap.py --password-file "$password_file"
+  rm -f "$password_file"
+' < "$E2E_DATA_STORAGE_DIR/.bootstrap-admin-password"
 {
   printf 'USERNAME=admin@example.com\nPASSWORD='
   cat "$E2E_DATA_STORAGE_DIR/.bootstrap-admin-password"

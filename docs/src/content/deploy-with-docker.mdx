@@ -36,6 +36,12 @@ This document provides instructions for deploying the entire Autoflow applicatio
       - Note: if you are using a self-managed TiDB cluster, you need to set `TIDB_SSL=false`.
     - `EMBEDDING_MAX_TOKENS`: set them according to the embedding model you choose before, it can not be changed after the deployment.(We will remove it in the future, and move it to the admin panel)
 
+    Fresh installations use the `autoflow-data` Docker volume from `.env.example`. The API and Celery workers share it as UID/GID 10001. Existing installations with no `AUTOFLOW_DATA_MOUNT` setting still mount `./data`. Before upgrading an existing bind mount, stop the API and background workers, back up the directory, and grant UID/GID 10001 access to its existing contents. Keep private uploads and bootstrap files restricted to that identity. Preserve `./data` in the configuration when retaining an existing dataset. Check read and write access before restarting:
+
+    ```bash
+    docker compose run --rm --no-deps backend sh -ec 'test -r /shared/data && test -w /shared/data && test -x /shared/data'
+    ```
+
 3. Migrate the database schema:
 
     ```bash
@@ -53,7 +59,7 @@ This document provides instructions for deploying the entire Autoflow applicatio
       python bootstrap.py --email new-admin@example.com --password-file /run/secrets/admin-password
     ```
 
-    Password files must have mode 600; passwords must contain 16–1024 characters.
+    Password files mounted into the container must be readable by UID 10001 with mode 600; passwords must contain 16–1024 characters.
     Passwords are never printed in container logs. To reset the administrator's
     password and revoke previous sessions and API keys:
 
@@ -96,24 +102,15 @@ After you deploy the application, you need to initialize the application by foll
 
 This section will help you upgrade pingcap/autoflow to the new version.
 
-Suppose you want to upgrade pingcap/autoflow from 0.3.0 to 0.3.1. Follow these steps:
+For source-based Compose deployments, update the checkout to a reviewed release and rebuild the two backend targets. The API target excludes the browser. The worker includes the headless Chromium binary for web document imports. The external backend port remains 8000.
 
-1. Edit your docker-compose.yml file to use the new image version.
+1. Keep the existing storage mount and verify its permissions as described above.
 
-    ```yaml
-    services:
-      backend:
-        image: tidbai/backend:0.3.1
-      frontend:
-        image: tidbai/frontend:0.3.1
-      background:
-        image: tidbai/backend:0.3.1
-    ```
-
-2. Pull the new image:
+2. Build the API and worker from the same source revision and pull the frontend image:
 
     ```bash
-    docker compose pull
+    docker compose build backend background
+    docker compose pull frontend
     ```
 
 3. Migrate the database schema:

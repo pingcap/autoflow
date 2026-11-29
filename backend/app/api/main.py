@@ -54,6 +54,7 @@ from app.api.routes.retrieve import (
     routes as retrieve_routes,
 )
 
+from app.security.login_limits import admit_password_login
 from app.auth.users import (
     auth_backend,
     fastapi_users,
@@ -121,5 +122,8 @@ admin_router.include_router(admin_user.router)
 api_router.include_router(admin_router)
 
 api_router.include_router(
-    fastapi_users.get_auth_router(auth_backend), prefix="/auth", tags=["auth"]
+    fastapi_users.get_auth_router(auth_backend),
+    prefix="/auth",
+    tags=["auth"],
+    dependencies=[Depends(admit_password_login)],
 )

@@ -15,14 +15,16 @@ from app.core.db import get_db_async_session, get_db_session
 from app.models import User, UserSession
 from app.models.site_setting import SiteSetting
 from app.models.staff_action_log import StaffActionLog
+from app.security import login_limits
 from app.security.audit import AuditMiddleware
 from app.site_settings import SiteSetting as settings_proxy
 
 
 def test_edit_after_recent_password_login_is_attached_to_that_session(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, redis_server
 ):
     monkeypatch.setattr(type(settings_proxy), "update_db_cache", lambda *a, **kw: None)
+    monkeypatch.setattr(login_limits, "get_quota_redis", lambda: redis_server)
     asyncio.run(check_login_and_edit(tmp_path / "settings.db"))
 
 

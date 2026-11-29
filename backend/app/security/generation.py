@@ -24,7 +24,7 @@ current_generation = ContextVar("current_generation", default=None)
 
 
 @lru_cache(maxsize=1)
-def get_generation_limiter():
+def get_quota_redis():
     from app.core.config import settings
 
     url = (
@@ -32,14 +32,21 @@ def get_generation_limiter():
         if settings.GENERATION_REDIS_URL
         else settings.CELERY_BROKER_URL
     )
+    return Redis.from_url(
+        url,
+        socket_connect_timeout=2,
+        socket_timeout=2,
+        decode_responses=True,
+        max_connections=40,
+    )
+
+
+@lru_cache(maxsize=1)
+def get_generation_limiter():
+    from app.core.config import settings
+
     return GenerationLimiter(
-        Redis.from_url(
-            url,
-            socket_connect_timeout=2,
-            socket_timeout=2,
-            decode_responses=True,
-            max_connections=40,
-        ),
+        get_quota_redis(),
         settings.SECRET_KEY.get_secret_value(),
         settings.GENERATION_LIMITS,
         settings.GENERATION_QUOTA_NAMESPACE,

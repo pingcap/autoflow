@@ -45,6 +45,14 @@ class KnowledgeBaseDataSource(SQLModel, table=True):
     __tablename__ = "knowledge_base_datasources"
 
 
+class PendingDataSourceRemoval(SQLModel, table=True):
+    """The exact membership retired by a committed removal request."""
+
+    __tablename__ = "pending_datasource_removals"
+    knowledge_base_id: int = Field(primary_key=True, foreign_key="knowledge_bases.id")
+    data_source_id: int = Field(primary_key=True, foreign_key="data_sources.id")
+
+
 # Chunking Settings.
 
 

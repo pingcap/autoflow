@@ -1,15 +1,16 @@
 from celery.utils.log import get_task_logger
 from sqlalchemy import delete
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.celery import app as celery_app
 from app.core.db import engine
-from app.exceptions import KBNotFound
+from app.exceptions import KBDataSourceNotFound, KBNotFound
 from app.models import (
     Document,
     KnowledgeBaseDataSource,
     DataSource,
 )
+from app.models.knowledge_base import PendingDataSourceRemoval
 from app.rag.datasource import get_data_source_loader
 from app.repositories import knowledge_base_repo, document_repo
 from .build_index import build_index_for_document
@@ -66,6 +67,22 @@ def import_documents_from_kb_datasource(kb_id: int, data_source_id: int):
             )
 
             for document in loader.load_documents():
+                # Loading may span several commits. Serialize each write with removal.
+                knowledge_base_repo.lock_active_ids(session, [kb_id])
+                membership = session.get(
+                    KnowledgeBaseDataSource,
+                    (kb_id, data_source_id),
+                    with_for_update=True,
+                )
+                if membership is None:
+                    return
+                if (document.knowledge_base_id, document.data_source_id) != (
+                    kb_id,
+                    data_source_id,
+                ):
+                    raise ValueError(
+                        "Document scope differs from its source membership"
+                    )
                 session.add(document)
                 session.commit()
 
@@ -74,6 +91,12 @@ def import_documents_from_kb_datasource(kb_id: int, data_source_id: int):
         stats_for_knowledge_base.delay(kb_id)
         logger.info(
             f"Successfully imported documents for from datasource #{data_source_id}"
+        )
+    except (KBNotFound, KBDataSourceNotFound):
+        logger.info(
+            "Skipping import for inactive KB/source pair (%s, %s)",
+            kb_id,
+            data_source_id,
         )
     except Exception as e:
         logger.exception(
@@ -119,9 +142,12 @@ def purge_knowledge_base_related_resources(kb_id: int):
     """
 
     with Session(engine) as session:
-        knowledge_base = knowledge_base_repo.must_get(
-            session, kb_id, show_soft_deleted=True
-        )
+        try:
+            knowledge_base = knowledge_base_repo.must_get(
+                session, kb_id, show_soft_deleted=True
+            )
+        except KBNotFound:
+            return
         if (
             knowledge_base.deleted_at is None
             or knowledge_base_repo.list_linked_chat_engines(session, kb_id)
@@ -130,8 +156,6 @@ def purge_knowledge_base_related_resources(kb_id: int):
                 "Skipping purge of active or referenced knowledge base #%s", kb_id
             )
             return
-
-        data_source_ids = [datasource.id for datasource in knowledge_base.data_sources]
 
         # Drop entities_{kb_id}, relationships_{kb_id} tables.
         tidb_graph_store = get_kb_tidb_graph_store(session, knowledge_base)
@@ -148,28 +172,32 @@ def purge_knowledge_base_related_resources(kb_id: int):
             f"Dropped tidb vector store of knowledge base #{kb_id} successfully."
         )
 
-        # Delete documents.
-        stmt = delete(Document).where(Document.knowledge_base_id == kb_id)
-        session.exec(stmt)
-        logger.info(f"Deleted documents of knowledge base #{kb_id} successfully.")
-
-        # Delete data sources and links.
-        if len(data_source_ids) > 0:
-            stmt = delete(KnowledgeBaseDataSource).where(
-                KnowledgeBaseDataSource.knowledge_base_id == kb_id
+        # DDL above can commit implicitly on TiDB. Collect all owned memberships
+        # afterwards, including removals that were queued before the KB retired.
+        sources = set()
+        for model in (KnowledgeBaseDataSource, PendingDataSourceRemoval):
+            sources.update(
+                session.exec(
+                    select(model.data_source_id)
+                    .where(model.knowledge_base_id == kb_id)
+                    .with_for_update()
+                )
             )
-            session.exec(stmt)
-            logger.info(
-                f"Deleted linked data sources of knowledge base #{kb_id} successfully."
+        # Earlier workers removed the membership before enqueuing cleanup.
+        legacy_sources = (
+            select(Document.data_source_id)
+            .join(DataSource, DataSource.id == Document.data_source_id)
+            .where(
+                Document.knowledge_base_id == kb_id, DataSource.deleted_at.is_not(None)
             )
-
-            stmt = delete(DataSource).where(DataSource.id.in_(data_source_ids))
-            session.exec(stmt)
-            logger.info(
-                f"Deleted data sources {', '.join([f'#{did}' for did in data_source_ids])} successfully."
-            )
-
-        # Delete knowledge base.
+        )
+        sources.update(session.exec(legacy_sources))
+        for source_id in sorted(sources):
+            knowledge_base_repo.lock_datasource(session, source_id)
+        session.exec(delete(Document).where(Document.knowledge_base_id == kb_id))
+        for model in (KnowledgeBaseDataSource, PendingDataSourceRemoval):
+            session.exec(delete(model).where(model.knowledge_base_id == kb_id))
+        knowledge_base_repo.delete_unused_datasources(session, sorted(sources))
         session.delete(knowledge_base)
         logger.info(f"Deleted knowledge base #{kb_id} successfully.")
 
@@ -183,12 +211,34 @@ def purge_kb_datasource_related_resources(kb_id: int, datasource_id: int):
     """
 
     with Session(engine) as session:
-        kb = knowledge_base_repo.must_get(session, kb_id, show_soft_deleted=True)
-        datasource = knowledge_base_repo.must_get_kb_datasource(
-            session, kb, datasource_id, show_soft_deleted=True
-        )
-        assert datasource.deleted_at is not None
+        try:
+            knowledge_base_repo.lock_active_ids(session, [kb_id])
+        except KBNotFound:
+            return  # Whole-KB retirement also owns its pending removals.
+        if not knowledge_base_repo.lock_datasource(session, datasource_id):
+            return
+        pair = (kb_id, datasource_id)
+        if session.get(KnowledgeBaseDataSource, pair, with_for_update=True) is not None:
+            return
+        removal = session.get(PendingDataSourceRemoval, pair, with_for_update=True)
+        if removal is None:
+            # Old releases detached the link and soft-deleted the source. Only
+            # proceed when persisted documents establish the exact retired pair.
+            legacy_document = session.exec(
+                select(Document.id)
+                .join(DataSource, DataSource.id == Document.data_source_id)
+                .where(
+                    Document.knowledge_base_id == kb_id,
+                    DataSource.id == datasource_id,
+                    DataSource.deleted_at.is_not(None),
+                )
+                .limit(1)
+                .with_for_update()
+            ).first()
+            if legacy_document is None:
+                return
 
+        kb = knowledge_base_repo.must_get(session, kb_id)
         chunk_model = get_kb_chunk_model(kb)
         entity_model = get_kb_entity_model(kb)
         relationship_model = get_kb_relationship_model(kb)
@@ -196,7 +246,7 @@ def purge_kb_datasource_related_resources(kb_id: int, datasource_id: int):
         chunk_repo = ChunkRepo(chunk_model)
         graph_repo = GraphRepo(entity_model, relationship_model, chunk_model)
 
-        graph_repo.delete_data_source_relationships(session, datasource_id)
+        graph_repo.delete_data_source_relationships(session, kb_id, datasource_id)
         logger.info(
             f"Deleted relationships generated by chunks from data source #{datasource_id} successfully."
         )
@@ -204,16 +254,18 @@ def purge_kb_datasource_related_resources(kb_id: int, datasource_id: int):
         graph_repo.delete_orphaned_entities(session)
         logger.info("Deleted orphaned entities successfully.")
 
-        chunk_repo.delete_by_datasource(session, datasource_id)
+        chunk_repo.delete_by_datasource(session, kb_id, datasource_id)
         logger.info(f"Deleted chunks from data source #{datasource_id} successfully.")
 
-        document_repo.delete_by_datasource(session, datasource_id)
+        document_repo.delete_by_datasource(session, kb_id, datasource_id)
         logger.info(
             f"Deleted documents from data source #{datasource_id} successfully."
         )
 
-        session.delete(datasource)
-        logger.info(f"Deleted data source #{datasource_id} successfully.")
+        if removal is not None:
+            session.delete(removal)
+            session.flush()
+        knowledge_base_repo.delete_unused_datasources(session, [datasource_id])
 
         session.commit()
 

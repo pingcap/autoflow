@@ -24,7 +24,7 @@ from app.models import (
 from app.models.chat_engine import ChatEngine, KnowledgeBaseOption
 from app.models.chunk import get_kb_chunk_model
 from app.models.data_source import DataSource
-from app.models.knowledge_base import IndexMethod
+from app.models.knowledge_base import IndexMethod, PendingDataSourceRemoval
 from app.repositories.base_repo import BaseRepo
 from app.repositories.chunk import ChunkRepo
 from app.repositories.graph import get_kb_graph_repo
@@ -331,7 +331,14 @@ class KnowledgeBaseRepo(BaseRepo):
         datasource_id: int,
         show_soft_deleted: bool = False,
     ) -> DataSource:
-        stmt = select(DataSource).where(DataSource.id == datasource_id)
+        stmt = (
+            select(DataSource)
+            .join(KnowledgeBaseDataSource)
+            .where(
+                DataSource.id == datasource_id,
+                KnowledgeBaseDataSource.knowledge_base_id == kb.id,
+            )
+        )
         if not show_soft_deleted:
             stmt = stmt.where(DataSource.deleted_at == None)
         return session.exec(stmt).first()
@@ -353,6 +360,14 @@ class KnowledgeBaseRepo(BaseRepo):
     def add_kb_datasource(
         self, session: Session, kb: KnowledgeBase, data_source: DataSource
     ) -> DataSource:
+        self.lock_active_ids(session, [kb.id])
+        if data_source.id is not None and self.lock_datasource(session, data_source.id):
+            # Reattaching a source cancels unprocessed retirement of this pair.
+            removal = session.get(
+                PendingDataSourceRemoval, (kb.id, data_source.id), with_for_update=True
+            )
+            if removal is not None:
+                session.delete(removal)
         session.add(data_source)
         kb.data_sources.append(data_source)
 
@@ -376,19 +391,49 @@ class KnowledgeBaseRepo(BaseRepo):
         )
         return paginate(session, query, params)
 
-    def remove_kb_datasource(
-        self, session: Session, kb: KnowledgeBase, data_source: DataSource
-    ) -> None:
-        # Flag the data source to be deleted.
-        data_source.deleted_at = datetime.now(UTC)
-        session.add(data_source)
-
-        # Remove the data source from the knowledge base.
-        stmt = delete(KnowledgeBaseDataSource).where(
-            KnowledgeBaseDataSource.knowledge_base_id == kb.id,
-            KnowledgeBaseDataSource.data_source_id == data_source.id,
+    def lock_datasource(self, session: Session, datasource_id: int) -> bool:
+        return (
+            session.exec(
+                select(DataSource.id)
+                .where(DataSource.id == datasource_id)
+                .with_for_update()
+            ).first()
+            is not None
         )
-        session.exec(stmt)
+
+    def remove_kb_datasource(
+        self, session: Session, kb_id: int, datasource_id: int
+    ) -> None:
+        self.lock_active_ids(session, [kb_id])
+        if not self.lock_datasource(session, datasource_id):
+            raise KBDataSourceNotFound(kb_id, datasource_id)
+        # A retry after a broker failure can schedule the same committed removal.
+        if session.get(
+            PendingDataSourceRemoval, (kb_id, datasource_id), with_for_update=True
+        ):
+            return
+        link = session.get(
+            KnowledgeBaseDataSource, (kb_id, datasource_id), with_for_update=True
+        )
+        if link is None:
+            raise KBDataSourceNotFound(kb_id, datasource_id)
+        session.delete(link)
+        session.add(
+            PendingDataSourceRemoval(
+                knowledge_base_id=kb_id, data_source_id=datasource_id
+            )
+        )
+
+    def delete_unused_datasources(self, session: Session, ids: list[int]) -> None:
+        if not ids:
+            return
+        stmt = delete(DataSource).where(DataSource.id.in_(ids))
+        for model in (KnowledgeBaseDataSource, PendingDataSourceRemoval, Document):
+            referenced = select(model.data_source_id).where(
+                model.data_source_id == DataSource.id
+            )
+            stmt = stmt.where(~referenced.exists())
+        session.exec(stmt.execution_options(synchronize_session=False))
 
     def list_linked_chat_engines(
         self, session: Session, kb_id: int, *, current_read: bool = False

@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 import requests
+from sqlalchemy import text
 from sqlmodel import Session, create_engine
 
 from app.core.config import settings
@@ -14,13 +15,37 @@ from app.rag.chat.config import ChatEngineConfig
 
 @pytest.mark.parametrize(
     "outcome",
-    ["disabled", "success", "timeout", "http", "invalid-json", "missing-id", "trace"],
+    [
+        "disabled",
+        "success",
+        "global-off",
+        "public-off",
+        "missing-policy-table",
+        "timeout",
+        "http",
+        "invalid-json",
+        "missing-id",
+        "trace",
+    ],
 )
 def test_completed_answer_is_saved_when_verification_is_optional(
     outcome, monkeypatch, caplog
 ):
     engine = create_engine("sqlite://")
     ChatMessage.__table__.create(engine)
+    if outcome != "missing-policy-table":
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "CREATE TABLE site_settings (name TEXT PRIMARY KEY, value JSON)"
+            )
+            for name, enabled in [
+                ("enable_post_verifications", outcome != "global-off"),
+                ("enable_post_verifications_for_widgets", outcome != "public-off"),
+            ]:
+                conn.execute(
+                    text("INSERT INTO site_settings VALUES (:name, :value)"),
+                    {"name": name, "value": "true" if enabled else "false"},
+                )
     chat_id = uuid4()
     verifier_url = "https://verifier.example.test/jobs"
     provider = Mock()
@@ -46,6 +71,7 @@ def test_completed_answer_is_saved_when_verification_is_optional(
     )
 
     flow = chat_flow.ChatFlow.__new__(chat_flow.ChatFlow)
+    flow.internal_evaluation = False
     flow.engine_config = ChatEngineConfig(
         post_verification_url=None if outcome == "disabled" else verifier_url,
     )
@@ -78,10 +104,48 @@ def test_completed_answer_is_saved_when_verification_is_optional(
     assert saved[1].post_verification_result_url == (
         f"{verifier_url}/42" if outcome == "success" else None
     )
-    if outcome in ("disabled", "trace"):
+    if outcome in ("disabled", "global-off", "public-off", "missing-policy-table"):
+        flow._trace_manager.span.assert_not_called()
+    if outcome in (
+        "disabled",
+        "global-off",
+        "public-off",
+        "missing-policy-table",
+        "trace",
+    ):
         provider.assert_not_called()
     else:
         provider.assert_called_once()
-    if outcome not in ("disabled", "success"):
+    if outcome not in ("disabled", "success", "global-off", "public-off"):
         assert "Post-verification unavailable" in caplog.text
         assert "private-provider-detail" not in caplog.text
+
+
+def test_verification_uses_committed_settings_and_server_side_context(tmp_path):
+    from app.site_settings import allow_post_verification
+
+    db = create_engine(f"sqlite:///{tmp_path / 'settings.db'}")
+    with db.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE site_settings (name TEXT PRIMARY KEY, value JSON)"
+        )
+    with Session(db) as chat:
+        assert not allow_post_verification(chat, internal_evaluation=False)
+        assert allow_post_verification(chat, internal_evaluation=True)
+        with db.begin() as writer:
+            writer.exec_driver_sql(
+                "INSERT INTO site_settings VALUES ('enable_post_verifications_for_widgets','true')"
+            )
+        assert allow_post_verification(chat, internal_evaluation=False)
+        with db.begin() as writer:
+            writer.exec_driver_sql(
+                "INSERT INTO site_settings VALUES ('enable_post_verifications','false')"
+            )
+        assert not allow_post_verification(chat, internal_evaluation=False)
+        assert not allow_post_verification(chat, internal_evaluation=True)
+        with db.begin() as writer:
+            writer.exec_driver_sql(
+                """UPDATE site_settings SET value='"true"' WHERE name='enable_post_verifications'"""
+            )
+        assert not allow_post_verification(chat, internal_evaluation=True)
+    db.dispose()

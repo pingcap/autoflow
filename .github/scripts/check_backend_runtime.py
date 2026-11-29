@@ -55,6 +55,8 @@ def check_inside(component):
     assert not os.access("/app/app/api_server.py", os.W_OK)
     shared = Path("/shared/data/runtime-check")
     if component == "api":
+        # The loopback-only smoke test uses the schema as a database-free HTTP route.
+        os.environ["ENABLE_API_DOCS"] = "true"
         from app.api_server import app
         from uvicorn import Config, Server
         import asyncio

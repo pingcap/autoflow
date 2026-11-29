@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import text, delete
 from sqlmodel import Session, select, func
 
+from app.auth.chat_access import can_continue_chat
 from app.auth.chat_engines import can_use_private_engines
 from app.api.routes.models import (
     RequiredConfigStatus,
@@ -92,17 +93,20 @@ def get_final_chat_result(
     )
 
 
-def user_can_view_chat(chat: DBChat, user: Optional[User]) -> bool:
+def user_can_view_chat(
+    chat: DBChat, user: Optional[User], browser_id: str | None = None
+) -> bool:
+    if chat.deleted_at:
+        return False
     if can_use_private_engines(user):
         return True
     return bool(
-        not chat.deleted_at
-        and chat.engine
+        chat.engine
         and not chat.engine.deleted_at
         and chat.engine.is_public
         and (
             chat.visibility == ChatVisibility.PUBLIC
-            or (user and chat.user_id == user.id)
+            or can_continue_chat(chat, user, browser_id)
         )
     )
 

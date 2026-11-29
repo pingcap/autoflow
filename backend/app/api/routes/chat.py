@@ -135,7 +135,7 @@ def get_chat(
     response.headers["Cache-Control"] = "private, no-store"
     chat = chat_repo.must_get(session, chat_id)
 
-    if not user_can_view_chat(chat, user):
+    if not user_can_view_chat(chat, user, request.state.browser_id):
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Access denied")
 
     show_sources = chat_sources_visible(chat)
@@ -191,11 +191,18 @@ def delete_chat(session: SessionDep, user: CurrentUserDep, chat_id: UUID):
     "/chat-messages/{chat_message_id}/subgraph",
     response_model=KnowledgeGraphRetrievalResult,
 )
-def get_chat_subgraph(session: SessionDep, user: OptionalUserDep, chat_message_id: int):
+def get_chat_subgraph(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    user: OptionalUserDep,
+    chat_message_id: int,
+):
+    response.headers["Cache-Control"] = "private, no-store"
     try:
         chat_message = chat_repo.must_get_message(session, chat_message_id)
 
-        if not user_can_view_chat(chat_message.chat, user):
+        if not user_can_view_chat(chat_message.chat, user, request.state.browser_id):
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
             )
@@ -221,7 +228,7 @@ def get_recommended_questions(
     try:
         chat_message = chat_repo.must_get_message(session, chat_message_id)
 
-        if not user_can_view_chat(chat_message.chat, user):
+        if not user_can_view_chat(chat_message.chat, user, request.state.browser_id):
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
             )
@@ -248,7 +255,7 @@ def refresh_recommended_questions(
     try:
         chat_message = chat_repo.must_get_message(session, chat_message_id)
 
-        if not user_can_view_chat(chat_message.chat, user):
+        if not user_can_view_chat(chat_message.chat, user, request.state.browser_id):
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
             )

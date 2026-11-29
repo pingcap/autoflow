@@ -32,9 +32,7 @@ dependencies = [
     "sentry-sdk>=2.5.1",
     "langfuse>=2.59.1",
     "langchain-openai>=0.2.9",
-    # Pin ragas to 0.2.6 to avoid async loop error:
-    # https://github.com/explodinggradients/ragas/issues/1819
-    "ragas==0.2.6",
+    "ragas==0.4.4",
     "deepeval>=0.21.73",
     "click>=8.1.7",
     "tenacity~=8.4.0",

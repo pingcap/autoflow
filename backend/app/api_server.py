@@ -1,4 +1,4 @@
-import app.logger
+from app.logger import protect_server_logs
 import sentry_sdk
 
 from dotenv import load_dotenv
@@ -31,6 +31,7 @@ if settings.SENTRY_DSN and settings.ENVIRONMENT != "local":
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    protect_server_logs()
     SiteSetting.update_db_cache()
     yield
 

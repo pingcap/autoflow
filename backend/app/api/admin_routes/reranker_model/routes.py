@@ -81,9 +81,9 @@ def test_reranker_model(
         success = True
         error = ""
     except Exception as e:
-        logger.info(f"Failed to test reranker model: {e}")
+        logger.warning("Model test failed (%s)", type(e).__name__)
         success = False
-        error = str(e)
+        error = "Model test failed. Check the endpoint, credentials and model configuration."
     return RerankerModelTestResult(success=success, error=error)
 
 

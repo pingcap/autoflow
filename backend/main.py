@@ -1,6 +1,5 @@
 import warnings
 import logging
-from logging.config import dictConfig
 from contextlib import asynccontextmanager
 
 import click
@@ -14,44 +13,12 @@ from dotenv import load_dotenv
 from app.security.generation_body import GenerationBodyLimitMiddleware
 from app.api.main import api_router
 from app.core.config import settings, Environment
+from app.logger import configure_logging, protect_server_logs
 from app.site_settings import SiteSetting
 from app.auth.browser_session import identify_browser
 
-dictConfig(
-    {
-        "version": 1,
-        "disable_existing_loggers": False,
-        "formatters": {
-            "default": {
-                "format": "%(asctime)s - %(name)s:%(lineno)d - %(levelname)s - %(message)s",
-            },
-        },
-        "handlers": {
-            "console": {
-                "class": "logging.StreamHandler",
-                "formatter": "default",
-            },
-        },
-        "root": {
-            "level": logging.INFO
-            if settings.ENVIRONMENT != Environment.LOCAL
-            else logging.DEBUG,
-            "handlers": ["console"],
-        },
-        "loggers": {
-            "uvicorn.error": {
-                "level": "ERROR",
-                "handlers": ["console"],
-                "propagate": False,
-            },
-            "uvicorn.access": {
-                "level": "INFO",
-                "handlers": ["console"],
-                "propagate": False,
-            },
-        },
-    }
-)
+_LOG_LEVEL = logging.DEBUG if settings.ENVIRONMENT == Environment.LOCAL else logging.INFO
+configure_logging(_LOG_LEVEL)
 
 
 logger = logging.getLogger(__name__)
@@ -75,6 +42,7 @@ if settings.SENTRY_DSN and settings.ENVIRONMENT != "local":
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    protect_server_logs()
     SiteSetting.update_db_cache()
     yield
 
@@ -128,6 +96,7 @@ def runserver(host, port, workers):
         host=host,
         port=port,
         reload=True,
+        log_config=None,
         log_level="debug",
         workers=workers,
     )

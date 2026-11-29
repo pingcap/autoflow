@@ -57,9 +57,9 @@ def test_embedding_model(
         success = True
         error = ""
     except Exception as e:
-        logger.info(f"Failed to test embedding model: {e}")
+        logger.warning("Model test failed (%s)", type(e).__name__)
         success = False
-        error = str(e)
+        error = "Model test failed. Check the endpoint, credentials and model configuration."
     return EmbeddingModelTestResult(success=success, error=error)
 
 

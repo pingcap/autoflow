@@ -62,9 +62,9 @@ def test_llm(
         success = True
         error = ""
     except Exception as e:
-        logger.info(f"Failed to test LLM: {e}")
+        logger.warning("Model test failed (%s)", type(e).__name__)
         success = False
-        error = str(e)
+        error = "Model test failed. Check the endpoint, credentials and model configuration."
     return LLMTestResult(success=success, error=error)
 
 

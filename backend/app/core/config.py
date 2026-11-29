@@ -1,6 +1,6 @@
 import enum
 from typing import Annotated, Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from pydantic import (
     AnyUrl,
@@ -56,6 +56,32 @@ class Settings(BaseSettings):
         if not secure and info.data.get("ENVIRONMENT") != Environment.LOCAL:
             raise ValueError("Secure cookies are required outside local development.")
         return secure
+
+    CRAWLER_ALLOWED_PRIVATE_ORIGINS: list[str] = Field(
+        default_factory=list, max_length=100
+    )
+
+    @field_validator("CRAWLER_ALLOWED_PRIVATE_ORIGINS")
+    @classmethod
+    def validate_crawler_origins(cls, values):
+        for value in values:
+            parsed = urlsplit(value)
+            if (
+                parsed.scheme not in {"http", "https"}
+                or not parsed.hostname
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.path not in {"", "/"}
+                or parsed.query
+                or parsed.fragment
+                or "*" in value
+                or "\\" in value
+                or any(ord(c) < 33 for c in value)
+            ):
+                raise ValueError("Crawler origins must be exact HTTP(S) origins")
+            # Parsing the port also rejects malformed or out-of-range values.
+            _ = parsed.port
+        return values
 
     BROWSER_ID_COOKIE_NAME: str = "bid"
     BROWSER_ID_COOKIE_MAX_AGE: int = 3600 * 24 * 365 * 2

@@ -18,7 +18,7 @@ uv sync
 cp .env.example .env
 ```
 
-Edit `.env` to set environment variables.
+Edit `.env` to set environment variables. For local HTTP development, set `ENVIRONMENT=local`. To serve Swagger UI, ReDoc, and the OpenAPI schema, set `ENABLE_API_DOCS=true` and restart the backend. Anyone who can reach the backend can read those pages while enabled.
 
 
 Configure independent `SECRET_KEY` and base64 `DATA_ENCRYPTION_KEY` values in the

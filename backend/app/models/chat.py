@@ -13,7 +13,7 @@ from sqlmodel import (
 )
 
 from .base import IntEnumType, UUIDBaseModel, UpdatableBaseModel
-from app.utils.public_chat import public_engine_options, chat_hides_sources
+from app.rag.chat.public_options import chat_sources_visible, public_engine_options
 
 
 class ChatVisibility(int, enum.Enum):
@@ -55,13 +55,9 @@ class Chat(UUIDBaseModel, UpdatableBaseModel, table=True):
 
     @field_serializer("engine_options", when_used="json")
     def public_options(self, value):
-        public = public_engine_options(value)
-        if chat_hides_sources(self):
-            public["hide_sources"] = True
-            public["knowledge_graph"]["enabled"] = False
-        return public
+        return public_engine_options(value, hide_sources=not chat_sources_visible(self))
 
-    @field_serializer("browser_id", "api_key_id", when_used="json")
+    @field_serializer("browser_id", "api_key_id")
     def private_browser_id(self, value) -> None:
         return None
 

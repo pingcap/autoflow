@@ -25,7 +25,8 @@ export function parseHref (source: ChatMessageSource, chatId?: string): { href: 
   if (/^https?:\/\//.test(source.source_uri)) {
     return { href: source.source_uri, target: '_blank' };
   } else if (source.source_uri.startsWith('uploads/')) {
-    return { href: `/api/v1/documents/${source.id}/download${chatId ? `?chat_id=${encodeURIComponent(chatId)}` : ''}`, download: source.source_uri.slice(source.source_uri.lastIndexOf('/') + 1) };
+    const chat = chatId ? `?chat_id=${encodeURIComponent(chatId)}` : '';
+    return { href: `/api/v1/documents/${source.id}/download${chat}`, download: source.name };
   } else {
     return { href: '#' };
   }

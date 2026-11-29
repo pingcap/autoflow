@@ -60,8 +60,9 @@ def get_kb_document_by_id(
     doc_id: int,
 ) -> Document:
     try:
-        document = document_repo.must_get(session, doc_id)
-        assert document.knowledge_base_id == kb_id
+        (document,) = document_repo.require_in_knowledge_base(
+            session, kb_id, [doc_id], include_content=True
+        )
         return document
     except HTTPException:
         raise
@@ -79,6 +80,7 @@ def list_kb_document_chunks(
 ) -> list[ChunkItem]:
     try:
         kb = knowledge_base_repo.must_get(session, kb_id)
+        document_repo.require_in_knowledge_base(session, kb.id, [doc_id])
         chunk_repo = ChunkRepo(get_kb_chunk_model(kb))
         return chunk_repo.get_document_chunks(session, doc_id)
     except HTTPException:
@@ -97,8 +99,7 @@ def remove_kb_document(
 ) -> RebuildIndexResult:
     try:
         kb = knowledge_base_repo.must_get(session, kb_id)
-        doc = document_repo.must_get(session, document_id)
-        assert doc.knowledge_base_id == kb.id
+        (doc,) = document_repo.require_in_knowledge_base(session, kb.id, [document_id])
 
         chunk_model = get_kb_chunk_model(kb)
         entity_model = get_kb_entity_model(kb)
@@ -177,10 +178,11 @@ def rebuild_kb_document_index_by_ids(
     reindex_completed_task: bool = False,
 ) -> RebuildIndexResult:
     kb = knowledge_base_repo.must_get(db_session, kb_id)
+    # Validate the entire batch before changing state or enqueueing work.
+    documents = document_repo.require_in_knowledge_base(db_session, kb.id, document_ids)
     kb_chunk_repo = ChunkRepo(get_kb_chunk_model(kb))
 
     # Retry failed vector index tasks.
-    documents = document_repo.fetch_by_ids(db_session, document_ids)
     reindex_document_ids = []
     ignore_document_ids = []
 
@@ -188,8 +190,8 @@ def rebuild_kb_document_index_by_ids(
         # TODO: check NOT_STARTED, PENDING, RUNNING
         if doc.index_status != DocIndexTaskStatus.FAILED and not reindex_completed_task:
             ignore_document_ids.append(doc.id)
-        else:
-            reindex_document_ids.append(doc.id)
+            continue
+        reindex_document_ids.append(doc.id)
 
         doc.index_status = DocIndexTaskStatus.PENDING
         db_session.add(doc)

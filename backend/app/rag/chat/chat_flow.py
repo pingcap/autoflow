@@ -1,5 +1,4 @@
 from fastapi import HTTPException
-from app.auth.chat_access import user_can_edit_chat
 import json
 import logging
 from datetime import datetime, UTC
@@ -17,6 +16,8 @@ from llama_index.core.schema import NodeWithScore
 from app.security.prompt_template import SafePromptTemplate
 
 from sqlmodel import Session
+from app.auth.chat_access import can_continue_chat
+from app.auth.chat_engines import can_use_private_engines
 from app.core.config import settings
 from app.exceptions import ChatNotFound
 from app.models import (
@@ -26,6 +27,7 @@ from app.models import (
     ChatMessage as DBChatMessage,
 )
 from app.rag.chat.config import ChatEngineConfig
+from app.rag.chat.public_options import chat_sources_visible
 from app.rag.chat.retrieve.retrieve_flow import SourceDocument, RetrieveFlow
 from app.rag.chat.stream_protocol import (
     ChatEvent,
@@ -59,7 +61,7 @@ class ChatFlow:
         self,
         *,
         db_session: Session,
-        user: User,
+        user: User | None,
         browser_id: str,
         origin: str,
         chat_messages: List[ChatMessage],
@@ -68,6 +70,7 @@ class ChatFlow:
         api_key_id: Optional[int] = None,
         allowed_engine_ids: Optional[List[int]] = None,
         on_authorized=None,
+        trusted_evaluation: bool = False,
     ) -> None:
         self.chat_id = chat_id
         self.db_session = db_session
@@ -77,9 +80,10 @@ class ChatFlow:
 
         # Load chat engine and chat session.
         self.user_question, self.chat_history = parse_chat_messages(chat_messages)
+        need_public = not (trusted_evaluation or can_use_private_engines(user))
         if chat_id:
             self.db_chat_obj = chat_repo.get(self.db_session, chat_id)
-            if not self.db_chat_obj or not user_can_edit_chat(
+            if not self.db_chat_obj or not can_continue_chat(
                 self.db_chat_obj, user, browser_id
             ):
                 raise ChatNotFound(chat_id)
@@ -92,10 +96,9 @@ class ChatFlow:
                 raise ChatNotFound(chat_id)
             if not self.db_chat_obj.engine:
                 raise ChatNotFound(chat_id)
-            self.engine_config = ChatEngineConfig.load_from_db(
-                db_session,
-                self.db_chat_obj.engine.name,
-                need_public=not (user and user.is_superuser),
+            # Bind to the chat's own engine row rather than re-resolving by name.
+            self.engine_config = ChatEngineConfig.from_engine(
+                self.db_chat_obj.engine, need_public=need_public
             )
             self.db_chat_engine = self.engine_config.get_db_chat_engine()
             if api_key_id is not None and self.db_chat_engine.id not in (
@@ -115,7 +118,7 @@ class ChatFlow:
             ]
         else:
             self.engine_config = ChatEngineConfig.load_from_db(
-                db_session, engine_name, need_public=not (user and user.is_superuser)
+                db_session, engine_name, need_public=need_public
             )
             self.db_chat_engine = self.engine_config.get_db_chat_engine()
             if api_key_id is not None and self.db_chat_engine.id not in (
@@ -297,6 +300,7 @@ class ChatFlow:
             event_type=ChatEventType.DATA_PART,
             payload=ChatStreamDataPayload(
                 chat=self.db_chat_obj,
+                hide_sources=self.engine_config.hide_sources,
                 user_message=db_user_message,
                 assistant_message=db_assistant_message,
             ),
@@ -506,7 +510,10 @@ class ChatFlow:
                 event_type=ChatEventType.MESSAGE_ANNOTATIONS_PART,
                 payload=ChatStreamMessagePayload(
                     state=ChatMessageSate.SOURCE_NODES,
-                    context=[] if self.engine_config.hide_sources else source_documents,
+                    context=source_documents
+                    if chat_sources_visible(self.db_chat_obj)
+                    and not self.engine_config.hide_sources
+                    else [],
                 ),
             )
 
@@ -551,14 +558,15 @@ class ChatFlow:
         external_request_id = f"{chat_id}_{message_id}"
         qa_content = f"User question: {user_question}\n\nAnswer:\n{response_text}"
 
-        with self._trace_manager.span(
-            name="post_verification",
-            input={
-                "external_request_id": external_request_id,
-                "qa_content": qa_content,
-            },
-        ) as span:
-            try:
+        # Tracing and verification are optional. Neither can stop answer persistence.
+        try:
+            with self._trace_manager.span(
+                name="post_verification",
+                input={
+                    "external_request_id": external_request_id,
+                    "qa_content": qa_content,
+                },
+            ) as span:
                 with external_engine_session(
                     post_verification_url, verification=True
                 ) as session:
@@ -587,15 +595,17 @@ class ChatFlow:
                 )
 
                 return post_verification_link
-            except Exception as e:
-                logger.warning(
-                    "Post verification failed",
-                    extra={
-                        "event": "post_verification_failed",
-                        "error_type": type(e).__name__,
-                    },
-                )
-                return None
+        except Exception as exc:
+            # Verification is optional. Provider error text may contain private data.
+            logger.warning(
+                "Post-verification unavailable (%s)",
+                type(exc).__name__,
+                extra={
+                    "event": "post_verification_failed",
+                    "error_type": type(exc).__name__,
+                },
+            )
+            return None
 
     def _chat_finish(
         self,
@@ -639,6 +649,7 @@ class ChatFlow:
             event_type=ChatEventType.DATA_PART,
             payload=ChatStreamDataPayload(
                 chat=self.db_chat_obj,
+                hide_sources=self.engine_config.hide_sources,
                 user_message=db_user_message,
                 assistant_message=db_assistant_message,
             ),
@@ -749,6 +760,10 @@ class ChatFlow:
             # External engines currently use the streaming protocol only.
             stackvm_response_text = ""
             task_id = None
+            show_external_annotations = (
+                chat_sources_visible(self.db_chat_obj)
+                and not self.engine_config.hide_sources
+            )
             with external_engine_session(stream_chat_api_url) as session:
                 with session.post(
                     stream_chat_api_url, json=chat_params, stream=True
@@ -767,7 +782,7 @@ class ChatFlow:
                                 event_type=ChatEventType.TEXT_PART,
                                 payload=word,
                             )
-                        else:
+                        elif show_external_annotations:
                             yield line + b"\n"
 
                         try:
@@ -825,6 +840,7 @@ class ChatFlow:
             event_type=ChatEventType.DATA_PART,
             payload=ChatStreamDataPayload(
                 chat=self.db_chat_obj,
+                hide_sources=self.engine_config.hide_sources,
                 user_message=db_user_message,
                 assistant_message=db_assistant_message,
             ),

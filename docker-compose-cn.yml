@@ -6,9 +6,15 @@ services:
     restart: always
     volumes:
       - ./redis-data:/data
-    command: ["redis-server", "--loglevel", "warning"]
+      - ./docker/start-redis.sh:/usr/local/lib/start-redis.sh:ro
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a 64-character hex Redis password}
+    entrypoint: ["/bin/sh", "/usr/local/lib/start-redis.sh"]
 
   backend:
+    networks:
+      - default
+      - models
     image: registry.cn-beijing.aliyuncs.com/pingcap-ee/tidb.ai-backend:0.4.0
     restart: always
     depends_on:
@@ -16,6 +22,7 @@ services:
     ports:
       - "8000:80"
     env_file:
+      - ./docker/celery-redis.env
       - .env
     volumes:
       - ./data:/shared/data
@@ -41,15 +48,20 @@ services:
         max-file: "6"
 
   background:
+    networks:
+      - default
+      - models
     image: registry.cn-beijing.aliyuncs.com/pingcap-ee/tidb.ai-backend:0.4.0
     restart: always
     depends_on:
       - redis
     env_file:
+      - ./docker/celery-redis.env
       - .env
     volumes:
+      - ./backend/supervisord.conf:/usr/etc/supervisord.conf:ro
       - ./data:/shared/data
-    command: /usr/bin/supervisord
+    command: /usr/bin/supervisord -c /usr/etc/supervisord.conf
     logging:
       driver: json-file
       options:
@@ -66,6 +78,8 @@ services:
     pids_limit: 256
     mem_limit: 8g
     cpus: 2
+    networks:
+      - models
     environment:
       - SIDECAR_AUTH_TOKEN=${SIDECAR_AUTH_TOKEN:-}
       - PRE_LOAD_DEFAULT_EMBEDDING_MODEL=true
@@ -84,3 +98,7 @@ services:
     #           capabilities: [gpu]
     profiles:
       - local-embedding-reranker
+
+networks:
+  models:
+    internal: true

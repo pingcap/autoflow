@@ -552,3 +552,7 @@ out of the event.
 Collect this stream and the audit table in the deployment's restricted logging
 system, configure retention/alerts for authentication failures and privilege
 denials, and validate actual collector ingestion during rollout.
+
+## Existing guest conversations
+
+When upgrading from a version that issues v2 guest cookies, set `BROWSER_V2_MIGRATION_STARTED_AT` on every API replica to the same UTC Unix timestamp for the start of the rollout. Keep this timestamp fixed across restarts and redeployments. For one configured browser-session lifetime, a browser presenting its original v2 credential receives a signed cookie for its existing conversation fingerprint. At the end of the window remove the setting. Omitting the setting starts fresh guest sessions immediately. Account-owned conversations keep their existing owner.

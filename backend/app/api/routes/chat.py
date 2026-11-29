@@ -1,12 +1,13 @@
 import logging
 from uuid import UUID
-from typing import List, Optional, Annotated
+from typing import List, Optional, Annotated, Literal
 from http import HTTPStatus
 
 from pydantic import (
     BaseModel,
     Field,
     field_validator,
+    model_validator,
 )
 from fastapi import Header, APIRouter, Depends, HTTPException, Request, Response, Query
 from fastapi.responses import StreamingResponse
@@ -47,29 +48,56 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+class ClientChatMessage(BaseModel):
+    role: Literal["user", "assistant"] = "user"
+    content: str = Field(min_length=1, max_length=20_000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_text_blocks(cls, value):
+        # LlamaIndex serializes text messages as blocks. Only their text and
+        # role go into the conversation, just as with the plain text format.
+        if not isinstance(value, dict) or isinstance(value.get("content"), str):
+            return value
+        blocks = value.get("content", value.get("blocks"))
+        if isinstance(blocks, list) and all(
+            isinstance(block, dict)
+            and block.get("block_type") == "text"
+            and isinstance(block.get("text"), str)
+            for block in blocks
+        ):
+            return {**value, "content": "\n".join(block["text"] for block in blocks)}
+        return value
+
+    @field_validator("content")
+    @classmethod
+    def fits_database_text(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 65_535:
+            raise ValueError("message content exceeds 65535 UTF-8 bytes")
+        return value
+
+
 class ChatRequest(BaseModel):
-    messages: List[ChatMessage] = Field(
+    messages: List[ClientChatMessage] = Field(
+        min_length=1,
+        max_length=20,
         description=(
+            "Send up to 20 messages with at most 40,000 characters in total. "
             "The last user message starts the turn. On a new chat, preceding messages "
             "are saved as caller-supplied user context. With chat_id, saved history is used."
-        )
+        ),
     )
-    chat_engine: str = "default"
+    chat_engine: str = Field(default="default", min_length=1, max_length=100)
     chat_id: Optional[UUID] = None
     stream: bool = True
 
     @field_validator("messages")
     @classmethod
-    def check_messages(cls, messages: List[ChatMessage]) -> List[ChatMessage]:
-        if not messages:
-            raise ValueError("messages cannot be empty")
-        for m in messages:
-            if m.role not in [MessageRole.USER, MessageRole.ASSISTANT]:
-                raise ValueError("role must be either 'user' or 'assistant'")
-            if not m.content:
-                raise ValueError("message content cannot be empty")
-            if len(m.content) > 20000:
-                raise ValueError("message content cannot exceed 2000 characters")
+    def check_messages(
+        cls, messages: List[ClientChatMessage]
+    ) -> List[ClientChatMessage]:
+        if sum(len(message.content) for message in messages) > 40_000:
+            raise ValueError("total message content cannot exceed 40000 characters")
         if messages[-1].role != MessageRole.USER:
             raise ValueError("last message must be from user")
         return messages
@@ -92,7 +120,10 @@ def chats(
             browser_id=browser_id,
             origin=origin,
             chat_id=chat_request.chat_id,
-            chat_messages=chat_request.messages,
+            chat_messages=[
+                ChatMessage(role=m.role, content=m.content)
+                for m in chat_request.messages
+            ],
             engine_name=chat_request.chat_engine,
         )
 

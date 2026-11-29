@@ -133,6 +133,36 @@ class ChatRepo(BaseRepo):
             raise ChatMessageNotFound(chat_message_id)
         return msg
 
+    def create_with_history(
+        self, session: Session, chat: Chat, history: list[str]
+    ) -> Chat:
+        """Persist a new chat and its caller-supplied context in one transaction."""
+        now = datetime.now(UTC)
+        try:
+            session.add(chat)
+            session.flush()
+            session.add_all(
+                [
+                    ChatMessage(
+                        chat_id=chat.id,
+                        user_id=chat.user_id,
+                        role="user",
+                        content=content,
+                        meta={"source": "client_history"},
+                        ordinal=index,
+                        created_at=now,
+                        updated_at=now,
+                        finished_at=now,
+                    )
+                    for index, content in enumerate(history, start=1)
+                ]
+            )
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        return chat
+
     def create_message(
         self,
         session: Session,

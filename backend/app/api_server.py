@@ -10,6 +10,7 @@ from app.api.main import api_router
 from app.core.config import settings
 from app.site_settings import SiteSetting
 from app.auth.browser_session import identify_browser
+from app.security.generation_body import GenerationBodyLimitMiddleware
 
 
 load_dotenv()
@@ -40,6 +41,9 @@ app = FastAPI(
     generate_unique_id_function=custom_generate_unique_id,
     lifespan=lifespan,
 )
+
+
+app.add_middleware(GenerationBodyLimitMiddleware, prefix=settings.API_V1_STR)
 
 
 # Set all CORS enabled origins

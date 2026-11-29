@@ -12,7 +12,7 @@ from pydantic import (
     field_validator,
     Field,
 )
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
+from fastapi import Header, APIRouter, Depends, HTTPException, Request, Response, Query
 from app.core.config import settings
 from app.security.generation import (
     GenerationScope,
@@ -23,7 +23,12 @@ from fastapi_pagination import Params, Page
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 
 from app.auth.chat_access import can_continue_chat
-from app.api.deps import CurrentUserDep, SessionDep, OptionalUserDep
+from app.api.deps import (
+    SessionDep,
+    OptionalUserDep,
+    CurrentUserDep,
+    CurrentSuperuserDep,
+)
 from app.rag.chat.source_visibility import (
     message_for_reader,
     chat_for_reader,
@@ -251,7 +256,7 @@ def get_chat_subgraph(
     request: Request,
     response: Response,
     session: SessionDep,
-    user: OptionalUserDep,
+    user: CurrentSuperuserDep,
     chat_message_id: int,
 ):
     response.headers["Cache-Control"] = "private, no-store"
@@ -284,18 +289,23 @@ def get_recommended_questions(
     session: SessionDep,
     user: OptionalUserDep,
     chat_message_id: int,
+    shared_chat_id: Annotated[UUID | None, Header(alias="X-Chat-Id")] = None,
 ) -> List[str]:
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        chat_message = chat_repo.must_get_message(session, chat_message_id)
-
-        if not user_can_view_chat(chat_message.chat, user, request.state.browser_id):
-            raise HTTPException(
-                status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
-            )
+        chat_message = chat_repo.get_message(session, chat_message_id)
+        if chat_message is None or not user_can_view_chat(
+            chat_message.chat, user, request.state.browser_id
+        ):
+            raise HTTPException(status_code=404, detail="Message not found")
 
         if not user_can_use_engine(chat_message.chat.engine, user):
-            raise HTTPException(status_code=404, detail="Chat engine not found")
+            raise HTTPException(status_code=404, detail="Message not found")
+        if (
+            not can_continue_chat(chat_message.chat, user, request.state.browser_id)
+            and shared_chat_id != chat_message.chat_id
+        ):
+            raise HTTPException(status_code=404, detail="Message not found")
         return read_chat_message_recommend_questions(session, chat_message_id) or []
     except HTTPException as e:
         raise e

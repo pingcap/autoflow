@@ -1,4 +1,4 @@
-import { ensureChatMessageRecommendedQuestions, reloadChatMessageRecommendedQuestions } from '@/api/chats';
+import { ensureChatMessageRecommendedQuestions, getChatMessageRecommendedQuestions, reloadChatMessageRecommendedQuestions } from '@/api/chats';
 import { useChatMessageField, useChatMessageStreamState, useCurrentChatController } from '@/components/chat/chat-hooks';
 import type { ChatMessageController } from '@/components/chat/chat-message-controller';
 import { isNotFinished } from '@/components/chat/utils';
@@ -15,8 +15,13 @@ export function MessageRecommendQuestions ({ assistant, canContinue }: { assista
 
   const state = useChatMessageStreamState(assistant);
   const finishedAt = useChatMessageField(assistant, 'finished_at');
+  const chatId = useChatMessageField(assistant, 'chat_id');
   const shouldPerformRequest = !isNotFinished(state) && !!finishedAt;
-  const { data, mutate, isLoading } = useSWR(assistant && shouldPerformRequest && `chat.messages.${assistant.id}.recommend-questions`, () => ensureChatMessageRecommendedQuestions(assistant!.id), { revalidateOnFocus: false });
+  const { data, mutate, isLoading } = useSWR(
+    assistant && chatId && shouldPerformRequest && ['chat-recommendations', chatId, assistant.id, canContinue],
+    () => canContinue ? ensureChatMessageRecommendedQuestions(assistant!.id) : getChatMessageRecommendedQuestions(assistant!.id, chatId),
+    { revalidateOnFocus: false },
+  );
 
   const [reloading, setReloading] = useState(false);
   const [reloadError, setReloadError] = useState<unknown>();

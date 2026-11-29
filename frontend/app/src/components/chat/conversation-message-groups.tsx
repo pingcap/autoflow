@@ -1,3 +1,4 @@
+import { useAuth } from '@/components/auth/AuthProvider';
 import { type ChatMessageGroup, useChatInfo, useChatPostState, useCurrentChatController } from '@/components/chat/chat-hooks';
 import { DebugInfo } from '@/components/chat/debug-info';
 import { MessageAnnotationHistory } from '@/components/chat/message-annotation-history';
@@ -71,8 +72,10 @@ export function ConversationMessageGroups ({ groups, canContinue }: { groups: Ch
 }
 
 function ConversationMessageGroup ({ group, isLastGroup, canContinue }: { group: ChatMessageGroup, isLastGroup: boolean, canContinue: boolean }) {
-  const enableDebug = /* !!me && */ !process.env.NEXT_PUBLIC_DISABLE_DEBUG_PANEL;
+  const { me } = useAuth();
   const { engine_options } = useChatInfo(useCurrentChatController()) ?? {};
+  const enableDebug = !!me?.is_superuser && !isWidgetEnv
+    && !!engine_options && !engine_options.hide_sources && !process.env.NEXT_PUBLIC_DISABLE_DEBUG_PANEL;
 
   const { params } = useChatPostState(useCurrentChatController());
 
@@ -101,9 +104,9 @@ function ConversationMessageGroup ({ group, isLastGroup, canContinue }: { group:
             </Button>
           </CollapsibleTrigger>}
         </div>
-        <CollapsibleContent>
+        {enableDebug && <CollapsibleContent>
           <DebugInfo group={group} />
-        </CollapsibleContent>
+        </CollapsibleContent>}
       </Collapsible>
 
       {group.assistant?.version === 'Legacy' && <MessageAnnotationHistory message={group.assistant} />}

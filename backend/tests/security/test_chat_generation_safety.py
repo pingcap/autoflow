@@ -163,7 +163,7 @@ def test_get_recommendations_is_read_only_even_for_chat_owner(monkeypatch):
         id=1, chat=SimpleNamespace(engine=SimpleNamespace(name="default"))
     )
     request = SimpleNamespace(state=SimpleNamespace(browser_id="owner"))
-    monkeypatch.setattr(routes.chat_repo, "must_get_message", lambda *args: message)
+    monkeypatch.setattr(routes.chat_repo, "get_message", lambda *args: message)
     monkeypatch.setattr(routes, "user_can_view_chat", lambda *args: True)
     monkeypatch.setattr(routes, "can_continue_chat", lambda *args: True)
     monkeypatch.setattr(routes, "user_can_use_engine", lambda *args: True)

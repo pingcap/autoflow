@@ -15,17 +15,24 @@ services:
     networks:
       - default
       - models
-    image: registry.cn-beijing.aliyuncs.com/pingcap-ee/tidb.ai-backend:0.4.0
+    user: "10001:10001"
+    init: true
+    pids_limit: 512
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    build:
+      context: backend
+      target: api
     restart: always
     depends_on:
       - redis
     ports:
-      - "8000:80"
+      - "8000:8080"
     env_file:
       - ./docker/celery-redis.env
       - .env
     volumes:
-      - ./data:/shared/data
+      - ${AUTOFLOW_DATA_MOUNT:-./data}:/shared/data
     logging:
       driver: json-file
       options:
@@ -40,7 +47,7 @@ services:
     ports:
       - 3000:3000
     environment:
-      BASE_URL: http://backend
+      BASE_URL: http://backend:8080
     logging:
       driver: json-file
       options:
@@ -51,7 +58,14 @@ services:
     networks:
       - default
       - models
-    image: registry.cn-beijing.aliyuncs.com/pingcap-ee/tidb.ai-backend:0.4.0
+    user: "10001:10001"
+    init: true
+    pids_limit: 1024
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    build:
+      context: backend
+      target: worker
     restart: always
     depends_on:
       - redis
@@ -59,9 +73,8 @@ services:
       - ./docker/celery-redis.env
       - .env
     volumes:
-      - ./backend/supervisord.conf:/usr/etc/supervisord.conf:ro
-      - ./data:/shared/data
-    command: /usr/bin/supervisord -c /usr/etc/supervisord.conf
+      - ${AUTOFLOW_DATA_MOUNT:-./data}:/shared/data
+    command: /usr/bin/supervisord -c /etc/supervisor/supervisord.conf
     logging:
       driver: json-file
       options:
@@ -98,6 +111,9 @@ services:
     #           capabilities: [gpu]
     profiles:
       - local-embedding-reranker
+
+volumes:
+  autoflow-data:
 
 networks:
   models:

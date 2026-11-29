@@ -22,6 +22,7 @@ PATH=${PATH}:/home/runner/.tiup/bin
 
 echo -e "$TAG Creating temp dir"
 export E2E_DATA_STORAGE_DIR=$(mktemp -d "${TMPDIR:-/tmp/}"/tidbai-storage.XXXXXXXX | sed 's#//#/#g')
+export E2E_STORAGE_VOLUME="autoflow-e2e-$(basename "$E2E_DATA_STORAGE_DIR" | tr '[:upper:]' '[:lower:]')"
 export E2E_DATA_REDIS_DIR=$(mktemp -d "${TMPDIR:-/tmp/}"/tidbai-redis.XXXXXXXX | sed 's#//#/#g')
 echo E2E_DOCKER_TAG_FRONTEND: ${E2E_DOCKER_TAG_FRONTEND}
 echo E2E_DOCKER_TAG_BACKEND: ${E2E_DOCKER_TAG_BACKEND}
@@ -42,6 +43,7 @@ function clean_up {
   # Stop dockers
   echo -e "$TAG Shutdown dockers..."
   docker compose down frontend background backend redis static-web-server
+  docker volume rm "$E2E_STORAGE_VOLUME" >/dev/null 2>&1 || true
 
   # Stop tiup playground and cleanup data
   echo -e "$TAG Stopping tiup playground cluster..."

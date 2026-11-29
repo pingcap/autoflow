@@ -99,9 +99,7 @@ class ChatFlow:
                 allowed_engine_ids or []
             ):
                 raise HTTPException(status_code=404, detail="Chat engine not found")
-            logger.info(
-                f"Init ChatFlow for chat {chat_id} (chat_engine: {self.db_chat_obj.engine.name})"
-            )
+            logger.info("Initializing an existing chat")
             if on_authorized:
                 on_authorized()
             self.chat_history = [
@@ -847,6 +845,7 @@ class ChatFlow:
         response_format = {}
         try:
             clean_goal, response_format = parse_goal_response_format(goal)
+            logger.debug("Parsed the response format")
             if clean_goal:
                 goal = clean_goal
         except Exception as e:

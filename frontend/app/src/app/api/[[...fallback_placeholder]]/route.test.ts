@@ -4,7 +4,7 @@ import { jest } from '@jest/globals';
 
 jest.unstable_mockModule('../../../lib/request', () => ({ BASE_URL: 'http://backend.internal' }));
 
-const { POST } = await import('./route');
+const { GET, POST } = await import('./route');
 const mockFetch = jest.fn<typeof fetch>();
 let originalFetch: typeof fetch;
 beforeEach(() => {
@@ -48,4 +48,12 @@ test('upstream failures do not expose query values or exception messages', async
   expect(response.status).toBe(502);
   expect(await response.text()).toBe('{"detail":"Upstream service unavailable"}');
   expect(JSON.stringify(log.mock.calls)).not.toContain('private-');
+});
+
+test('successful reads forward the query and log only method and status', async () => {
+  const url = new URL('https://app.example/api/v1/example?question=fixture-text');
+  const response = await GET(new NextRequest(url));
+  expect(response.status).toBe(200);
+  expect(String(mockFetch.mock.calls[0][0])).toBe('http://backend.internal' + url.pathname + url.search);
+  expect(console.log).toHaveBeenCalledWith('[proxy]', 'GET', 200);
 });

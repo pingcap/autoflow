@@ -1,0 +1,120 @@
+import logging
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from app.logger import RequestDiagnosticFormatter
+from app.api.admin_routes.llm import routes as llms
+from app.api.admin_routes.embedding_model import routes as embeddings
+from app.api.admin_routes.reranker_model import routes as rerankers
+
+
+def formatted(name, msg, args=(), exc_info=None):
+    record = logging.LogRecord(name, logging.WARNING, __file__, 12, msg, args, exc_info)
+    return RequestDiagnosticFormatter("%(levelname)s %(name)s %(message)s").format(
+        record
+    )
+
+
+def test_access_event_preserves_method_and_status():
+    args = ("fixture-peer", "POST", "/fixture?question=fixture-text", "1.1", 200)
+    assert (
+        formatted("uvicorn.access", '%s - "%s %s HTTP/%s" %d', args)
+        == "WARNING uvicorn.access POST status=200"
+    )
+    assert (
+        formatted("uvicorn.access", "fixture-text")
+        == "WARNING uvicorn.access HTTP status=unknown"
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["httpx", "httpcore.http11", "sqlalchemy.engine.Engine", "openai._base_client"],
+)
+def test_transport_message_omits_request_and_driver_arguments(name):
+    assert (
+        formatted(name, "operation %r", ({"question": "fixture-text"},))
+        == f"WARNING {name} Transport diagnostic"
+    )
+
+
+def test_exception_and_cached_traceback_omit_values_but_preserve_error_category():
+    try:
+        raise ValueError("fixture-detail")
+    except ValueError:
+        assert (
+            formatted(
+                "app.example", "failed with fixture-text", exc_info=sys.exc_info()
+            )
+            == "WARNING app.example Operation failed (ValueError)"
+        )
+    assert (
+        formatted("app.example", "Found %d results", (2,))
+        == "WARNING app.example Found 2 results"
+    )
+
+
+@pytest.mark.parametrize(
+    ("module", "resolver", "method"),
+    [
+        (llms, "resolve_llm", llms.test_llm),
+        (embeddings, "resolve_embed_model", embeddings.test_embedding_model),
+        (rerankers, "resolve_reranker", rerankers.test_reranker_model),
+    ],
+)
+def test_model_test_errors_keep_provider_diagnostics_private(
+    module, resolver, method, monkeypatch, caplog
+):
+    def unavailable(**kwargs):
+        raise ValueError("fixture-private-response")
+
+    monkeypatch.setattr(module, resolver, unavailable)
+    model = SimpleNamespace(
+        provider="bedrock",
+        model="fixture",
+        credentials={},
+        config={},
+        top_n=3,
+        vector_dimension=8,
+    )
+    if module is embeddings:
+        result = method(user=None, create=model)
+    elif module is llms:
+        result = method(user=None, db_llm=model)
+    else:
+        result = method(user=None, db_reranker_model=model)
+    assert result.success is False
+    assert "Check the endpoint" in result.error
+    assert "fixture-private-response" not in result.error + caplog.text
+
+
+def test_chat_goal_fallback_keeps_question_and_provider_text_out_of_logs(
+    monkeypatch, caplog
+):
+    from app.rag.chat import chat_flow
+
+    flow = chat_flow.ChatFlow.__new__(chat_flow.ChatFlow)
+    flow.user_question = "fixture-private-question"
+    flow.chat_history = []
+    flow.engine_config = SimpleNamespace(
+        llm=SimpleNamespace(generate_goal_prompt="fixture")
+    )
+
+    def unavailable(**kwargs):
+        raise ValueError("fixture-private-response")
+
+    flow._refine_user_question = unavailable
+    monkeypatch.setattr(
+        chat_flow, "parse_goal_response_format", lambda goal: (goal, {})
+    )
+    with (
+        caplog.at_level(logging.DEBUG, logger=chat_flow.__name__),
+        pytest.raises(StopIteration) as result,
+    ):
+        next(flow._generate_goal())
+    assert result.value.value == (flow.user_question, {})
+    assert "Question refinement failed (ValueError)" in caplog.text
+    assert "Parsed the response format" in caplog.text
+    assert "fixture-private" not in caplog.text

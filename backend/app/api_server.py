@@ -1,4 +1,4 @@
-import app.logger
+from app.logger import protect_server_logs
 import sentry_sdk
 
 from dotenv import load_dotenv
@@ -25,6 +25,7 @@ def custom_generate_unique_id(route: APIRoute) -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    protect_server_logs()
     SiteSetting.update_db_cache()
     yield
 

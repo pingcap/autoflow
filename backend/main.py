@@ -26,6 +26,7 @@ def runserver(host, port, workers):
         host=host,
         port=port,
         reload=True,
+        log_config=None,
         log_level="debug",
         workers=workers,
         proxy_headers=False,

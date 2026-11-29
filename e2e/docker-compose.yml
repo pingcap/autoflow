@@ -7,6 +7,10 @@ services:
     pull_policy: always
     volumes:
       - ${E2E_DATA_REDIS_DIR:-.data/redis}:/data
+      - ../docker/start-redis.sh:/usr/local/lib/start-redis.sh:ro
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a 64-character hex Redis password}
+    entrypoint: ["/bin/sh", "/usr/local/lib/start-redis.sh"]
 
   backend:
     image: tidbai/backend:${E2E_DOCKER_TAG_BACKEND}
@@ -18,6 +22,9 @@ services:
       - "5001:80"
     env_file:
       - .env.backend
+    environment:
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://:${REDIS_PASSWORD:?Set a Redis password}@redis:6379/0}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://:${REDIS_PASSWORD:?Set a Redis password}@redis:6379/0}
     volumes:
       - ${E2E_DATA_STORAGE_DIR:-.data/storage}:/shared/data
     logging:
@@ -56,6 +63,9 @@ services:
       - "5555:5555"
     env_file:
       - .env.backend
+    environment:
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://:${REDIS_PASSWORD:?Set a Redis password}@redis:6379/0}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://:${REDIS_PASSWORD:?Set a Redis password}@redis:6379/0}
     command: /usr/bin/supervisord
     volumes:
       - ${E2E_DATA_STORAGE_DIR:-.data/storage}:/shared/data

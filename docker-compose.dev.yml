@@ -11,6 +11,9 @@ services:
       - "8006:80"
     env_file:
       - .env
+    environment:
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://:${REDIS_PASSWORD:?Set a Redis password}@redis:6379/0}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://:${REDIS_PASSWORD:?Set a Redis password}@redis:6379/0}
     volumes:
       - ./data:/shared/data
     depends_on:
@@ -39,6 +42,9 @@ services:
       - "5556:5555"
     env_file:
       - .env
+    environment:
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://:${REDIS_PASSWORD:?Set a Redis password}@redis:6379/0}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://:${REDIS_PASSWORD:?Set a Redis password}@redis:6379/0}
     volumes:
       - ./data:/shared/data
     command: /usr/bin/supervisord
@@ -64,4 +70,7 @@ services:
     image: redis:6.0.16 
     volumes:
       - ./redis-data:/data
-    command: ["redis-server", "--loglevel", "warning"]
+      - ./docker/start-redis.sh:/usr/local/lib/start-redis.sh:ro
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a 64-character hex Redis password}
+    entrypoint: ["/bin/sh", "/usr/local/lib/start-redis.sh"]

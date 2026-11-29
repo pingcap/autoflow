@@ -28,6 +28,7 @@ This document provides instructions for deploying the entire Autoflow applicatio
     ```
 
     Replace the following placeholders with your own values:
+    - `REDIS_PASSWORD` authenticates the bundled broker. Generate a separate 64-character hex value with `openssl rand -hex 32` and save it in the private `.env` before starting or upgrading the stack. Recreate Redis, the backend and the background worker together when rotating it. If you use an external broker or result store, set `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` explicitly.
     - `SECRET_KEY`: you can generate a random secret key using:
       ```python
       `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`

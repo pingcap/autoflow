@@ -100,6 +100,8 @@ Generate a separate `REDIS_PASSWORD` with `openssl rand -hex 32` and save it in 
 
 The background service runs the default and evaluation queues. To open Flower for local development, configure the backend environment for your broker and run `make dev_celery_flower` from `backend/`. The dashboard listens on `127.0.0.1:5555`.
 
+`docker compose logs background` shows the default worker and Supervisor lifecycle events. Docker retains up to six 50 MB log files for this service. Evaluation output can contain user data. Supervisor keeps it in `$HOME/evaluation_worker.log` inside the background container, with owner-only permissions and up to five rotated files of 50 MB each. The current file and its backups are local to the container and expire when it is replaced.
+
 ## Configuration
 
 Serve the application over HTTPS in staging and production. The login cookie defaults to `Secure` and expires after 24 hours. The backend applies the same lifetime to database sessions, including existing sessions. Users with older sessions will need to sign in again after an upgrade.

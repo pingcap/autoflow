@@ -7,6 +7,10 @@ services:
     pull_policy: always
     volumes:
       - ${E2E_DATA_REDIS_DIR:-.data/redis}:/data
+      - ../docker/start-redis.sh:/usr/local/lib/start-redis.sh:ro
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a 64-character hex Redis password}
+    entrypoint: ["/bin/sh", "/usr/local/lib/start-redis.sh"]
 
   backend:
     image: tidbai/backend:${E2E_DOCKER_TAG_BACKEND}
@@ -17,6 +21,7 @@ services:
     ports:
       - "5001:80"
     env_file:
+      - ../docker/celery-redis.env
       - .env.backend
     environment:
       SECRET_KEY: ${E2E_BACKEND_SECRET_KEY:-}
@@ -57,6 +62,7 @@ services:
     depends_on:
       - redis
     env_file:
+      - ../docker/celery-redis.env
       - .env.backend
     command: /usr/bin/supervisord -c /usr/etc/supervisord.conf
     volumes:

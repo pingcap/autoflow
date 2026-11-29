@@ -10,6 +10,7 @@ services:
     ports:
       - "8006:80"
     env_file:
+      - ./docker/celery-redis.env
       - .env
     volumes:
       - ./data:/shared/data
@@ -36,6 +37,7 @@ services:
       args:
         BUILDKIT_INLINE_CACHE: 1
     env_file:
+      - ./docker/celery-redis.env
       - .env
     volumes:
       - ./data:/shared/data
@@ -62,4 +64,7 @@ services:
     image: redis:6.0.16 
     volumes:
       - ./redis-data:/data
-    command: ["redis-server", "--loglevel", "warning"]
+      - ./docker/start-redis.sh:/usr/local/lib/start-redis.sh:ro
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a 64-character hex Redis password}
+    entrypoint: ["/bin/sh", "/usr/local/lib/start-redis.sh"]

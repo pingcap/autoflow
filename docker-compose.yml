@@ -19,10 +19,8 @@ services:
     ports:
       - "8000:80"
     env_file:
+      - ./docker/celery-redis.env
       - .env
-    environment:
-      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://:${REDIS_PASSWORD:?Set a Redis password}@redis:6379/0}
-      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://:${REDIS_PASSWORD:?Set a Redis password}@redis:6379/0}
     volumes:
       - ./data:/shared/data
     logging:
@@ -54,10 +52,8 @@ services:
     ports:
       - "5555:5555"
     env_file:
+      - ./docker/celery-redis.env
       - .env
-    environment:
-      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://:${REDIS_PASSWORD:?Set a Redis password}@redis:6379/0}
-      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://:${REDIS_PASSWORD:?Set a Redis password}@redis:6379/0}
     volumes:
       - ./data:/shared/data
     command: /usr/bin/supervisord

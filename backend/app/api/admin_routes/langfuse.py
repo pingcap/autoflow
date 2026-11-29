@@ -1,7 +1,10 @@
-from typing import Any
+import asyncio
+import json
+from typing import Annotated, Any
 
+import httpx
 from fastapi import APIRouter, Body, HTTPException
-from pydantic import BaseModel, Field, SecretStr, ValidationError
+from pydantic import BaseModel, Field, SecretStr, ValidationError, WrapValidator
 
 from app.api.deps import CurrentSuperuserDep, SessionDep
 from app.security.langfuse_settings import (
@@ -12,9 +15,14 @@ from app.security.langfuse_settings import (
     save_configuration,
     validate_host,
 )
-from app.security.langfuse_http import langfuse_http_client
 
 router = APIRouter()
+
+MAX_RESULT_BYTES = 65536
+CHECK_SECONDS = 10
+CHECK_FAILED = (
+    "Langfuse verification failed. Check the credentials and registered host."
+)
 
 
 class LangfuseSetting(BaseModel):
@@ -26,6 +34,34 @@ class LangfuseSetting(BaseModel):
 class LangfuseTestResult(BaseModel):
     success: bool
     error: str = ""
+
+
+async def has_projects(config: LangfuseSetting) -> bool:
+    target = validate_host(config.host) + "/api/public/projects"
+    auth = httpx.BasicAuth(config.public_key, config.secret_key.get_secret_value())
+    async with httpx.AsyncClient(
+        trust_env=False, follow_redirects=False, timeout=httpx.Timeout(5)
+    ) as client:
+        async with client.stream(
+            "GET", target, auth=auth, headers={"Accept-Encoding": "identity"}
+        ) as response:
+            if (
+                response.status_code != 200
+                or response.headers.get("content-encoding", "identity").lower()
+                != "identity"
+            ):
+                return False
+            body = bytearray()
+            async for chunk in response.aiter_raw():
+                if len(body) + len(chunk) > MAX_RESULT_BYTES:
+                    return False
+                body.extend(chunk)
+            result = json.loads(body)
+            return (
+                isinstance(result, dict)
+                and isinstance(result.get("data"), list)
+                and bool(result["data"])
+            )
 
 
 def validated(model, payload):
@@ -58,27 +94,21 @@ def update_langfuse(
         raise HTTPException(400, str(error)) from None
 
 
-@router.post("/admin/langfuse/test")
-def test_langfuse(
-    user: CurrentSuperuserDep, payload: Any = Body()
-) -> LangfuseTestResult:
-    request = validated(LangfuseSetting, payload)
+def validate_settings(value, handler):
     try:
-        host = validate_host(request.host)
-        with langfuse_http_client(host) as client:
-            response = client.get(
-                host + "/api/public/projects",
-                auth=(request.public_key, request.secret_key.get_secret_value()),
-            )
-            response.raise_for_status()
-            data = response.json().get("data")
-            success = isinstance(data, list) and bool(data)
-    except Exception:
-        # Never return bodies, URLs, authorization headers or exception text.
+        return handler(value)
+    except ValidationError:
+        # Keep the typed OpenAPI schema while hiding submitted keys on validation errors.
+        raise HTTPException(422, "Invalid Langfuse configuration") from None
+
+
+@router.post("/admin/langfuse/test")
+async def test_langfuse(
+    user: CurrentSuperuserDep,
+    config: Annotated[LangfuseSetting, WrapValidator(validate_settings)],
+) -> LangfuseTestResult:
+    try:
+        success = await asyncio.wait_for(has_projects(config), timeout=CHECK_SECONDS)
+    except (ValueError, httpx.HTTPError, asyncio.TimeoutError, RecursionError):
         success = False
-    return LangfuseTestResult(
-        success=success,
-        error=""
-        if success
-        else "Langfuse verification failed; check credentials and the registered host.",
-    )
+    return LangfuseTestResult(success=success, error="" if success else CHECK_FAILED)

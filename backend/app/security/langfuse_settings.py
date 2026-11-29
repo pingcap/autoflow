@@ -20,7 +20,12 @@ from app.utils.aes import AESCipher
 CONFIG_NAME = "langfuse_config_v1"
 LEGACY_NAMES = {"langfuse_host", "langfuse_public_key", "langfuse_secret_key"}
 DEFAULT_HOST = "https://us.cloud.langfuse.com"
-PUBLIC_ORIGINS = {DEFAULT_HOST, "https://cloud.langfuse.com"}
+PUBLIC_ORIGINS = {
+    DEFAULT_HOST,
+    "https://cloud.langfuse.com",
+    "https://jp.cloud.langfuse.com",
+    "https://hipaa.cloud.langfuse.com",
+}
 
 
 class LangfuseConfigurationError(ValueError):

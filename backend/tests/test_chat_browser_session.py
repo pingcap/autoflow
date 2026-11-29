@@ -10,10 +10,10 @@ from app.auth.chat_access import can_continue_chat
 from app.auth.users import optional_current_user
 from app.core.config import settings
 from app.core.db import get_db_session
-from app.models import Chat, ChatVisibility
+from app.models import Chat, ChatEngine, ChatVisibility
 
 
-def make_app(monkeypatch):
+def make_app(monkeypatch, visibility=ChatVisibility.PUBLIC):
     app = FastAPI()
     app.middleware("http")(identify_browser)
     app.include_router(chat_routes.router)
@@ -26,20 +26,31 @@ def make_app(monkeypatch):
         chat = Chat(
             id=uuid4(),
             title="Example",
-            visibility=ChatVisibility.PUBLIC,
+            visibility=visibility,
             browser_id=request.state.browser_id,
             user_id=None,
         )
-        chat.engine = None
+        chat.engine = ChatEngine(name="Fixture", is_public=True)
         saved["chat"] = chat
         return {"id": chat.id}
 
     monkeypatch.setattr(chat_routes.chat_repo, "must_get", lambda *_: saved["chat"])
     monkeypatch.setattr(chat_routes.chat_repo, "get_messages", lambda *_: [])
-    # Visibility is covered in the engine tests. This fixture exercises the real
-    # public response with synthetic ORM data instead of resolving model engines.
-    monkeypatch.setattr(chat_routes, "user_can_view_chat", lambda *_: True)
     return app, saved
+
+
+def test_private_guest_chat_follows_its_browser_session(monkeypatch):
+    app, _ = make_app(monkeypatch, ChatVisibility.PRIVATE)
+    with (
+        TestClient(app, base_url="https://testserver") as owner,
+        TestClient(app, base_url="https://testserver") as reader,
+    ):
+        path = "/chats/" + owner.post("/fixture").json()["id"]
+        detail = owner.get(path)
+        assert detail.status_code == 200
+        assert detail.json()["can_continue"] is True
+        assert detail.headers["cache-control"] == "private, no-store"
+        assert reader.get(path).status_code == 403
 
 
 def test_guest_can_resume_from_same_browser_and_share_read_access(monkeypatch):
@@ -101,6 +112,9 @@ def test_account_chat_continuation_uses_the_account():
     assert can_continue_chat(chat, owner, None)
     assert not can_continue_chat(chat, other, None)
     assert not can_continue_chat(chat, None, None)
+    guest_chat = SimpleNamespace(user_id=None, deleted_at=None, browser_id="h2.fixture")
+    assert can_continue_chat(guest_chat, None, "h2.fixture")
+    assert not can_continue_chat(guest_chat, owner, "h2.fixture")
 
 
 def test_v2_bearer_migration_has_one_expiry_across_restarts(monkeypatch):

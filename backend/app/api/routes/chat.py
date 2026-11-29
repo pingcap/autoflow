@@ -248,8 +248,13 @@ def delete_chat(session: SessionDep, user: CurrentUserDep, chat_id: UUID):
 )
 @data_read
 def get_chat_subgraph(
-    request: Request, session: SessionDep, user: OptionalUserDep, chat_message_id: int
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    user: OptionalUserDep,
+    chat_message_id: int,
 ):
+    response.headers["Cache-Control"] = "private, no-store"
     try:
         chat_message = chat_repo.must_get_message(session, chat_message_id)
 

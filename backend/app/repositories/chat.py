@@ -1,4 +1,4 @@
-from sqlalchemy import and_, false, true
+from sqlalchemy import false
 from sqlalchemy.orm import lazyload
 import re
 import enum
@@ -7,13 +7,13 @@ from typing import Optional, List
 from datetime import datetime, UTC, date, timedelta
 from collections import defaultdict
 
-from sqlmodel import select, Session, or_, func, case, desc, col
+from sqlmodel import select, Session, func, case, desc, col
 from fastapi_pagination import Params, Page
 from fastapi_pagination.ext.sqlmodel import paginate
 
 from app.models import Chat, User, ChatMessage, ChatUpdate, ChatFilters, ChatOrigin
 from app.auth.chat_engines import can_use_private_engines
-from app.models import ChatEngine, ChatVisibility
+from app.models import ChatEngine
 from app.repositories.base_repo import BaseRepo
 from app.exceptions import ChatNotFound, ChatMessageNotFound
 
@@ -34,27 +34,17 @@ class ChatRepo(BaseRepo):
             query = query.join(ChatEngine, ChatEngine.id == Chat.engine_id).where(
                 ChatEngine.deleted_at == None, ChatEngine.is_public == True
             )
-            # Mirrors app.auth.chat_access: legacy browser IDs were published,
-            # so they only list public guest chats; h2 guest-session
-            # fingerprints also list that session's private chats. Never
-            # match a missing browser ID (would become `browser_id IS NULL`).
-            if browser_id:
-                guest_chat = and_(
-                    Chat.user_id == None,
-                    Chat.browser_id == browser_id,
-                    or_(
-                        Chat.visibility == ChatVisibility.PUBLIC,
-                        true() if str(browser_id).startswith("h2.") else false(),
-                    ),
+            if user:
+                account_chats = (
+                    Chat.user_id == user.id
+                    if user.is_active and user.is_verified
+                    else false()
                 )
+                query = query.where(account_chats)
+            elif browser_id and browser_id.startswith("h2."):
+                query = query.where(Chat.user_id == None, Chat.browser_id == browser_id)
             else:
-                guest_chat = false()
-            owned_chat = (
-                Chat.user_id == user.id
-                if user and user.is_active and user.is_verified
-                else false()
-            )
-            query = query.where(or_(owned_chat, guest_chat))
+                query = query.where(false())
 
         # filters
         if filters.created_at_start:

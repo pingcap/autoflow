@@ -149,7 +149,8 @@ def test_public_share_tracks_live_engine_visibility():
     assert chat_service.user_can_view_chat(chat, account(True))
 
 
-def test_chat_list_returns_only_visible_conversations(monkeypatch):
+@pytest.mark.parametrize("browser", ["browser", "h2.fixture"])
+def test_chat_list_returns_only_visible_conversations(monkeypatch, browser):
     from importlib import import_module
     from sqlmodel import Session, create_engine
     from app.models import Chat, ChatFilters
@@ -169,13 +170,14 @@ def test_chat_list_returns_only_visible_conversations(monkeypatch):
             "INSERT INTO chat_engines VALUES (1, NULL, 1), (2, NULL, 0)"
         )
         conn.exec_driver_sql(
-            "INSERT INTO chats VALUES (?, ?, ?, 'browser', ?, NULL, NULL)",
+            "INSERT INTO chats VALUES (?, ?, ?, ?, ?, NULL, NULL)",
             [
-                (ids[0].hex, visitor.id.hex, 1, 0),
-                (ids[1].hex, None, 1, 1),
-                (ids[2].hex, visitor.id.hex, 2, 0),
-                (ids[3].hex, uuid4().hex, 1, 0),
-                (ids[4].hex, None, 1, 0),
+                (ids[0].hex, visitor.id.hex, 1, browser, 0),
+                (ids[1].hex, None, 1, browser, 1),
+                (ids[2].hex, visitor.id.hex, 2, browser, 0),
+                (ids[3].hex, uuid4().hex, 1, browser, 0),
+                (ids[4].hex, None, 1, browser, 0),
+                (uuid4().hex, None, 1, None, 1),
             ],
         )
 
@@ -184,9 +186,8 @@ def test_chat_list_returns_only_visible_conversations(monkeypatch):
 
     monkeypatch.setattr(import_module("app.repositories.chat"), "paginate", visible_ids)
     with Session(db) as session:
-        assert chat_repo.paginate(session, visitor, "browser", ChatFilters()) == {
-            ids[0],
-            ids[1],
-        }
-        assert chat_repo.paginate(session, None, "browser", ChatFilters()) == {ids[1]}
+        guest_ids = {ids[1], ids[4]} if browser == "h2.fixture" else set()
+        assert chat_repo.paginate(session, visitor, browser, ChatFilters()) == {ids[0]}
+        assert chat_repo.paginate(session, None, browser, ChatFilters()) == guest_ids
+        assert chat_repo.paginate(session, None, None, ChatFilters()) == set()
     db.dispose()

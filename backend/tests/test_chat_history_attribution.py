@@ -5,7 +5,15 @@ import pytest
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.api.routes.chat import ChatRequest
-from app.models import Chat, ChatEngine, ChatMessage, LLM, RerankerModel, User
+from app.models import (
+    Chat,
+    ChatEngine,
+    ChatMessage,
+    ChatVisibility,
+    LLM,
+    RerankerModel,
+    User,
+)
 from app.rag.chat import chat_flow
 from app.rag.chat.config import ChatEngineConfig
 from app.repositories import chat_repo
@@ -64,6 +72,7 @@ def test_new_and_continued_chat_attribute_messages_to_their_source(
 
     with Session(db) as session:
         chat = chat_repo.must_get(session, chat_id)
+        assert chat.visibility == ChatVisibility.PRIVATE
         stored = chat_repo.get_messages(session, chat)
         transcript = expected_context + [
             ("user", "Summarize the agenda."),

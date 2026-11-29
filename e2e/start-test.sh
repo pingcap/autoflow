@@ -4,6 +4,9 @@ set -e
 set -o pipefail
 umask 077
 
+E2E_PROVIDER_ALLOWED_ORIGINS=$(node utils/azure-chat-config.cjs)
+export E2E_PROVIDER_ALLOWED_ORIGINS
+
 # Use separate, ephemeral signing and encryption keys for each isolated run.
 E2E_BACKEND_SECRET_KEY=$(openssl rand -hex 32)
 E2E_DATA_ENCRYPTION_KEY=$(openssl rand -base64 32)

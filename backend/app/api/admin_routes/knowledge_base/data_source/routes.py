@@ -118,11 +118,7 @@ def remove_kb_datasource(
     data_source_id: int,
 ):
     try:
-        kb = knowledge_base_repo.must_get(session, kb_id)
-        data_source = kb.must_get_data_source_by_id(data_source_id)
-
-        # Flag the data source to be deleted, it will be deleted completely by the background job.
-        knowledge_base_repo.remove_kb_datasource(session, kb, data_source)
+        knowledge_base_repo.remove_kb_datasource(session, kb_id, data_source_id)
         session.commit()
 
         purge_kb_datasource_related_resources.apply_async(

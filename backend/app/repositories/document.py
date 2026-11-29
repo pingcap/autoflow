@@ -89,8 +89,11 @@ class DocumentRepo(BaseRepo):
                 raise DocumentNotFound(doc_id)
         return documents
 
-    def delete_by_datasource(self, session: Session, datasource_id: int):
-        stmt = delete(Document).where(Document.data_source_id == datasource_id)
+    def delete_by_datasource(self, session: Session, kb_id: int, datasource_id: int):
+        stmt = delete(Document).where(
+            Document.knowledge_base_id == kb_id,
+            Document.data_source_id == datasource_id,
+        )
         session.exec(stmt)
 
     def fetch_by_ids(self, session: Session, document_ids: list[int]) -> list[Document]:

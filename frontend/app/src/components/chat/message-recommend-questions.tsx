@@ -15,8 +15,9 @@ export function MessageRecommendQuestions ({ assistant, canContinue }: { assista
 
   const state = useChatMessageStreamState(assistant);
   const finishedAt = useChatMessageField(assistant, 'finished_at');
+  const chatId = useChatMessageField(assistant, 'chat_id');
   const shouldPerformRequest = !isNotFinished(state) && !!finishedAt;
-  const { data, mutate, isLoading } = useSWR(assistant && shouldPerformRequest && `chat.messages.${assistant.id}.recommend-questions`, () => getChatMessageRecommendedQuestions(assistant!.id), { revalidateOnFocus: false });
+  const { data, mutate, isLoading } = useSWR(assistant && chatId && shouldPerformRequest && `chat.${chatId}.messages.${assistant.id}.recommend-questions`, () => getChatMessageRecommendedQuestions(assistant!.id, chatId), { revalidateOnFocus: false });
 
   const [reloading, setReloading] = useState(false);
   const [reloadError, setReloadError] = useState<unknown>();

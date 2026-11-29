@@ -59,13 +59,25 @@ def test_shared_reader_can_read_cached_questions_without_calling_model(
     provider = Mock()
     monkeypatch.setattr(chat_service.ChatEngineConfig, "from_engine", provider)
     response = Response()
+    for supplied in (None, uuid4()):
+        with pytest.raises(HTTPException) as unavailable:
+            routes.get_recommended_questions(
+                req("h2.reader"), response, db, None, 1, supplied
+            )
+        assert (unavailable.value.status_code, unavailable.value.detail) == (
+            404,
+            "Message not found",
+        )
     assert (
-        routes.get_recommended_questions(req("h2.reader"), response, db, None, 1) == []
+        routes.get_recommended_questions(
+            req("h2.reader"), response, db, None, 1, message.chat_id
+        )
+        == []
     )
     db.add(RecommendQuestion(chat_message_id=1, questions=["Saved?"]))
     db.commit()
     assert routes.get_recommended_questions(
-        req("h2.reader"), response, db, None, 1
+        req("h2.reader"), response, db, None, 1, message.chat_id
     ) == ["Saved?"]
     assert response.headers["cache-control"] == "private, no-store"
     with pytest.raises(HTTPException) as error:

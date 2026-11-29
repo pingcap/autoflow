@@ -15,3 +15,25 @@ test.each([
 test.each(['/chats/123?q=ok#latest', `${origin}/chats/123?q=ok#latest`])('preserves a local route', url => {
   expect(safeLoginCallback(url, origin)).toBe('/chats/123?q=ok#latest');
 });
+
+const formOrigin = 'https://chat.example.org';
+
+test.each([
+  ['/settings/profile', '/settings/profile'],
+  [formOrigin + '/chats?page=2#recent', '/chats?page=2#recent'],
+  ['/chats?topic=auth/login', '/chats?topic=auth/login'],
+])('keeps the local destination %s', (referer, expected) => {
+  expect(safeLoginCallback(referer, formOrigin)).toBe(expected);
+});
+
+test.each([
+  undefined,
+  'https://docs.example.org/guide',
+  'http://chat.example.org/settings',
+  '/auth/login',
+  formOrigin + '/auth/login?source=menu',
+  'https://reader@chat.example.org/settings',
+  '/%ZZ',
+])('uses the home page for an unsuitable referer', referer => {
+  expect(safeLoginCallback(referer, formOrigin)).toBe('/');
+});

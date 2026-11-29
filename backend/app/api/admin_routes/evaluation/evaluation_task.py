@@ -1,4 +1,5 @@
 import logging
+from copy import deepcopy
 from typing import Optional, List
 
 import sqlmodel
@@ -15,7 +16,10 @@ from app.api.admin_routes.evaluation.models import (
     ParamsWithKeyword,
     EvaluationTaskOverview,
 )
-from app.api.admin_routes.evaluation.tools import must_get
+from app.api.admin_routes.evaluation.tools import (
+    must_get_owned_evaluation,
+    owned_evaluations,
+)
 from app.api.deps import SessionDep, CurrentSuperuserDep
 from app.models import (
     EvaluationTask,
@@ -54,10 +58,13 @@ def create_evaluation_task(
     chat_engine = evaluation_task.chat_engine
     run_size = evaluation_task.run_size
 
-    dataset = must_get(session, EvaluationDataset, evaluation_dataset_id)
+    dataset = must_get_owned_evaluation(
+        session, EvaluationDataset, evaluation_dataset_id, user.id
+    )
 
-    if run_size is not None and run_size < len(dataset.evaluation_data_list):
-        dataset.evaluation_data_list = dataset.evaluation_data_list[:run_size]
+    source_items = dataset.evaluation_data_list
+    if run_size is not None:
+        source_items = source_items[:run_size]
 
     # create evaluation items
     # caveat: Do the deep copy on purpose to avoid the side effect of the original dataset modification
@@ -67,10 +74,10 @@ def create_evaluation_task(
             chat_engine=chat_engine,
             query=item.query,
             reference=item.reference,
-            retrieved_contexts=item.retrieved_contexts,
-            extra=item.extra,
+            retrieved_contexts=deepcopy(item.retrieved_contexts),
+            extra=deepcopy(item.extra),
         )
-        for item in dataset.evaluation_data_list
+        for item in source_items
     ]
 
     evaluation_task = EvaluationTask(
@@ -93,7 +100,7 @@ def create_evaluation_task(
 def cancel_evaluation_task(
     evaluation_task_id: int, session: SessionDep, user: CurrentSuperuserDep
 ) -> Optional[bool]:
-    must_get(session, EvaluationTask, evaluation_task_id)
+    must_get_owned_evaluation(session, EvaluationTask, evaluation_task_id, user.id)
 
     session.exec(
         update(EvaluationTaskItem)
@@ -111,14 +118,18 @@ def get_evaluation_task(
     user: CurrentSuperuserDep,
     evaluation_task_id: int,
 ) -> EvaluationTask:
-    return must_get(session, EvaluationTask, evaluation_task_id)
+    return must_get_owned_evaluation(
+        session, EvaluationTask, evaluation_task_id, user.id
+    )
 
 
 @router.get("/admin/evaluation/tasks/{evaluation_task_id}/summary")
 def get_evaluation_task_summary(
     evaluation_task_id: int, session: SessionDep, user: CurrentSuperuserDep
 ) -> EvaluationTaskSummary:
-    task = must_get(session, EvaluationTask, evaluation_task_id)
+    task = must_get_owned_evaluation(
+        session, EvaluationTask, evaluation_task_id, user.id
+    )
     return get_summary_for_evaluation_task(task, session)
 
 
@@ -128,7 +139,7 @@ def list_evaluation_task(
     user: CurrentSuperuserDep,
     params: ParamsWithKeyword = Depends(),
 ) -> Page[EvaluationTaskSummary]:
-    stmt = select(EvaluationTask).order_by(desc(EvaluationTask.id))
+    stmt = owned_evaluations(EvaluationTask, user.id).order_by(desc(EvaluationTask.id))
     if params.keyword:
         stmt = stmt.where(EvaluationTask.name.ilike(f"%{params.keyword}%"))
 
@@ -153,7 +164,7 @@ def list_evaluation_task_items(
     user: CurrentSuperuserDep,
     params: ParamsWithKeyword = Depends(),
 ) -> Page[EvaluationTaskItem]:
-    must_get(session, EvaluationTask, evaluation_task_id)
+    must_get_owned_evaluation(session, EvaluationTask, evaluation_task_id, user.id)
     stmt = select(EvaluationTaskItem).where(
         EvaluationTaskItem.evaluation_task_id == evaluation_task_id
     )
@@ -164,7 +175,7 @@ def list_evaluation_task_items(
                 EvaluationTaskItem.reference.ilike(f"%{params.keyword}%"),
             )
         )
-    stmt.order_by(EvaluationTaskItem.id)
+    stmt = stmt.order_by(EvaluationTaskItem.id)
 
     return paginate(session, stmt, params)
 

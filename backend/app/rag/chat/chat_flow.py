@@ -14,6 +14,7 @@ from llama_index.core.schema import NodeWithScore
 from llama_index.core.prompts.rich import RichPromptTemplate
 
 from sqlmodel import Session
+from app.auth.chat_access import can_continue_chat
 from app.auth.chat_engines import can_use_private_engines
 from app.core.config import settings
 from app.exceptions import ChatNotFound
@@ -74,11 +75,10 @@ class ChatFlow:
         self.user_question, self.chat_history = parse_chat_messages(chat_messages)
         need_public = not (trusted_evaluation or can_use_private_engines(user))
         if chat_id:
-            # FIXME:
-            #   only chat owner or superuser can access the chat,
-            #   anonymous user can only access anonymous chat by track_id
             self.db_chat_obj = chat_repo.get(self.db_session, chat_id)
-            if not self.db_chat_obj:
+            if not self.db_chat_obj or not can_continue_chat(
+                self.db_chat_obj, user, browser_id
+            ):
                 raise ChatNotFound(chat_id)
             self.engine_config = ChatEngineConfig.from_engine(
                 self.db_chat_obj.engine, need_public=need_public

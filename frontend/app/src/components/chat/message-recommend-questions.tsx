@@ -10,7 +10,7 @@ import { PlusIcon, RefreshCwIcon } from 'lucide-react';
 import { useState } from 'react';
 import useSWR from 'swr';
 
-export function MessageRecommendQuestions ({ assistant }: { assistant: ChatMessageController | undefined }) {
+export function MessageRecommendQuestions ({ assistant, canContinue }: { assistant: ChatMessageController | undefined, canContinue: boolean }) {
   const controller = useCurrentChatController();
 
   const state = useChatMessageStreamState(assistant);
@@ -33,7 +33,7 @@ export function MessageRecommendQuestions ({ assistant }: { assistant: ChatMessa
       });
   };
 
-  if (!shouldPerformRequest) {
+  if (!shouldPerformRequest || (!canContinue && !data?.length)) {
     return null;
   }
 
@@ -45,7 +45,7 @@ export function MessageRecommendQuestions ({ assistant }: { assistant: ChatMessa
           <div>
             Further questions
           </div>
-          <button
+          {canContinue && <button
             className={cn('ml-2 transition-colors text-primary/70 hover:text-primary', (isLoading || reloading) && 'text-muted-foreground')}
             disabled={isLoading || reloading}
             onClick={() => {
@@ -53,7 +53,7 @@ export function MessageRecommendQuestions ({ assistant }: { assistant: ChatMessa
             }}
           >
             <RefreshCwIcon className={cn('size-4 repeat-infinite', (isLoading || reloading) && 'animate-spin')} />
-          </button>
+          </button>}
         </div>
         {!!reloadError && (
           <Alert>
@@ -69,14 +69,14 @@ export function MessageRecommendQuestions ({ assistant }: { assistant: ChatMessa
           ))}
           {data?.map((q, i) => (
             <li key={i} className="text-sm last-of-type:border-b-0 border-b py-2">
-              <button className="relative w-full text-left pr-8 cursor-pointer transition-colors text-muted-foreground hover:text-foreground" onClick={() => {
+              {canContinue ? <button className="relative w-full text-left pr-8 cursor-pointer transition-colors text-muted-foreground hover:text-foreground" onClick={() => {
                 void controller.post({
                   content: q,
                 });
               }}>
                 {q}
                 <PlusIcon className="absolute stroke-2 size-4 right-2 top-1/2 -translate-y-1/2" />
-              </button>
+              </button> : q}
             </li>
           ))}
         </ul>

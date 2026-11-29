@@ -263,36 +263,44 @@ def check_rag_config_need_migration(session: Session) -> NeedMigrationStatus:
     )
 
 
-def remove_chat_message_recommend_questions(
-    db_session: Session,
-    chat_message_id: int,
-) -> None:
-    delete_stmt = delete(RecommendQuestion).where(
-        RecommendQuestion.chat_message_id == chat_message_id
+def read_chat_message_recommend_questions(
+    db_session: Session, chat_message_id: int, *, for_update: bool = False
+) -> List[str] | None:
+    stmt = (
+        select(RecommendQuestion.questions)
+        .where(RecommendQuestion.chat_message_id == chat_message_id)
+        .order_by(RecommendQuestion.id.desc())
+        .limit(1)
     )
-    db_session.exec(delete_stmt)
-    db_session.commit()
+    if for_update:
+        stmt = stmt.with_for_update()
+    return db_session.exec(stmt).first()
 
 
 def get_chat_message_recommend_questions(
     db_session: Session,
     chat_message: DBChatMessage,
     user: User | None = None,
+    *,
+    refresh: bool = False,
 ) -> List[str]:
+    # Serialize writers even before there is a cached question row.
+    db_session.exec(
+        select(DBChatMessage.id)
+        .where(DBChatMessage.id == chat_message.id)
+        .with_for_update()
+    ).one()
+    if not refresh:
+        questions = read_chat_message_recommend_questions(
+            db_session, chat_message.id, for_update=True
+        )
+        if questions is not None:
+            return questions
+
     chat_engine_config = ChatEngineConfig.from_engine(
         chat_message.chat.engine, need_public=not can_use_private_engines(user)
     )
     llm = chat_engine_config.get_llama_llm(db_session)
-
-    statement = (
-        select(RecommendQuestion.questions)
-        .where(RecommendQuestion.chat_message_id == chat_message.id)
-        .with_for_update()  # using write lock in case the same chat message trigger multiple requests
-    )
-
-    questions = db_session.exec(statement).first()
-    if questions is not None:
-        return questions
 
     prompt_template = RichPromptTemplate(
         chat_engine_config.llm.further_questions_prompt
@@ -301,20 +309,12 @@ def get_chat_message_recommend_questions(
         prompt_template,
         chat_message_content=chat_message.content,
     )
-    recommend_question_list = recommend_questions.splitlines()
-    recommend_question_list = [
-        question.strip() for question in recommend_question_list if question.strip()
-    ]
-
-    longest_question = 0
-    for question in recommend_question_list:
-        longest_question = max(longest_question, len(question))
 
     # check the output by if the output with format and the length
     if (
         "##" in recommend_questions
         or "**" in recommend_questions
-        or longest_question > 500
+        or any(len(q.strip()) > 500 for q in recommend_questions.splitlines())
     ):
         regenerate_content = f"""
         Please note that you are generating a question list. You previously generated it incorrectly; try again.
@@ -327,6 +327,15 @@ def get_chat_message_recommend_questions(
             chat_message_content=regenerate_content,
         )
 
+    recommend_question_list = [
+        q.strip() for q in recommend_questions.splitlines() if q.strip()
+    ]
+    if refresh:
+        db_session.exec(
+            delete(RecommendQuestion).where(
+                RecommendQuestion.chat_message_id == chat_message.id
+            )
+        )
     db_session.add(
         RecommendQuestion(
             chat_message_id=chat_message.id,

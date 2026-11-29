@@ -63,11 +63,20 @@ def test_execution_authorizes_before_history_or_creation(
     monkeypatch, new, visitor, staff_job, allowed
 ):
     selected = engine(False)
+    # The internal worker starts new evaluations. It carries no guest cookie.
+    allowed = allowed and (new or not staff_job)
     monkeypatch.setattr(
         config.chat_engine_repo, "get_engine_by_name", lambda _, name: selected
     )
     monkeypatch.setattr(
-        chat_flow.chat_repo, "get", lambda *_: SimpleNamespace(engine=selected)
+        chat_flow.chat_repo,
+        "get",
+        lambda *_: SimpleNamespace(
+            engine=selected,
+            deleted_at=None,
+            user_id=visitor.id if visitor else None,
+            browser_id=None,
+        ),
     )
 
     class ReachedConversation(Exception):
@@ -96,7 +105,11 @@ def test_retired_engine_never_falls_back_on_continuation(monkeypatch):
     original = engine()
     original.deleted_at = "2025-01-01"
     monkeypatch.setattr(
-        chat_flow.chat_repo, "get", lambda *_: SimpleNamespace(engine=original)
+        chat_flow.chat_repo,
+        "get",
+        lambda *_: SimpleNamespace(
+            engine=original, deleted_at=None, user_id=None, browser_id=None
+        ),
     )
     fallback = Mock()
     monkeypatch.setattr(ChatEngineConfig, "load_from_db", fallback)

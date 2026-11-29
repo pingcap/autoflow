@@ -55,9 +55,11 @@ class FeedbackRepo(BaseRepo):
         search: Optional[str] = None,
         params: Params | None = Params(),
     ) -> Page[FeedbackOrigin]:
-        query = select(
-            Feedback.origin, func.count(Feedback.id).label("feedbacks")
-        ).group_by(Feedback.origin)
+        query = (
+            select(Feedback.origin, func.count(Feedback.id).label("feedbacks"))
+            .where(Feedback.origin.is_not(None))
+            .group_by(Feedback.origin)
+        )
 
         if search:
             query = query.where(Feedback.origin.ilike(f"%{search}%"))

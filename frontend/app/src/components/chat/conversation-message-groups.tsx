@@ -19,7 +19,7 @@ import './conversation-message-groups.scss';
 
 const isWidgetEnv = !!process.env.NEXT_PUBLIC_IS_WIDGET;
 
-export function ConversationMessageGroups ({ groups }: { groups: ChatMessageGroup[] }) {
+export function ConversationMessageGroups ({ groups, canContinue }: { groups: ChatMessageGroup[], canContinue: boolean }) {
   const controller = useCurrentChatController();
   const { params, initialized } = useChatPostState(useCurrentChatController());
 
@@ -53,6 +53,7 @@ export function ConversationMessageGroups ({ groups }: { groups: ChatMessageGrou
         <ConversationMessageGroup
           key={group.user.id}
           group={group}
+          canContinue={canContinue}
           isLastGroup={index === groups.length - 1}
         />
       ))}
@@ -69,7 +70,7 @@ export function ConversationMessageGroups ({ groups }: { groups: ChatMessageGrou
   );
 }
 
-function ConversationMessageGroup ({ group, isLastGroup }: { group: ChatMessageGroup, isLastGroup: boolean }) {
+function ConversationMessageGroup ({ group, isLastGroup, canContinue }: { group: ChatMessageGroup, isLastGroup: boolean, canContinue: boolean }) {
   const enableDebug = /* !!me && */ !process.env.NEXT_PUBLIC_DISABLE_DEBUG_PANEL;
   const { engine_options } = useChatInfo(useCurrentChatController()) ?? {};
 
@@ -119,13 +120,13 @@ function ConversationMessageGroup ({ group, isLastGroup }: { group: ChatMessageG
 
       {group.assistant && <MessageError message={group.assistant} />}
 
-      {group.assistant && <MessageOperations message={group.assistant} />}
+      {group.assistant && <MessageOperations message={group.assistant} canContinue={canContinue} />}
 
       <MessageVerify assistant={group.assistant} />
 
       {/* Only show recommend questions if enabled in engine_options */}
       {!params && isLastGroup && group.hasLastAssistantMessage && engine_options?.further_questions !== false && (
-        <MessageRecommendQuestions assistant={group.assistant} />
+        <MessageRecommendQuestions assistant={group.assistant} canContinue={canContinue} />
       )}
     </section>
   );

@@ -2,7 +2,7 @@ import json
 
 from app.models import Chat, ChatMessage, ChatEngine
 from app.rag.chat.stream_protocol import ChatStreamDataPayload
-from app.utils.public_chat import public_engine_options, chat_hides_sources
+from app.rag.chat.public_options import public_engine_options, chat_sources_visible
 
 
 PRIVATE_OPTIONS = {
@@ -18,7 +18,7 @@ PRIVATE_OPTIONS = {
 
 def test_public_projection_preserves_feature_flags_without_operator_configuration():
     public = public_engine_options(PRIVATE_OPTIONS)
-    assert public["external_engine_config"] == {"enabled": True}
+    assert public["is_external_engine"] is True
     assert public["knowledge_graph"]["enabled"] is False
     assert public["hide_sources"] is True
     serialized = json.dumps(public)
@@ -53,7 +53,7 @@ def test_latest_engine_privacy_applies_to_both_messages_in_stream_and_old_chats(
         sources=[{"id": 7654}],
         graph_data={"private": "graph"},
     )
-    assert chat_hides_sources(chat)
+    assert not chat_sources_visible(chat)
     public = ChatStreamDataPayload(chat, user, assistant).dump()[0]
     for key in ["user_message", "assistant_message"]:
         assert public[key]["sources"] == []

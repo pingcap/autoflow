@@ -1,4 +1,4 @@
-import type { ChatEngine } from '@/api/chat-engines';
+import { type ChatEngine, usesExternalEngine } from '@/api/chat-engines';
 import { type EmbeddingModel } from '@/api/embedding-models';
 import type { EvaluationDataset } from '@/api/evaluations';
 import { type KnowledgeBaseSummary } from '@/api/knowledge-base';
@@ -341,7 +341,7 @@ export function ChatEngineSelect ({ reverse = true, ref, ...props }: Omit<FormCo
         renderValue: option => (
           <>
             <strong>{option.name}</strong>
-            {!!option.engine_options.external_engine_config?.stream_chat_api_url && <Badge className="ml-2 font-normal" variant="secondary">External Chat Engine</Badge>}
+            {usesExternalEngine(option.engine_options) && <Badge className="ml-2 font-normal" variant="secondary">External Chat Engine</Badge>}
             {!!option.engine_options.knowledge_graph?.enabled && <Badge className="ml-2 font-normal" variant="secondary">Knowledge Graph</Badge>}
           </>
         ),
@@ -349,7 +349,7 @@ export function ChatEngineSelect ({ reverse = true, ref, ...props }: Omit<FormCo
           <div>
             <strong>{option.name}</strong>
             {option.is_default && <Badge className="ml-2">Default</Badge>}
-            {!!option.engine_options.external_engine_config?.stream_chat_api_url && <Badge className="ml-2 font-normal" variant="secondary">External Chat Engine</Badge>}
+            {usesExternalEngine(option.engine_options) && <Badge className="ml-2 font-normal" variant="secondary">External Chat Engine</Badge>}
             {!!option.engine_options.knowledge_graph?.enabled && <Badge className="ml-2 font-normal" variant="secondary">Knowledge Graph</Badge>}
           </div>
         ),

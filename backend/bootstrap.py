@@ -17,7 +17,7 @@ def require_password(value: str | None) -> str:
         )
     if not value or not 16 <= len(value) <= 1024:
         raise click.ClickException(
-            "Supply a 16–1024 character password using --password-file or an interactive terminal"
+            "Supply a 16–1024 character password using --password-file, --password-stdin or an interactive terminal"
         )
     return value
 
@@ -35,29 +35,25 @@ def read_private_password(path: Path) -> str:
 
 async def ensure_admin_user(
     session: AsyncSession, email: str | None = None, password: str | None = None
-) -> None:
+) -> bool:
     result = await session.exec(select(User).where(User.is_superuser == True))
     user = result.first()
     if not user:
         from app.auth.users import create_user
 
         admin_email = email or "admin@example.com"
-        admin_password = require_password(password)
-        user = await create_user(
+        await create_user(
             session,
             email=admin_email,
-            password=admin_password,
+            password=require_password(password),
             is_active=True,
             is_verified=True,
             is_superuser=True,
         )
-        print(
-            Fore.GREEN
-            + "Admin user created. Use the supplied password to sign in."
-            + Style.RESET_ALL
-        )
-    else:
-        print(Fore.YELLOW + "Admin user already exists, skipping...")
+        click.echo("Admin user created.")
+        return True
+    click.echo("Admin user already exists, skipping...")
+    return False
 
 
 async def reset_admin_password(
@@ -70,17 +66,12 @@ async def reset_admin_password(
     else:
         from app.auth.users import update_user_password
 
-        admin_password = require_password(new_password)
         await update_user_password(
             session,
             user_id=user.id,
-            new_password=admin_password,
+            new_password=require_password(new_password),
         )
-        print(
-            Fore.GREEN
-            + "Admin password reset; previous sessions and API keys revoked."
-            + Style.RESET_ALL
-        )
+        click.echo("Admin user password reset.")
 
 
 async def ensure_default_chat_engine(session: AsyncSession) -> None:
@@ -104,9 +95,9 @@ async def bootstrap(
     email: str | None = None, password: str | None = None, reset_password: bool = False
 ) -> None:
     async with get_db_async_session_context() as session:
-        await ensure_admin_user(session, email, password)
+        created = await ensure_admin_user(session, email, password)
         await ensure_default_chat_engine(session)
-        if reset_password:
+        if reset_password and not created:
             await reset_admin_password(session, password)
 
 
@@ -117,13 +108,27 @@ async def bootstrap(
 @click.option(
     "--password-file",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    help="Read the administrator password from a private file (never print it)",
+    help="Read the administrator password from a private file.",
+)
+@click.option(
+    "--password-stdin", is_flag=True, help="Read one password line from standard input."
 )
 @click.option("--reset-password", "-r", is_flag=True, help="Reset admin user password.")
-def main(email: str | None, password_file: Path | None, reset_password: bool):
+def main(
+    email: str | None,
+    password_file: Path | None,
+    password_stdin: bool,
+    reset_password: bool,
+):
     """Bootstrap the application with optional admin credentials."""
-    print(Fore.GREEN + "Bootstrapping the application..." + Style.RESET_ALL)
+    if password_file and password_stdin:
+        raise click.UsageError("Choose one password input method.")
     password = read_private_password(password_file) if password_file else None
+    if password_stdin:
+        password = require_password(
+            click.get_text_stream("stdin").readline().rstrip("\r\n")
+        )
+    print(Fore.GREEN + "Bootstrapping the application..." + Style.RESET_ALL)
     asyncio.run(bootstrap(email, password, reset_password))
     print(Fore.GREEN + "Bootstrapping completed." + Style.RESET_ALL)
 

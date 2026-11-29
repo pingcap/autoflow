@@ -281,7 +281,8 @@ class TiDBGraphStore(GraphStore):
         update_dict = update.model_dump(exclude_none=True)
         if update.embedding is None:
             update_dict["embedding"] = self._get_entity_embedding(
-                entity.name, entity.description
+                update_dict.get("name", entity.name),
+                update_dict.get("description", entity.description),
             )
 
         self._entity_table.update(values=update_dict, filters={"id": entity.id})
@@ -532,14 +533,14 @@ class TiDBGraphStore(GraphStore):
         if isinstance(relationship, UUID):
             relationship = self.get_relationship(relationship)
 
-        update_dict = update.model_dump()
+        update_dict = update.model_dump(exclude_none=True)
         if update.embedding is None:
             update_dict["embedding"] = self._get_relationship_embedding(
                 relationship.source_entity.name,
                 relationship.source_entity.description,
                 relationship.target_entity.name,
                 relationship.target_entity.description,
-                relationship.description,
+                update_dict.get("description", relationship.description),
             )
 
         self._relationship_table.update(

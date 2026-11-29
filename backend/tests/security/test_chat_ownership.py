@@ -9,9 +9,13 @@ from llama_index.core.base.llms.types import ChatMessage
 from pydantic import ValidationError
 
 from app.auth.browser_session import create_browser_session, verify_browser_session
-from app.auth.chat_access import user_can_edit_chat, user_can_view_chat
+from app.auth.chat_access import (
+    can_continue_chat,
+    user_can_edit_chat,
+    user_can_view_chat,
+)
 from app.api.routes.chat import ChatRequest
-from app.models import Chat, ChatVisibility
+from app.models import Chat, ChatEngine, ChatVisibility
 from app.rag.chat.chat_flow import ChatFlow
 from app.rag.chat.config import ChatEngineConfig
 
@@ -23,7 +27,8 @@ def chat(**overrides):
     return Chat(
         title="private question",
         user_id=None,
-        browser_id="alice",
+        browser_id=create_browser_session(SECRET)[0],
+        engine=ChatEngine(name="fixture", is_public=True, engine_options={}),
         visibility=ChatVisibility.PRIVATE,
         **overrides,
     )
@@ -31,20 +36,21 @@ def chat(**overrides):
 
 def test_guest_ownership_requires_authenticated_browser_identity():
     private = chat()
-    assert user_can_view_chat(private, None, "alice")
-    assert user_can_edit_chat(private, None, "alice")
+    assert user_can_view_chat(private, None, private.browser_id)
+    assert can_continue_chat(private, None, private.browser_id)
+    assert not user_can_edit_chat(private, None)
     for browser_id in [None, "", "bob"]:
         assert not user_can_view_chat(private, None, browser_id)
-        assert not user_can_edit_chat(private, None, browser_id)
+        assert not can_continue_chat(private, None, browser_id)
     private.browser_id = None
-    assert not user_can_edit_chat(private, None, None)
+    assert not can_continue_chat(private, None, None)
 
 
 def test_public_sharing_grants_read_access_but_never_write_access():
     public = chat()
     public.visibility = ChatVisibility.PUBLIC
     assert user_can_view_chat(public, None, "bob")
-    assert not user_can_edit_chat(public, None, "bob")
+    assert not can_continue_chat(public, None, "bob")
     public.deleted_at = datetime.now(UTC)
     assert not user_can_view_chat(public, None, "alice")
 
@@ -52,11 +58,16 @@ def test_public_sharing_grants_read_access_but_never_write_access():
 def test_a_browser_id_never_grants_access_to_another_accounts_chat():
     private = chat()
     private.user_id = uuid4()
-    owner = SimpleNamespace(id=private.user_id, is_superuser=False)
-    other = SimpleNamespace(id=uuid4(), is_superuser=False)
-    assert user_can_edit_chat(private, owner, "other-browser")
-    assert not user_can_edit_chat(private, other, "alice")
-    assert not user_can_view_chat(private, None, "alice")
+    owner = SimpleNamespace(
+        id=private.user_id, is_superuser=False, is_active=True, is_verified=True
+    )
+    other = SimpleNamespace(
+        id=uuid4(), is_superuser=False, is_active=True, is_verified=True
+    )
+    assert user_can_edit_chat(private, owner)
+    assert not user_can_edit_chat(private, other)
+    assert not can_continue_chat(private, other, private.browser_id)
+    assert not user_can_view_chat(private, None, private.browser_id)
 
 
 def test_browser_cookie_is_authenticated_and_expires():

@@ -10,7 +10,7 @@ from app.api.admin_routes.evaluation.models import (
     ModifyEvaluationDatasetItem,
     ParamsWithKeyword,
 )
-from app.api.admin_routes.evaluation.tools import must_get
+from app.api.admin_routes.evaluation.tools import must_get, must_get_and_belong
 from app.api.deps import SessionDep, CurrentSuperuserDep
 from app.file_storage import default_file_storage
 from app.models import Upload, EvaluationDataset, EvaluationDatasetItem
@@ -45,9 +45,7 @@ def create_evaluation_dataset(
     name = evaluation_dataset.name
     evaluation_data_list = []
     if evaluation_dataset.upload_id is not None:
-        # If the evaluation_file_id is provided, validate the uploaded file
-        evaluation_file_id = evaluation_dataset.upload_id
-        upload = must_get(session, Upload, evaluation_file_id)
+        upload = must_get_and_belong(session, Upload, evaluation_dataset.upload_id, user.id)
 
         if upload.mime_type != MimeTypes.CSV:
             raise HTTPException(

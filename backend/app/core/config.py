@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     )
     SESSION_COOKIE_SECURE: bool = True
 
+    # UTC Unix timestamp of this upgrade, shared by every API replica.
+    BROWSER_V2_MIGRATION_STARTED_AT: int | None = Field(default=None, ge=0)
     BROWSER_ID_COOKIE_NAME: str = "bid"
     BROWSER_ID_COOKIE_MAX_AGE: int = Field(
         default=3600 * 24 * 14, ge=60, le=3600 * 24 * 90

@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button';
 import { auth } from '@/lib/auth';
 import { isServerError } from '@/lib/request';
 import type { Metadata } from 'next';
-import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
@@ -27,7 +26,7 @@ export default async function ChatDetailPage(props: { params: Promise<{ id: stri
   const params = await props.params;
   const id = params.id;
   const me = await auth();
-  const bid = (await cookies()).get('bid')?.value;
+  let canContinue = false;
 
   let chat: Chat | undefined;
   let messages: ChatMessage[];
@@ -36,6 +35,7 @@ export default async function ChatDetailPage(props: { params: Promise<{ id: stri
     const detail = await cachedGetChat(id);
     chat = detail.chat;
     messages = detail.messages;
+    canContinue = detail.can_continue ?? Boolean(me && me.id === chat.user_id);
   } catch (error) {
     if (isServerError(error, 403)) {
       return (
@@ -65,10 +65,6 @@ export default async function ChatDetailPage(props: { params: Promise<{ id: stri
     throw error;
   }
 
-  const shouldOpen = me
-    ? me.id === chat?.user_id
-    : bid === chat?.browser_id;
-
   return (
     <div className="xl:pr-side">
       <AutoScroll edgePixels={10}>
@@ -76,7 +72,7 @@ export default async function ChatDetailPage(props: { params: Promise<{ id: stri
         <Conversation
           key={chat?.id}
           chatId={id}
-          open={shouldOpen}
+          open={canContinue}
           chat={chat}
           history={messages}
         />

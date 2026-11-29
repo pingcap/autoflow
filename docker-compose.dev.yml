@@ -10,6 +10,7 @@ services:
     ports:
       - "8006:80"
     env_file:
+      - ./docker/celery-redis.env
       - .env
     volumes:
       - ./data:/shared/data
@@ -35,13 +36,12 @@ services:
       dockerfile: Dockerfile
       args:
         BUILDKIT_INLINE_CACHE: 1
-    ports:
-      - "5556:5555"
     env_file:
+      - ./docker/celery-redis.env
       - .env
     volumes:
       - ./data:/shared/data
-    command: /usr/bin/supervisord
+    command: /usr/bin/supervisord -c /usr/etc/supervisord.conf
     depends_on:
       - redis
 
@@ -52,7 +52,7 @@ services:
       args:
         BUILDKIT_INLINE_CACHE: 1
     ports:
-      - "5002:5001"
+      - "127.0.0.1:5002:5001"
     environment:
       - PRE_LOAD_DEFAULT_EMBEDDING_MODEL=true
       - PRE_LOAD_DEFAULT_RERANKER_MODEL=false
@@ -64,4 +64,7 @@ services:
     image: redis:6.0.16 
     volumes:
       - ./redis-data:/data
-    command: ["redis-server", "--loglevel", "warning"]
+      - ./docker/start-redis.sh:/usr/local/lib/start-redis.sh:ro
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a 64-character hex Redis password}
+    entrypoint: ["/bin/sh", "/usr/local/lib/start-redis.sh"]

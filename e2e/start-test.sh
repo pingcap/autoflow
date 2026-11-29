@@ -1,6 +1,10 @@
 #!/bin/bash
 
 set -e
+set -o pipefail
+
+E2E_BACKEND_SECRET_KEY=$(openssl rand -hex 32)
+export E2E_BACKEND_SECRET_KEY
 
 # Formats
 NO_FORMAT="\033[0m"
@@ -71,11 +75,14 @@ echo -e "$TAG Execute migrations"
 docker compose run --rm backend /bin/sh -c "alembic upgrade head"
 
 echo -e "$TAG Execute bootstrap"
-docker compose run --rm backend /bin/sh -c "python bootstrap.py" > bootstrap.stdout
-
-echo -e "$TAG Extract initial username and password"
-cat bootstrap.stdout | grep IMPORTANT | sed 's/^.*email: \(.*\) and password: \(.*\)$/USERNAME=\1\nPASSWORD=\2/' > .credentials
-cat .credentials
+admin_password=$(openssl rand -hex 32)
+# Tagged backend images also expose bootstrap(), including images with the older CLI.
+# Those older images print the supplied password to stdout.
+printf '%s\n' "$admin_password" | docker compose run --rm -T backend python -c '
+import asyncio, sys
+from bootstrap import bootstrap
+asyncio.run(bootstrap(email="admin@example.com", password=sys.stdin.readline().rstrip("\r\n")))
+' >/dev/null
 
 echo -e "$TAG Start components"
 docker compose up -d redis frontend backend background static-web-server
@@ -92,7 +99,7 @@ do
   sleep 1
 done
 
-npx playwright test ${PLAYWRIGHT_ARGS}
+USERNAME=admin@example.com PASSWORD="$admin_password" npx playwright test ${PLAYWRIGHT_ARGS}
 
 if [ ! "${CI}" ]; then
   npx playwright show-report

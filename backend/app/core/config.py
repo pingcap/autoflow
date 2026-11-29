@@ -53,9 +53,8 @@ class Settings(BaseSettings):
     SQLALCHEMY_LOG_LEVEL: str = "WARNING"
 
     SESSION_COOKIE_NAME: str = "session"
-    # 90 days
     SESSION_COOKIE_MAX_AGE: int = Field(
-        default=3600 * 24 * 90, ge=60, le=3600 * 24 * 90
+        default=3600 * 24, ge=60, le=3600 * 24 * 90
     )
     SESSION_COOKIE_SECURE: bool = True
 

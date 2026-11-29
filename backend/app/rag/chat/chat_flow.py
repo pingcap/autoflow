@@ -37,7 +37,7 @@ from app.rag.retrievers.knowledge_graph.schema import KnowledgeGraphRetrievalRes
 from app.rag.types import ChatEventType, ChatMessageSate
 from app.rag.utils import parse_goal_response_format
 from app.repositories import chat_repo
-from app.site_settings import SiteSetting
+from app.site_settings import SiteSetting, allow_post_verification
 from app.utils.tracing import LangfuseContextManager
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,7 @@ class ChatFlow:
         self.user = user
         self.browser_id = browser_id
         self.engine_name = engine_name
+        self.internal_evaluation = trusted_evaluation
 
         # Load chat engine and chat session.
         self.user_question = chat_messages[-1].content
@@ -513,16 +514,16 @@ class ChatFlow:
         if not post_verification_url:
             return None
 
-        external_request_id = f"{chat_id}_{message_id}"
-        qa_content = f"User question: {user_question}\n\nAnswer:\n{response_text}"
-
         try:
+            if not allow_post_verification(
+                self.db_session, internal_evaluation=self.internal_evaluation
+            ):
+                return None
+            external_request_id = f"{chat_id}_{message_id}"
+            qa_content = f"User question: {user_question}\n\nAnswer:\n{response_text}"
             with self._trace_manager.span(
                 name="post_verification",
-                input={
-                    "external_request_id": external_request_id,
-                    "qa_content": qa_content,
-                },
+                input={"external_request_id": external_request_id},
             ) as span:
                 resp = requests.post(
                     post_verification_url,

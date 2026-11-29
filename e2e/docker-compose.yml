@@ -30,6 +30,7 @@ services:
       AUTOFLOW_PORT: "80"
       SECRET_KEY: ${E2E_BACKEND_SECRET_KEY:-}
       DATA_ENCRYPTION_KEY: ${E2E_DATA_ENCRYPTION_KEY:-}
+      PROVIDER_ALLOWED_ORIGINS: ${E2E_PROVIDER_ALLOWED_ORIGINS:-[]}
       CRAWLER_ALLOWED_PRIVATE_ORIGINS: '["http://static-web-server"]'
     volumes:
       - e2e-storage:/shared/data
@@ -63,6 +64,7 @@ services:
     environment:
       SECRET_KEY: ${E2E_BACKEND_SECRET_KEY:-}
       DATA_ENCRYPTION_KEY: ${E2E_DATA_ENCRYPTION_KEY:-}
+      PROVIDER_ALLOWED_ORIGINS: ${E2E_PROVIDER_ALLOWED_ORIGINS:-[]}
       CRAWLER_ALLOWED_PRIVATE_ORIGINS: '["http://static-web-server"]'
     image: tidbai/backend:${E2E_DOCKER_TAG_BACKEND}
     platform: ${E2E_DOCKER_PLATFORM}

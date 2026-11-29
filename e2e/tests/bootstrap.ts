@@ -1,3 +1,4 @@
+import { azureChatConfig } from '../utils/azure-chat-config.cjs';
 import { readModelVerification } from '../utils/model-verification';
 import { expect, test } from '@playwright/test';
 
@@ -148,6 +149,24 @@ test('Bootstrap', async ({ browser, page }) => {
       if (E2E_LLM_MODEL) {
         const modelInput = await page.waitForSelector('[name=model]');
         await modelInput.fill(E2E_LLM_MODEL);
+      }
+
+      const azure = azureChatConfig(process.env);
+      if (azure) {
+        await page.getByRole('button', { name: 'Advanced Settings' }).click();
+        const config = JSON.stringify(azure);
+        const editor = page.locator('div:has(+ input[name="config"]) .monaco-editor');
+        await editor.click();
+        await page.keyboard.press('ControlOrMeta+a');
+        // Paste plain text so Monaco does not add closing quotes or braces while typing.
+        await editor.locator('textarea').evaluate((target, text) => {
+          const clipboard = new DataTransfer();
+          clipboard.setData('text/plain', text);
+          target.dispatchEvent(new ClipboardEvent('paste', {
+            bubbles: true, cancelable: true, clipboardData: clipboard,
+          }));
+        }, config);
+        await expect(page.locator('input[name="config"]')).toHaveValue(config);
       }
 
       // Fill credentials

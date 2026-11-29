@@ -11,6 +11,7 @@ from fastapi.routing import APIRoute
 from starlette.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 
+from app.security.generation_body import GenerationBodyLimitMiddleware
 from app.api.main import api_router
 from app.core.config import settings, Environment
 from app.site_settings import SiteSetting
@@ -84,6 +85,9 @@ app = FastAPI(
     generate_unique_id_function=custom_generate_unique_id,
     lifespan=lifespan,
 )
+
+
+app.add_middleware(GenerationBodyLimitMiddleware, prefix=settings.API_V1_STR)
 
 
 # Set all CORS enabled origins

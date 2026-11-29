@@ -4,13 +4,13 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime, UTC, date, timedelta
 from collections import defaultdict
 
-from sqlmodel import select, Session, or_, func, case, desc, col
+from sqlmodel import select, Session, func, case, desc, col, false
 from fastapi_pagination import Params, Page
 from fastapi_pagination.ext.sqlmodel import paginate
 
 from app.models import Chat, User, ChatMessage, ChatUpdate, ChatFilters, ChatOrigin
 from app.auth.chat_engines import can_use_private_engines
-from app.models import ChatEngine, ChatVisibility
+from app.models import ChatEngine
 from app.repositories.base_repo import BaseRepo
 from app.exceptions import ChatNotFound, ChatMessageNotFound
 
@@ -31,14 +31,12 @@ class ChatRepo(BaseRepo):
             query = query.join(ChatEngine, ChatEngine.id == Chat.engine_id).where(
                 ChatEngine.deleted_at == None, ChatEngine.is_public == True
             )
-            guest_chat = (
-                (Chat.user_id == None)
-                & (Chat.browser_id == browser_id)
-                & (Chat.visibility == ChatVisibility.PUBLIC)
-            )
-            query = query.where(
-                or_(Chat.user_id == user.id, guest_chat) if user else guest_chat
-            )
+            if user:
+                query = query.where(Chat.user_id == user.id)
+            elif browser_id and browser_id.startswith("h2."):
+                query = query.where(Chat.user_id == None, Chat.browser_id == browser_id)
+            else:
+                query = query.where(false())
 
         # filters
         if filters.created_at_start:

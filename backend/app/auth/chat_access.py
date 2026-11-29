@@ -16,7 +16,8 @@ def can_continue_chat(chat: Chat, user: User | None, browser_id: str | None) -> 
     # Legacy identifiers were included in shared chat responses. Only the
     # fingerprint of a new guest session can authorize guest continuations.
     return bool(
-        browser_id
+        user is None
+        and browser_id
         and browser_id.startswith("h2.")
         and chat.browser_id
         and compare_digest(browser_id.encode(), chat.browser_id.encode())

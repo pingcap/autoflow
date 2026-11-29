@@ -31,7 +31,9 @@ def feedback(
     chat_message = chat_repo.get_message(session, chat_message_id)
     if (
         not chat_message
-        or not user_can_view_chat(chat_message.chat, user)
+        or not user_can_view_chat(
+            chat_message.chat, user, http_request.state.browser_id
+        )
         or not can_continue_chat(chat_message.chat, user, http_request.state.browser_id)
     ):
         raise HTTPException(

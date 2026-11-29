@@ -1,0 +1,31 @@
+name: Local Model Security
+on:
+  pull_request:
+    paths:
+      - 'backend/local_embedding_reranker/**'
+      - '.github/scripts/check_bundled_models.py'
+      - '.github/workflows/sidecar-security.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'backend/local_embedding_reranker/**'
+      - '.github/scripts/check_bundled_models.py'
+      - '.github/workflows/sidecar-security.yml'
+permissions:
+  contents: read
+jobs:
+  sidecar-container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build model service with pinned weights
+        run: docker build -t autoflow-local-model-test backend/local_embedding_reranker
+      - name: Run both bundled models offline
+        run: >
+          docker run --rm -i --network none --memory 8g --cpus 2
+          --cap-drop ALL --security-opt no-new-privileges
+          --env PRE_LOAD_DEFAULT_EMBEDDING_MODEL=false
+          --entrypoint python autoflow-local-model-test - < .github/scripts/check_bundled_models.py

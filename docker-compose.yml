@@ -69,7 +69,8 @@ services:
         max-file: "6"
 
   local-embedding-reranker:
-    image: tidbai/local-embedding-reranker:v4-with-cache
+    build:
+      context: backend/local_embedding_reranker
     networks:
       - models
     environment:
@@ -77,8 +78,6 @@ services:
       # If you want to pre-load the default reranker model, change the following environment to true
       - PRE_LOAD_DEFAULT_RERANKER_MODEL=false
       - TRANSFORMERS_OFFLINE=1
-    # volumes:
-    #   - ./local-embedding-reranker:/root/.cache/huggingface
     # If you are using NVIDIA GPU, you can uncomment the following lines to enable GPU support
     # deploy:
     #   resources:

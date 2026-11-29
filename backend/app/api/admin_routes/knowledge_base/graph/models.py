@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import Annotated, List, Optional
 from pydantic import BaseModel, Field, model_validator
 
 from app.rag.retrievers.knowledge_graph.schema import (
@@ -32,10 +32,17 @@ class RelationshipUpdate(BaseModel):
     weight: Optional[int] = None
 
 
+GraphQuery = Annotated[str, Field(min_length=1, max_length=8192)]
+GraphDepth = Annotated[int, Field(ge=0, le=3)]
+GraphResultCount = Annotated[int, Field(ge=1, le=100)]
+GraphIDs = Annotated[list[int], Field(min_length=1, max_length=100)]
+SimilarityThreshold = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+
+
 class GraphSearchRequest(BaseModel):
-    query: str = Field(min_length=1, max_length=8192)
+    query: GraphQuery
     include_meta: bool = True
-    depth: int = Field(default=2, ge=0, le=3)
+    depth: GraphDepth = 2
     with_degree: bool = True
     relationship_meta_filters: dict = {}
 
@@ -43,12 +50,16 @@ class GraphSearchRequest(BaseModel):
 # Knowledge Graph Retrieval
 
 
+class GraphSearchRetrieverConfig(KnowledgeGraphRetrieverConfig):
+    depth: GraphDepth = 2
+
+
 class KBKnowledgeGraphRetrievalConfig(BaseModel):
-    knowledge_graph: KnowledgeGraphRetrieverConfig
+    knowledge_graph: GraphSearchRetrieverConfig
 
 
 class KBRetrieveKnowledgeGraphRequest(BaseModel):
-    query: str = Field(min_length=1, max_length=8192)
+    query: GraphQuery
     llm_id: int
     retrieval_config: KBKnowledgeGraphRetrievalConfig
 
@@ -57,18 +68,18 @@ class KBRetrieveKnowledgeGraphRequest(BaseModel):
 
 
 class KnowledgeRequest(BaseModel):
-    query: str = Field(min_length=1, max_length=8192)
-    similarity_threshold: float = Field(default=0.55, ge=0, le=1, allow_inf_nan=False)
-    top_k: int = Field(default=10, ge=1, le=100)
+    query: GraphQuery
+    similarity_threshold: SimilarityThreshold = 0.55
+    top_k: GraphResultCount = 10
 
 
 class KnowledgeNeighborRequest(BaseModel):
-    entities_ids: List[int] = Field(min_length=1, max_length=100)
-    query: str = Field(min_length=1, max_length=8192)
-    max_depth: int = Field(default=1, ge=0, le=3)
-    max_neighbors: int = Field(default=20, ge=1, le=100)
-    similarity_threshold: float = Field(default=0.55, ge=0, le=1, allow_inf_nan=False)
+    entities_ids: GraphIDs
+    query: GraphQuery
+    max_depth: GraphDepth = 1
+    max_neighbors: GraphResultCount = 20
+    similarity_threshold: SimilarityThreshold = 0.55
 
 
 class KnowledgeChunkRequest(BaseModel):
-    relationships_ids: List[int] = Field(min_length=1, max_length=100)
+    relationships_ids: GraphIDs

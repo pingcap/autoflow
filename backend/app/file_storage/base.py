@@ -9,6 +9,11 @@ class FileStorage(ABC):
         raise NotImplementedError
 
     @abstractmethod
+    def open_upload(self, name: str) -> IO:
+        """Open a regular file beneath the upload directory for downloading."""
+        raise NotImplementedError
+
+    @abstractmethod
     def save(self, name: str, content: IO) -> None:
         raise NotImplementedError
 

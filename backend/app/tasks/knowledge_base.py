@@ -122,7 +122,14 @@ def purge_knowledge_base_related_resources(kb_id: int):
         knowledge_base = knowledge_base_repo.must_get(
             session, kb_id, show_soft_deleted=True
         )
-        assert knowledge_base.deleted_at is not None
+        if (
+            knowledge_base.deleted_at is None
+            or knowledge_base_repo.list_linked_chat_engines(session, kb_id)
+        ):
+            logger.warning(
+                "Skipping purge of active or referenced knowledge base #%s", kb_id
+            )
+            return
 
         data_source_ids = [datasource.id for datasource in knowledge_base.data_sources]
 

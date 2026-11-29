@@ -1,11 +1,15 @@
 import json
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
 
 from pydantic import BaseModel
 
 from app.models import ChatMessage, Chat
+from app.rag.chat.source_visibility import (
+    message_for_reader,
+    chat_for_reader,
+)
 from app.rag.types import ChatEventType, ChatMessageSate
-from app.utils.public_chat import chat_hides_sources, public_chat_message
+from app.rag.chat.public_options import chat_sources_visible
 
 
 class ChatStreamPayload:
@@ -19,16 +23,22 @@ class ChatStreamDataPayload(ChatStreamPayload):
     user_message: ChatMessage
     assistant_message: ChatMessage
 
+    hide_sources: InitVar[bool] = False
+
+    def __post_init__(self, hide_sources: bool):
+        show_sources = not hide_sources and chat_sources_visible(self.chat)
+        self.chat = chat_for_reader(self.chat)
+        self.user_message = message_for_reader(self.user_message, show_sources)
+        self.assistant_message = message_for_reader(
+            self.assistant_message, show_sources
+        )
+
     def dump(self):
         return [
             {
                 "chat": self.chat.model_dump(mode="json"),
-                "user_message": public_chat_message(
-                    self.user_message, chat_hides_sources(self.chat)
-                ).model_dump(mode="json"),
-                "assistant_message": public_chat_message(
-                    self.assistant_message, chat_hides_sources(self.chat)
-                ).model_dump(mode="json"),
+                "user_message": self.user_message.model_dump(mode="json"),
+                "assistant_message": self.assistant_message.model_dump(mode="json"),
             }
         ]
 

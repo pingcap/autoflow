@@ -16,6 +16,7 @@ services:
     ports:
       - "8006:8080"
     env_file:
+      - ./docker/celery-redis.env
       - .env
     volumes:
       - ${AUTOFLOW_DATA_MOUNT:-./data}:/shared/data
@@ -48,10 +49,11 @@ services:
       args:
         BUILDKIT_INLINE_CACHE: 1
     env_file:
+      - ./docker/celery-redis.env
       - .env
     volumes:
       - ${AUTOFLOW_DATA_MOUNT:-./data}:/shared/data
-    command: /usr/bin/supervisord
+    command: /usr/bin/supervisord -c /etc/supervisor/supervisord.conf
     depends_on:
       - redis
 
@@ -67,6 +69,8 @@ services:
     pids_limit: 256
     mem_limit: 8g
     cpus: 2
+    ports:
+      - "127.0.0.1:5002:5001"
     environment:
       - SIDECAR_AUTH_TOKEN=${SIDECAR_AUTH_TOKEN:-}
       - PRE_LOAD_DEFAULT_EMBEDDING_MODEL=true
@@ -79,7 +83,10 @@ services:
     image: redis:6.0.16 
     volumes:
       - ./redis-data:/data
-    command: ["redis-server", "--loglevel", "warning"]
+      - ./docker/start-redis.sh:/usr/local/lib/start-redis.sh:ro
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a 64-character hex Redis password}
+    entrypoint: ["/bin/sh", "/usr/local/lib/start-redis.sh"]
 
 volumes:
   autoflow-data:

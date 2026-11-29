@@ -11,7 +11,7 @@ import copy from 'copy-to-clipboard';
 import { CopyCheckIcon, CopyIcon, ThumbsDownIcon, ThumbsUpIcon } from 'lucide-react';
 import { useState } from 'react';
 
-export function MessageOperations ({ message }: { message: ChatMessageController }) {
+export function MessageOperations ({ message, canContinue }: { message: ChatMessageController, canContinue: boolean }) {
   const streamState = useChatMessageStreamState(message);
   const { feedbackData, feedback: callFeedback, disabled } = useMessageFeedback(message.id);
   const [copied, setCopied] = useState(false);
@@ -35,7 +35,7 @@ export function MessageOperations ({ message }: { message: ChatMessageController
         {/*  Regenerate*/}
         {/*</Button>*/}
 
-        <MessageFeedback
+        {canContinue && <MessageFeedback
           initial={feedbackData}
           defaultAction={clicked}
           onFeedback={async (action, comment) => callFeedback(action, comment)}
@@ -76,7 +76,7 @@ export function MessageOperations ({ message }: { message: ChatMessageController
                 </TooltipPortal>
               </Tooltip>
             </>)}
-        </MessageFeedback>
+        </MessageFeedback>}
 
         <Tooltip>
           <TooltipTrigger asChild>

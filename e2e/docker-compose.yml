@@ -7,6 +7,10 @@ services:
     pull_policy: always
     volumes:
       - ${E2E_DATA_REDIS_DIR:-.data/redis}:/data
+      - ../docker/start-redis.sh:/usr/local/lib/start-redis.sh:ro
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a 64-character hex Redis password}
+    entrypoint: ["/bin/sh", "/usr/local/lib/start-redis.sh"]
 
   backend:
     image: tidbai/backend:${E2E_DOCKER_TAG_BACKEND}
@@ -17,14 +21,15 @@ services:
     ports:
       - "5001:80"
     env_file:
+      - ../docker/celery-redis.env
       - .env.backend
     # E2E may select a previously published backend that still listens on port 80.
     sysctls:
       net.ipv4.ip_unprivileged_port_start: "80"
     environment:
       AUTOFLOW_PORT: "80"
-      SECRET_KEY: ${SECRET_KEY:-}
-      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
+      SECRET_KEY: ${E2E_BACKEND_SECRET_KEY:-}
+      DATA_ENCRYPTION_KEY: ${E2E_DATA_ENCRYPTION_KEY:-}
       CRAWLER_ALLOWED_PRIVATE_ORIGINS: '["http://static-web-server"]'
     volumes:
       - e2e-storage:/shared/data
@@ -55,19 +60,21 @@ services:
         max-file: "6"
 
   background:
+    environment:
+      SECRET_KEY: ${E2E_BACKEND_SECRET_KEY:-}
+      DATA_ENCRYPTION_KEY: ${E2E_DATA_ENCRYPTION_KEY:-}
+      CRAWLER_ALLOWED_PRIVATE_ORIGINS: '["http://static-web-server"]'
     image: tidbai/backend:${E2E_DOCKER_TAG_BACKEND}
     platform: ${E2E_DOCKER_PLATFORM}
     restart: always
     depends_on:
       - redis
     env_file:
+      - ../docker/celery-redis.env
       - .env.backend
-    environment:
-      SECRET_KEY: ${SECRET_KEY:-}
-      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
-      CRAWLER_ALLOWED_PRIVATE_ORIGINS: '["http://static-web-server"]'
-    command: /usr/bin/supervisord
+    command: /usr/bin/supervisord -c /tmp/autoflow-supervisord.conf
     volumes:
+      - ../backend/supervisord.conf:/tmp/autoflow-supervisord.conf:ro
       - e2e-storage:/shared/data
     logging:
       driver: json-file

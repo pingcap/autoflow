@@ -4,6 +4,10 @@ import { Callout } from 'nextra/components'
 
 This document provides instructions for deploying the entire Autoflow application using Docker Compose.
 
+## Broker credentials
+
+Generate a separate `REDIS_PASSWORD` with `openssl rand -hex 32` and save it in the private `.env` before starting or upgrading the stack. Recreate Redis, the backend and the background worker together when rotating it. To use an external store, set `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` explicitly. For local E2E runs, export a fresh Redis password before running both preparation and test scripts. CI generates one per run.
+
 ## Prerequisites
 
 - Set up a TiDB cluster, you can use either:
@@ -67,6 +71,12 @@ This document provides instructions for deploying the entire Autoflow applicatio
     docker compose run --rm backend python bootstrap.py --reset-password
     ```
 
+    Automation can also read the password from standard input:
+
+    ```bash
+    docker compose run --rm -T backend python bootstrap.py --password-stdin < /path/to/private/password-file
+    ```
+
     Existing deployments must follow the backend `SECURITY_MIGRATION.md` before
     upgrading; provider credentials require an explicit encryption migration.
 
@@ -85,6 +95,10 @@ This document provides instructions for deploying the entire Autoflow applicatio
     ```
 
 6. Done! Now you can open your browser and visit [http://localhost:3000](http://localhost:3000) locally
+
+## Monitoring Celery workers
+
+The background service runs the default and evaluation queues. To open Flower for local development, configure the backend environment for your broker and run `make dev_celery_flower` from `backend/`. The dashboard listens on `127.0.0.1:5555`.
 
 ## Configuration
 

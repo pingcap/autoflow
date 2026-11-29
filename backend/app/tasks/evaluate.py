@@ -202,6 +202,7 @@ def generate_answer_by_autoflow(
             user=None,
             browser_id="",
             origin="evaluation",
+            trusted_evaluation=True,
             chat_messages=messages,
             engine_name=chat_engine,
         )

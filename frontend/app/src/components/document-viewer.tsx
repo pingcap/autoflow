@@ -1,23 +1,18 @@
-import './code-theme.scss';
-
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { useEffect, useState } from 'react';
+import { SourcePreview } from '@/components/source-preview';
 
 import { Button } from '@/components/ui/button';
-import Highlight from 'highlight.js/lib/core';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import markdown from 'highlight.js/lib/languages/markdown';
 
 export interface DocumentPreviewProps {
   content: string;
   mime: string;
 }
 
-Highlight.registerLanguage('markdown', markdown);
 
 export function DocumentViewer ({ content, mime }: DocumentPreviewProps) {
   if (mime === 'text/markdown') {
-    return <MarkdownViewer value={content} />;
+    return <SourcePreview value={content} language="markdown" />;
   } else {
     return (
       <div className="whitespace-pre-wrap text-xs font-mono">
@@ -49,24 +44,5 @@ export function DocumentPreviewDialog ({ title, name, mime, content }: { title: 
         </ScrollArea>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function MarkdownViewer ({ value: propValue }: { value: string }) {
-  const [value, setValue] = useState(propValue);
-
-  useEffect(() => {
-    setValue(propValue);
-    try {
-      const { value: result } = Highlight.highlight(propValue, { language: 'markdown' });
-      setValue(result);
-    } catch {
-    }
-  }, [propValue]);
-
-  return (
-    <code>
-      <pre className="whitespace-pre-wrap text-xs font-mono" dangerouslySetInnerHTML={{ __html: value }} />
-    </code>
   );
 }

@@ -25,13 +25,13 @@ const originalFetch = globalThis.fetch;
 afterEach(() => { cleanup(); globalThis.fetch = originalFetch; });
 
 test.each([
-  ['llms', <UpdateLlmForm llm={model} />],
-  ['embedding-models', <UpdateEmbeddingModelForm embeddingModel={model} />],
-  ['reranker-models', <UpdateRerankerForm reranker={model} />],
-] as const)('%s sends a replacement credential dictionary and clears the editor after success', async (resource, form) => {
+  ['llms', () => <UpdateLlmForm llm={model} />],
+  ['embedding-models', () => <UpdateEmbeddingModelForm embeddingModel={model} />],
+  ['reranker-models', () => <UpdateRerankerForm reranker={model} />],
+] as const)('%s sends a replacement credential dictionary and clears the editor after success', async (resource, makeForm) => {
   const request = jest.fn<typeof fetch>().mockResolvedValue(Response.json(model));
   globalThis.fetch = request;
-  render(form);
+  render(makeForm());
   const credentials = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Credentials' });
   const config = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Config' });
   expect(credentials.value).toBe('');

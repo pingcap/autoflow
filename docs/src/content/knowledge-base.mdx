@@ -57,6 +57,10 @@ Currently, AutoFlow supports three types of data sources:
 - Website pages by sitemap.xml
 - Certain web pages by URL
 
+Web sources accept up to 200 HTTP or HTTPS URLs. The worker imports public websites on standard web ports and renders JavaScript in a short-lived browser. An unavailable page is skipped so the other pages in the source can finish. A source has a ten-minute deadline.
+
+To import a private documentation site, set `CRAWLER_ALLOWED_PRIVATE_ORIGINS` to the same JSON list of exact origins on the API and ingestion worker, then restart both services. Select that origin directly in the data-source configuration. Its sitemap, redirects and rendered resources must stay on that origin. The crawler uses a fresh browser without application credentials.
+
 ### Update Data source
 
 You can rename data source by click the **Configure** button of data source.

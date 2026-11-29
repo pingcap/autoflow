@@ -1,14 +1,3 @@
-IGNORE_TAGS = [
-    "noscript",
-    "title",
-    "script",
-    "style",
-    "meta",
-    "head",
-    "header",
-    "footer",
-    "nav",
-    "symbol",
-    "aside",
-]
-IGNORE_CLASSES = ["header", "footer", "sidebar"]
+from app.security.crawl_html import IGNORE_CLASSES, IGNORE_TAGS
+
+__all__ = ["IGNORE_CLASSES", "IGNORE_TAGS"]

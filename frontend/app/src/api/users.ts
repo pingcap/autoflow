@@ -19,6 +19,7 @@ const userSchema = z.object({
 
 export async function getMe (): Promise<MeInfo> {
   return await fetch(requestUrl('/api/v1/users/me'), {
+    cache: 'no-store',
     headers: await authenticationHeaders(),
   })
     .then(handleResponse(userSchema));

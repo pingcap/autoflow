@@ -1,3 +1,4 @@
+from fastapi import Response
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -11,7 +12,7 @@ def test_public_reader_cache_miss_cannot_initialize_or_call_a_model(monkeypatch)
     session = Mock()
     session.exec.return_value.first.return_value = None
     load = Mock()
-    monkeypatch.setattr(chat_service.ChatEngineConfig, "load_from_db", load)
+    monkeypatch.setattr(chat_service.ChatEngineConfig, "from_engine", load)
     assert (
         chat_service.get_chat_message_recommend_questions(
             session, SimpleNamespace(id=1)
@@ -28,7 +29,7 @@ def test_public_reader_can_read_cached_recommendations_without_model_access(
     session = Mock()
     session.exec.return_value.first.return_value = ["Previously generated question"]
     load = Mock()
-    monkeypatch.setattr(chat_service.ChatEngineConfig, "load_from_db", load)
+    monkeypatch.setattr(chat_service.ChatEngineConfig, "from_engine", load)
     assert chat_service.get_chat_message_recommend_questions(
         session, SimpleNamespace(id=1)
     ) == ["Previously generated question"]
@@ -41,7 +42,7 @@ def test_reading_missing_subgraph_cannot_trigger_paid_retrieval(monkeypatch):
 
     config = Mock()
     monkeypatch.setattr(
-        chat_service.ChatEngineConfig, "load_from_db", lambda *args: config
+        chat_service.ChatEngineConfig, "from_engine", lambda *args: config
     )
     message = SimpleNamespace(
         chat=SimpleNamespace(engine=SimpleNamespace(name="default")), graph_data=None
@@ -58,6 +59,7 @@ def test_post_verification_failure_without_message_attribute_does_not_lose_chat(
 ):
     flow = chat_flow.ChatFlow.__new__(chat_flow.ChatFlow)
     flow.engine_config = SimpleNamespace(
+        hide_sources=False,
         post_verification_url="https://verify.example.test",
         post_verification_token="private-token",
     )
@@ -163,11 +165,11 @@ def test_get_recommendations_is_read_only_even_for_chat_owner(monkeypatch):
     request = SimpleNamespace(state=SimpleNamespace(browser_id="owner"))
     monkeypatch.setattr(routes.chat_repo, "must_get_message", lambda *args: message)
     monkeypatch.setattr(routes, "user_can_view_chat", lambda *args: True)
-    monkeypatch.setattr(routes, "user_can_edit_chat", lambda *args: True)
+    monkeypatch.setattr(routes, "can_continue_chat", lambda *args: True)
     monkeypatch.setattr(routes, "user_can_use_engine", lambda *args: True)
     load = Mock()
-    monkeypatch.setattr(chat_service.ChatEngineConfig, "load_from_db", load)
-    assert routes.get_recommended_questions(request, session, None, 1) == []
+    monkeypatch.setattr(chat_service.ChatEngineConfig, "from_engine", load)
+    assert routes.get_recommended_questions(request, Response(), session, None, 1) == []
     load.assert_not_called()
     session.add.assert_not_called()
     session.commit.assert_not_called()
@@ -186,16 +188,18 @@ def test_read_only_viewer_post_can_only_read_existing_recommendations(monkeypatc
     request = SimpleNamespace(state=SimpleNamespace(browser_id="reader"))
     monkeypatch.setattr(routes.chat_repo, "must_get_message", lambda *args: message)
     monkeypatch.setattr(routes, "user_can_view_chat", lambda *args: True)
-    monkeypatch.setattr(routes, "user_can_edit_chat", lambda *args: False)
+    monkeypatch.setattr(routes, "can_continue_chat", lambda *args: False)
     monkeypatch.setattr(routes, "user_can_use_engine", lambda *args: True)
-    load, remove = Mock(), Mock()
-    monkeypatch.setattr(chat_service.ChatEngineConfig, "load_from_db", load)
-    monkeypatch.setattr(chat_service, "remove_chat_message_recommend_questions", remove)
+    load = Mock()
+    monkeypatch.setattr(chat_service.ChatEngineConfig, "from_engine", load)
     assert routes.refresh_recommended_questions(
-        request, session, None, 1, refresh=False
+        request, Response(), session, None, 1, refresh=False
     ) == ["Cached question"]
     with pytest.raises(HTTPException) as error:
-        routes.refresh_recommended_questions(request, session, None, 1, refresh=True)
+        routes.refresh_recommended_questions(
+            request, Response(), session, None, 1, refresh=True
+        )
     assert error.value.status_code == 403
-    remove.assert_not_called()
+    session.add.assert_not_called()
+    session.commit.assert_not_called()
     load.assert_not_called()

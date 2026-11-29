@@ -57,11 +57,11 @@ jobs:
         GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
         OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         TIDB_HOST: "127.0.0.1"
-        TIDB_USER: "root"
-        TIDB_PASSWORD: "fake"
+        TIDB_USER: "regression_fixture"
         TIDB_DATABASE: "test"
       run: |
         SECRET_KEY="$(openssl rand -hex 32)"
         DATA_ENCRYPTION_KEY="$(openssl rand -base64 32)"
-        export SECRET_KEY DATA_ENCRYPTION_KEY
+        TIDB_PASSWORD="$(openssl rand -hex 32)"
+        export SECRET_KEY DATA_ENCRYPTION_KEY TIDB_PASSWORD
         .venv/bin/python main.py runeval --llm-provider "$REGRESSION_LLM_PROVIDER" --dataset "$REGRESSION_DATASET" --tidb-ai-chat-engine "$REGRESSION_CHAT_ENGINE"

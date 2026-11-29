@@ -166,6 +166,18 @@ class Settings(BaseSettings):
     TIDB_DATABASE: str
     TIDB_SSL: bool = True
 
+    @model_validator(mode="after")
+    def _require_deployment_database_credentials(self) -> Self:
+        if self.ENVIRONMENT == Environment.LOCAL:
+            return self
+        user = self.TIDB_USER.strip()
+        # TiDB Cloud prefixes the database username with the cluster identifier.
+        if not user or user.lower().rsplit(".", 1)[-1] == "root":
+            raise ValueError("Set TIDB_USER to a dedicated application database account")
+        if not self.TIDB_PASSWORD.get_secret_value().strip():
+            raise ValueError("Set TIDB_PASSWORD for the application database account")
+        return self
+
     ENABLE_QUESTION_CACHE: bool = False
 
     CELERY_BROKER_URL: str = "redis://redis:6379/0"

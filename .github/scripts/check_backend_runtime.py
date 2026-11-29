@@ -26,6 +26,8 @@ def check(api, worker):
         "SECRET_KEY": secrets.token_urlsafe(48),
         "DATA_ENCRYPTION_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
         "TIDB_DATABASE": "container_check",
+        "TIDB_USER": "container_check",
+        "TIDB_PASSWORD": secrets.token_urlsafe(32),
         "CELERY_BROKER_URL": "memory://",
         "CELERY_RESULT_BACKEND": "cache+memory://",
     }
@@ -34,7 +36,7 @@ def check(api, worker):
     try:
         options = ["run", "--rm", "--network", "none", "--cap-drop", "ALL",
                    "--security-opt", "no-new-privileges", "-v", volume + ":/shared/data"]
-        for name in ("SECRET_KEY", "DATA_ENCRYPTION_KEY", "TIDB_DATABASE", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND"):
+        for name in ("SECRET_KEY", "DATA_ENCRYPTION_KEY", "TIDB_DATABASE", "TIDB_USER", "TIDB_PASSWORD", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND"):
             options.extend(["-e", name])
         for image, component in [(api, "api"), (worker, "worker")]:
             docker(*options, "-i", image, "python", "-", component, env=environment,

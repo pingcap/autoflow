@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'backend/Dockerfile'
+      - 'backend/pyproject.toml'
+      - 'backend/uv.lock'
       - 'backend/supervisord.conf'
       - 'docker-compose*.yml'
       - 'e2e/docker-compose.yml'

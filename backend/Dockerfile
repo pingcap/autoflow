@@ -27,7 +27,7 @@ USER 10001:10001
 # API and Celery. The Compose API target omits the worker's browser and supervisor.
 FROM runtime AS worker
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
-RUN apt-get update && apt-get install -y --no-install-recommends supervisor \
+RUN apt-get update && apt-get install -y --no-install-recommends supervisor libatomic1 \
     && playwright install --with-deps --only-shell chromium \
     && chmod -R a+rX /opt/playwright && rm -rf /var/lib/apt/lists/*
 COPY . /app/

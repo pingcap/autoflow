@@ -43,7 +43,7 @@ class KnowledgeBaseRepo(BaseRepo):
         return paginate(session, query, params)
 
     def get(
-        self, session: Session, knowledge_base_id: int, show_soft_deleted: bool = True
+        self, session: Session, knowledge_base_id: int, show_soft_deleted: bool = False
     ) -> Optional[KnowledgeBase]:
         stmt = select(KnowledgeBase).where(KnowledgeBase.id == knowledge_base_id)
 
@@ -53,7 +53,7 @@ class KnowledgeBaseRepo(BaseRepo):
         return session.exec(stmt).first()
 
     def must_get(
-        self, session: Session, knowledge_base_id: int, show_soft_deleted: bool = True
+        self, session: Session, knowledge_base_id: int, show_soft_deleted: bool = False
     ) -> Optional[KnowledgeBase]:
         kb = self.get(session, knowledge_base_id, show_soft_deleted)
         if kb is None:
@@ -64,7 +64,9 @@ class KnowledgeBaseRepo(BaseRepo):
         self, session: Session, knowledge_base_ids: List[int]
     ) -> List[KnowledgeBase]:
         return session.exec(
-            select(KnowledgeBase).where(KnowledgeBase.id.in_(knowledge_base_ids))
+            select(KnowledgeBase).where(
+                KnowledgeBase.id.in_(knowledge_base_ids), KnowledgeBase.deleted_at.is_(None)
+            )
         ).all()
 
     def update(

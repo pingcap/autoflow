@@ -1,13 +1,17 @@
 import logging
-import uvicorn
-from pydantic import BaseModel
-from fastapi import FastAPI, APIRouter
-from sentence_transformers import SentenceTransformer, CrossEncoder
+import os
 from contextlib import asynccontextmanager
-from environs import Env
+from threading import Lock
 
-env = Env()
-env.read_env()
+import uvicorn
+from fastapi import APIRouter, FastAPI, HTTPException
+from pydantic import BaseModel, TypeAdapter
+
+if __package__:
+    from .model_manifest import EMBEDDING_MODELS, RERANKER_MODELS
+else:
+    from model_manifest import EMBEDDING_MODELS, RERANKER_MODELS
+
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s:%(lineno)d - %(levelname)s - %(message)s",
@@ -16,16 +20,24 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-PRE_LOAD_DEFAULT_EMBEDDING_MODEL = env.bool(
-    "PRE_LOAD_DEFAULT_EMBEDDING_MODEL", default=True
+PRE_LOAD_DEFAULT_EMBEDDING_MODEL = TypeAdapter(bool).validate_python(
+    os.getenv("PRE_LOAD_DEFAULT_EMBEDDING_MODEL", "true")
 )
-PRE_LOAD_DEFAULT_RERANKER_MODEL = env.bool(
-    "PRE_LOAD_DEFAULT_RERANKER_MODEL", default=False
+PRE_LOAD_DEFAULT_RERANKER_MODEL = TypeAdapter(bool).validate_python(
+    os.getenv("PRE_LOAD_DEFAULT_RERANKER_MODEL", "false")
 )
-DEFAULT_EMBEDDING_MODEL = env.str("DEFAULT_EMBEDDING_MODEL", default="BAAI/bge-m3")
-DEFAULT_RERANKER_MODEL = env.str(
-    "DEFAULT_RERANKER_MODEL", default="BAAI/bge-reranker-v2-m3"
+DEFAULT_EMBEDDING_MODEL = os.getenv(
+    "DEFAULT_EMBEDDING_MODEL", next(iter(EMBEDDING_MODELS))
 )
+DEFAULT_RERANKER_MODEL = os.getenv(
+    "DEFAULT_RERANKER_MODEL", next(iter(RERANKER_MODELS))
+)
+if (
+    DEFAULT_EMBEDDING_MODEL not in EMBEDDING_MODELS
+    or DEFAULT_RERANKER_MODEL not in RERANKER_MODELS
+):
+    raise ValueError("Default models must be listed in the image's model manifest")
+
 router = APIRouter()
 
 
@@ -34,33 +46,43 @@ def healthz():
     return "OK"
 
 
-EMBEDDING_MODEL_DICT: dict[str, SentenceTransformer] = {}
-RERANKER_MODEL_DICT: dict[str, CrossEncoder] = {}
+EMBEDDING_MODEL_DICT = {}
+RERANKER_MODEL_DICT = {}
+MODEL_LOCK = Lock()
 
 
-def get_embedding_model(model_name: str) -> SentenceTransformer:
-    global EMBEDDING_MODEL_DICT
-    embed_model = EMBEDDING_MODEL_DICT.get(model_name)
-    if not embed_model:
-        embed_model = SentenceTransformer(
-            model_name_or_path=model_name,
-            trust_remote_code=True,
-        )
-        EMBEDDING_MODEL_DICT[model_name] = embed_model
-    return embed_model
+def get_embedding_model(model_name):
+    if model_name not in EMBEDDING_MODELS:
+        raise HTTPException(400, "Embedding model is not approved")
+    with MODEL_LOCK:
+        if model_name not in EMBEDDING_MODEL_DICT:
+            from sentence_transformers import SentenceTransformer
+
+            model = SentenceTransformer(
+                model_name_or_path=model_name,
+                revision=EMBEDDING_MODELS[model_name],
+                trust_remote_code=False,
+                local_files_only=True,
+            )
+            EMBEDDING_MODEL_DICT[model_name] = model
+        return EMBEDDING_MODEL_DICT[model_name]
 
 
-def get_reranker_model(model_name: str) -> CrossEncoder:
-    global RERANKER_MODEL_DICT
-    reranker_model = RERANKER_MODEL_DICT.get(model_name)
-    if not reranker_model:
-        reranker_model = CrossEncoder(
-            model_name=model_name,
-            automodel_args={"torch_dtype": "auto"},
-            trust_remote_code=True,
-        )
-        RERANKER_MODEL_DICT[model_name] = reranker_model
-    return reranker_model
+def get_reranker_model(model_name):
+    if model_name not in RERANKER_MODELS:
+        raise HTTPException(400, "Reranker model is not approved")
+    with MODEL_LOCK:
+        if model_name not in RERANKER_MODEL_DICT:
+            from sentence_transformers import CrossEncoder
+
+            RERANKER_MODEL_DICT[model_name] = CrossEncoder(
+                model_name_or_path=model_name,
+                revision=RERANKER_MODELS[model_name],
+                model_kwargs={"torch_dtype": "auto", "use_safetensors": True},
+                trust_remote_code=False,
+                local_files_only=True,
+            )
+        return RERANKER_MODEL_DICT[model_name]
 
 
 class EmbeddingRequest(BaseModel):

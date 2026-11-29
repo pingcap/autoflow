@@ -71,8 +71,11 @@ Generate a separate `REDIS_PASSWORD` with `openssl rand -hex 32` and save it in 
     If you want to use the built-in local embedding reranker, start the services with the following command:
 
     ```bash
+    docker compose --profile local-embedding-reranker build local-embedding-reranker
     docker compose --profile local-embedding-reranker up
     ```
+
+    The optional image downloads two pinned model revisions during the build. Build on a host with access to the Python package index and Hugging Face. Inference uses the bundled weights offline. Recreate existing model containers after building. If you use a custom model, review its files, pin its revision in the appropriate table in `backend/local_embedding_reranker/model_manifest.py`, and rebuild before switching over.
 
 6. Done! Now you can open your browser and visit [http://localhost:3000](http://localhost:3000) locally
 
@@ -139,5 +142,7 @@ Suppose you want to upgrade pingcap/autoflow from 0.3.0 to 0.3.1. Follow these s
     ```bash
     docker compose logs -f
     ```
+
+    The optional image downloads two pinned model revisions during the build. Build on a host with access to the Python package index and Hugging Face. Inference uses the bundled weights offline. Recreate existing model containers after building. If you use a custom model, review its files, pin its revision in the appropriate table in `backend/local_embedding_reranker/model_manifest.py`, and rebuild before switching over.
 
 6. Done!

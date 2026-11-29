@@ -7,12 +7,13 @@ from sqlmodel import SQLModel, select, Session, func, update
 from fastapi_pagination import Params, Page
 from fastapi_pagination.ext.sqlmodel import paginate
 
+from app.api.admin_routes.models import ChatEngineDescriptor
 from app.api.admin_routes.knowledge_base.models import (
     VectorIndexError,
     KGIndexError,
     KnowledgeBaseUpdate,
 )
-from app.exceptions import KBDataSourceNotFound, KBNotFound
+from app.exceptions import KBDataSourceNotFound, KBNotFound, KBIsUsedByChatEngines
 from app.models import (
     KnowledgeBase,
     Document,
@@ -20,7 +21,7 @@ from app.models import (
     KgIndexStatus,
     KnowledgeBaseDataSource,
 )
-from app.models.chat_engine import ChatEngine
+from app.models.chat_engine import ChatEngine, KnowledgeBaseOption
 from app.models.chunk import get_kb_chunk_model
 from app.models.data_source import DataSource
 from app.models.knowledge_base import IndexMethod
@@ -83,7 +84,28 @@ class KnowledgeBaseRepo(BaseRepo):
         session.refresh(knowledge_base)
         return knowledge_base
 
+    def lock_active_ids(self, session: Session, ids: list[int]) -> None:
+        # A consistent lock order lets engine writers and deletion serialize on
+        # the same KB rows even when an engine references several of them.
+        if not ids:
+            return
+        rows = session.exec(
+            select(KnowledgeBase.id)
+            .where(KnowledgeBase.id.in_(ids), KnowledgeBase.deleted_at.is_(None))
+            .order_by(KnowledgeBase.id)
+            .with_for_update()
+        ).all()
+        missing = set(ids).difference(rows)
+        if missing:
+            raise KBNotFound(min(missing))
+
     def delete(self, session: Session, knowledge_base: KnowledgeBase) -> None:
+        self.lock_active_ids(session, [knowledge_base.id])
+        linked = self.list_linked_chat_engines(
+            session, knowledge_base.id, current_read=True
+        )
+        if linked:
+            raise KBIsUsedByChatEngines(knowledge_base.id, len(linked))
         knowledge_base.deleted_at = datetime.now(UTC)
         session.add(knowledge_base)
         session.commit()
@@ -369,20 +391,23 @@ class KnowledgeBaseRepo(BaseRepo):
         session.exec(stmt)
 
     def list_linked_chat_engines(
-        self, session: Session, kb_id: int
-    ) -> List[ChatEngine]:
-        return session.exec(
-            select(ChatEngine).where(
-                ChatEngine.deleted_at == None,
-                func.JSON_UNQUOTE(
-                    func.JSON_EXTRACT(
-                        ChatEngine.engine_options,
-                        "$.knowledge_base.linked_knowledge_base.id",
-                    )
-                )
-                == kb_id,
-            )
-        ).all()
+        self, session: Session, kb_id: int, *, current_read: bool = False
+    ) -> list[ChatEngineDescriptor]:
+        stmt = select(
+            ChatEngine.id,
+            ChatEngine.name,
+            ChatEngine.is_default,
+            ChatEngine.engine_options["knowledge_base"],
+        ).where(ChatEngine.deleted_at.is_(None))
+        if current_read:
+            # Read committed link changes after obtaining the KB row lock.
+            stmt = stmt.with_for_update()
+        return [
+            ChatEngineDescriptor(id=engine_id, name=name, is_default=is_default)
+            for engine_id, name, is_default, config in session.exec(stmt)
+            if config is not None
+            and kb_id in KnowledgeBaseOption.model_validate(config).ids()
+        ]
 
 
 knowledge_base_repo = KnowledgeBaseRepo()

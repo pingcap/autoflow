@@ -127,7 +127,9 @@ def test_chat_grants_bind_real_queries_to_engine_and_key_ownership():
 
 
 def test_chat_service_does_not_use_admin_role_to_bypass_key_ownership(monkeypatch):
-    owner = SimpleNamespace(id=uuid4(), is_superuser=True)
+    owner = SimpleNamespace(
+        id=uuid4(), is_superuser=True, is_active=True, is_verified=True
+    )
     chat = Chat(
         id=uuid4(), user_id=owner.id, engine_id=1, api_key_id=100, title="owner chat"
     )
@@ -161,7 +163,9 @@ def test_changed_engine_scope_is_rechecked_before_creating_chat_or_calling_model
     with pytest.raises(HTTPException) as error:
         ChatFlow(
             db_session=Mock(),
-            user=SimpleNamespace(id=uuid4(), is_superuser=True),
+            user=SimpleNamespace(
+                id=uuid4(), is_superuser=True, is_active=True, is_verified=True
+            ),
             browser_id="guest",
             origin=None,
             chat_messages=[ChatMessage(role="user", content="q")],

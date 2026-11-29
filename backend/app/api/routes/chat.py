@@ -273,20 +273,7 @@ def get_recommended_questions(
 
         if not user_can_use_engine(chat_message.chat.engine, user):
             raise HTTPException(status_code=404, detail="Chat engine not found")
-        if not can_continue_chat(chat_message.chat, user, request.state.browser_id):
-            return read_chat_message_recommend_questions(session, chat_message_id) or []
-        generation = GenerationScope(request, user, f"chat:{chat_message.chat_id}")
-        try:
-            with generation.activate():
-                return get_chat_message_recommend_questions(
-                    session,
-                    chat_message,
-                    user,
-                    allow_generate=True,
-                    on_authorized=generation.admit,
-                )
-        finally:
-            generation.close()
+        return read_chat_message_recommend_questions(session, chat_message_id) or []
     except HTTPException as e:
         raise e
     except Exception as e:
@@ -307,14 +294,18 @@ def refresh_recommended_questions(
     try:
         chat_message = chat_repo.must_get_message(session, chat_message_id)
 
-        if not user_can_view_chat(
-            chat_message.chat, user, request.state.browser_id
-        ) or not can_continue_chat(chat_message.chat, user, request.state.browser_id):
+        if not user_can_view_chat(chat_message.chat, user, request.state.browser_id):
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
             )
         if not user_can_use_engine(chat_message.chat.engine, user):
             raise HTTPException(status_code=404, detail="Chat engine not found")
+        if not can_continue_chat(chat_message.chat, user, request.state.browser_id):
+            if refresh:
+                raise HTTPException(
+                    status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
+                )
+            return read_chat_message_recommend_questions(session, chat_message_id) or []
         generation = GenerationScope(request, user, f"chat:{chat_message.chat_id}")
         try:
             with generation.activate():

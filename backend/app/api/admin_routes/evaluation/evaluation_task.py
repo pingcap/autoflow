@@ -16,7 +16,10 @@ from app.api.admin_routes.evaluation.models import (
     ParamsWithKeyword,
     EvaluationTaskOverview,
 )
-from app.api.admin_routes.evaluation.tools import must_get
+from app.api.admin_routes.evaluation.tools import (
+    must_get_owned_evaluation,
+    owned_evaluations,
+)
 from app.api.deps import SessionDep, CurrentSuperuserDep
 from app.models import (
     EvaluationTask,
@@ -55,9 +58,11 @@ def create_evaluation_task(
     chat_engine = evaluation_task.chat_engine
     run_size = evaluation_task.run_size
 
-    dataset = must_get(session, EvaluationDataset, evaluation_dataset_id)
+    dataset = must_get_owned_evaluation(
+        session, EvaluationDataset, evaluation_dataset_id, user.id
+    )
 
-    source_items = list(dataset.evaluation_data_list)
+    source_items = dataset.evaluation_data_list
     if run_size is not None:
         source_items = source_items[:run_size]
 
@@ -95,7 +100,7 @@ def create_evaluation_task(
 def cancel_evaluation_task(
     evaluation_task_id: int, session: SessionDep, user: CurrentSuperuserDep
 ) -> Optional[bool]:
-    must_get(session, EvaluationTask, evaluation_task_id)
+    must_get_owned_evaluation(session, EvaluationTask, evaluation_task_id, user.id)
 
     session.exec(
         update(EvaluationTaskItem)
@@ -113,14 +118,18 @@ def get_evaluation_task(
     user: CurrentSuperuserDep,
     evaluation_task_id: int,
 ) -> EvaluationTask:
-    return must_get(session, EvaluationTask, evaluation_task_id)
+    return must_get_owned_evaluation(
+        session, EvaluationTask, evaluation_task_id, user.id
+    )
 
 
 @router.get("/admin/evaluation/tasks/{evaluation_task_id}/summary")
 def get_evaluation_task_summary(
     evaluation_task_id: int, session: SessionDep, user: CurrentSuperuserDep
 ) -> EvaluationTaskSummary:
-    task = must_get(session, EvaluationTask, evaluation_task_id)
+    task = must_get_owned_evaluation(
+        session, EvaluationTask, evaluation_task_id, user.id
+    )
     return get_summary_for_evaluation_task(task, session)
 
 
@@ -130,7 +139,7 @@ def list_evaluation_task(
     user: CurrentSuperuserDep,
     params: ParamsWithKeyword = Depends(),
 ) -> Page[EvaluationTaskSummary]:
-    stmt = select(EvaluationTask).order_by(desc(EvaluationTask.id))
+    stmt = owned_evaluations(EvaluationTask, user.id).order_by(desc(EvaluationTask.id))
     if params.keyword:
         stmt = stmt.where(EvaluationTask.name.ilike(f"%{params.keyword}%"))
 
@@ -155,7 +164,7 @@ def list_evaluation_task_items(
     user: CurrentSuperuserDep,
     params: ParamsWithKeyword = Depends(),
 ) -> Page[EvaluationTaskItem]:
-    must_get(session, EvaluationTask, evaluation_task_id)
+    must_get_owned_evaluation(session, EvaluationTask, evaluation_task_id, user.id)
     stmt = select(EvaluationTaskItem).where(
         EvaluationTaskItem.evaluation_task_id == evaluation_task_id
     )
@@ -166,7 +175,7 @@ def list_evaluation_task_items(
                 EvaluationTaskItem.reference.ilike(f"%{params.keyword}%"),
             )
         )
-    stmt.order_by(EvaluationTaskItem.id)
+    stmt = stmt.order_by(EvaluationTaskItem.id)
 
     return paginate(session, stmt, params)
 

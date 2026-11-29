@@ -2,7 +2,7 @@ import pandas as pd
 from fastapi import APIRouter, status, HTTPException, Depends
 from fastapi_pagination import Page
 from fastapi_pagination.ext.sqlmodel import paginate
-from sqlmodel import select, desc
+from sqlmodel import desc
 
 from app.api.admin_routes.evaluation.models import (
     CreateEvaluationDataset,
@@ -10,7 +10,11 @@ from app.api.admin_routes.evaluation.models import (
     ModifyEvaluationDatasetItem,
     ParamsWithKeyword,
 )
-from app.api.admin_routes.evaluation.tools import must_get, must_get_and_belong
+from app.api.admin_routes.evaluation.tools import (
+    must_get_and_belong,
+    must_get_owned_evaluation,
+    owned_evaluations,
+)
 from app.api.deps import SessionDep, CurrentSuperuserDep
 from app.file_storage import default_file_storage
 from app.models import Upload, EvaluationDataset, EvaluationDatasetItem
@@ -45,7 +49,9 @@ def create_evaluation_dataset(
     name = evaluation_dataset.name
     evaluation_data_list = []
     if evaluation_dataset.upload_id is not None:
-        upload = must_get_and_belong(session, Upload, evaluation_dataset.upload_id, user.id)
+        upload = must_get_and_belong(
+            session, Upload, evaluation_dataset.upload_id, user.id
+        )
 
         if upload.mime_type != MimeTypes.CSV:
             raise HTTPException(
@@ -93,7 +99,9 @@ def create_evaluation_dataset(
 def delete_evaluation_dataset(
     evaluation_dataset_id: int, session: SessionDep, user: CurrentSuperuserDep
 ) -> bool:
-    evaluation_dataset = must_get(session, EvaluationDataset, evaluation_dataset_id)
+    evaluation_dataset = must_get_owned_evaluation(
+        session, EvaluationDataset, evaluation_dataset_id, user.id
+    )
 
     session.delete(evaluation_dataset)
     session.commit()
@@ -108,7 +116,9 @@ def update_evaluation_dataset(
     session: SessionDep,
     user: CurrentSuperuserDep,
 ) -> EvaluationDataset:
-    evaluation_dataset = must_get(session, EvaluationDataset, evaluation_dataset_id)
+    evaluation_dataset = must_get_owned_evaluation(
+        session, EvaluationDataset, evaluation_dataset_id, user.id
+    )
 
     evaluation_dataset.name = updated_evaluation_dataset.name
 
@@ -125,7 +135,9 @@ def list_evaluation_dataset(
     user: CurrentSuperuserDep,
     params: ParamsWithKeyword = Depends(),
 ) -> Page[EvaluationDataset]:
-    stmt = select(EvaluationDataset).order_by(desc(EvaluationDataset.id))
+    stmt = owned_evaluations(EvaluationDataset, user.id).order_by(
+        desc(EvaluationDataset.id)
+    )
 
     if params.keyword:
         stmt = stmt.where(EvaluationDataset.name.ilike(f"%{params.keyword}%"))
@@ -139,6 +151,12 @@ def create_evaluation_dataset_item(
     session: SessionDep,
     user: CurrentSuperuserDep,
 ) -> EvaluationDatasetItem:
+    must_get_owned_evaluation(
+        session,
+        EvaluationDataset,
+        modify_evaluation_dataset_item.evaluation_dataset_id,
+        user.id,
+    )
     evaluation_dataset_item = EvaluationDatasetItem(
         query=modify_evaluation_dataset_item.query,
         reference=modify_evaluation_dataset_item.reference,
@@ -158,8 +176,8 @@ def create_evaluation_dataset_item(
 def delete_evaluation_dataset_item(
     evaluation_dataset_item_id: int, session: SessionDep, user: CurrentSuperuserDep
 ) -> bool:
-    evaluation_dataset_item = must_get(
-        session, EvaluationDatasetItem, evaluation_dataset_item_id
+    evaluation_dataset_item = must_get_owned_evaluation(
+        session, EvaluationDatasetItem, evaluation_dataset_item_id, user.id
     )
 
     session.delete(evaluation_dataset_item)
@@ -175,10 +193,16 @@ def update_evaluation_dataset_item(
     session: SessionDep,
     user: CurrentSuperuserDep,
 ) -> EvaluationDatasetItem:
-    evaluation_dataset_item = must_get(
-        session, EvaluationDatasetItem, evaluation_dataset_item_id
+    evaluation_dataset_item = must_get_owned_evaluation(
+        session, EvaluationDatasetItem, evaluation_dataset_item_id, user.id
     )
 
+    must_get_owned_evaluation(
+        session,
+        EvaluationDataset,
+        updated_evaluation_dataset_item.evaluation_dataset_id,
+        user.id,
+    )
     evaluation_dataset_item.query = updated_evaluation_dataset_item.query
     evaluation_dataset_item.reference = updated_evaluation_dataset_item.reference
     evaluation_dataset_item.retrieved_contexts = (
@@ -202,8 +226,11 @@ def list_evaluation_dataset_item(
     evaluation_dataset_id: int,
     params: ParamsWithKeyword = Depends(),
 ) -> Page[EvaluationDatasetItem]:
+    must_get_owned_evaluation(
+        session, EvaluationDataset, evaluation_dataset_id, user.id
+    )
     stmt = (
-        select(EvaluationDatasetItem)
+        owned_evaluations(EvaluationDatasetItem, user.id)
         .where(EvaluationDatasetItem.evaluation_dataset_id == evaluation_dataset_id)
         .order_by(EvaluationDatasetItem.id)
     )
@@ -219,4 +246,6 @@ def get_evaluation_dataset_item(
     user: CurrentSuperuserDep,
     evaluation_dataset_item_id: int,
 ) -> EvaluationDatasetItem:
-    return must_get(session, EvaluationDatasetItem, evaluation_dataset_item_id)
+    return must_get_owned_evaluation(
+        session, EvaluationDatasetItem, evaluation_dataset_item_id, user.id
+    )

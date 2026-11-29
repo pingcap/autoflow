@@ -26,7 +26,7 @@ def test_subset_evaluation_leaves_source_dataset_relationship_and_json_intact(
         for i in range(3)
     ]
     dataset = SimpleNamespace(evaluation_data_list=items)
-    monkeypatch.setattr(tasks, "must_get", Mock(return_value=dataset))
+    monkeypatch.setattr(tasks, "must_get_owned_evaluation", Mock(return_value=dataset))
     monkeypatch.setattr(tasks.add_evaluation_task, "delay", Mock())
     result = tasks.create_evaluation_task(
         CreateEvaluationTask(name="subset", evaluation_dataset_id=1, run_size=1),

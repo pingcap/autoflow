@@ -7,9 +7,8 @@ from sqlmodel import Session, select, SQLModel
 from sqlalchemy.orm import joinedload
 from sqlalchemy.orm.attributes import flag_modified
 from app.models import EntityType
-from app.rag.indices.knowledge_graph.schema import Relationship as RelationshipAIModel
-from app.rag.indices.knowledge_graph.graph_store import TiDBGraphStore
 from app.rag.indices.knowledge_graph.graph_store.helpers import (
+    build_relationship,
     get_entity_description_embedding,
     get_relationship_description_embedding,
     get_entity_metadata_embedding,
@@ -169,7 +168,6 @@ class TiDBGraphEditor:
         meta: dict,
         related_entities_ids: List[int],
     ) -> SQLModel:
-        # with session.begin():
         synopsis_entity = self._entity_db_model(
             name=name,
             description=description,
@@ -185,38 +183,30 @@ class TiDBGraphEditor:
             },
         )
         session.add(synopsis_entity)
-        graph_store = TiDBGraphStore(
-            knowledge_base=self.knowledge_base_id,
-            dspy_lm=None,
-            session=session,
-            embed_model=self._embed_model,
-            entity_db_model=self._entity_db_model,
-            relationship_db_model=self._relationship_db_model,
-        )
         for related_entity in session.exec(
             select(self._entity_db_model).where(
                 self._entity_db_model.id.in_(related_entities_ids)
             )
         ).all():
-            graph_store.create_relationship(
+            description = f"{related_entity.name} is a part of synopsis entity (name={synopsis_entity.name}, topic={topic})"
+            relationship = build_relationship(
+                self._relationship_db_model,
                 synopsis_entity,
                 related_entity,
-                RelationshipAIModel(
-                    source_entity=synopsis_entity.name,
-                    target_entity=related_entity.name,
-                    relationship_desc=f"{related_entity.name} is a part of synopsis entity (name={synopsis_entity.name}, topic={topic})",
-                ),
+                description,
                 {"relationship_type": EntityType.synopsis.value},
-                commit=False,
+                self._embed_model,
             )
-        session.commit()
+            session.add(relationship)
+        session.flush()
         create_staff_action_log(
             session,
             "create_synopsis_entity",
             "entity",
             synopsis_entity.id,
             {},
-            synopsis_entity.screenshot(),
+            {"knowledge_base_id": self.knowledge_base_id},
             commit=False,
         )
+        session.commit()
         return synopsis_entity

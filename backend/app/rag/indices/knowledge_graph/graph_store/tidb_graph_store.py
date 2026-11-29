@@ -18,7 +18,7 @@ from sqlalchemy import or_, desc
 from app.core.db import engine
 from app.rag.indices.knowledge_graph.graph_store.helpers import (
     get_entity_description_embedding,
-    get_relationship_description_embedding,
+    build_relationship,
     calculate_relationship_score,
     get_entity_metadata_embedding,
     get_query_embedding,
@@ -289,21 +289,13 @@ class TiDBGraphStore(KnowledgeGraphStore):
         relationship_metadata: dict = {},
         commit=True,
     ):
-        relationship_object = self._relationship_model(
-            source_entity=source_entity,
-            target_entity=target_entity,
-            description=relationship.relationship_desc,
-            description_vec=get_relationship_description_embedding(
-                source_entity.name,
-                source_entity.description,
-                target_entity.name,
-                target_entity.description,
-                relationship.relationship_desc,
-                self._embed_model,
-            ),
-            meta=relationship_metadata,
-            document_id=relationship_metadata.get("document_id"),
-            chunk_id=relationship_metadata.get("chunk_id"),
+        relationship_object = build_relationship(
+            self._relationship_model,
+            source_entity,
+            target_entity,
+            relationship.relationship_desc,
+            relationship_metadata,
+            self._embed_model,
         )
         self._session.add(relationship_object)
         if commit:

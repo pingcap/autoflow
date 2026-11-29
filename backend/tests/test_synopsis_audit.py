@@ -1,0 +1,124 @@
+import pytest
+from llama_index.core.embeddings import MockEmbedding
+from sqlalchemy import event
+from sqlmodel import Session, create_engine, select
+
+from app.models import KnowledgeBase, StaffActionLog
+from app.models.chunk import get_dynamic_chunk_model
+from app.models.entity import get_dynamic_entity_model
+from app.models.relationship import get_dynamic_relationship_model
+from app.rag.indices.knowledge_graph.graph_store import TiDBGraphEditor, TiDBGraphStore
+from app.rag.indices.knowledge_graph.schema import Relationship
+
+
+@pytest.fixture
+def graph():
+    database = create_engine("sqlite://")
+    entity = get_dynamic_entity_model(3, "synopsis_audit")
+    edge = get_dynamic_relationship_model(3, "synopsis_audit", entity)
+    for model in (entity, edge, StaffActionLog):
+        model.__table__.create(database)
+    editor = TiDBGraphEditor(17, entity, edge, MockEmbedding(embed_dim=3))
+    with Session(database) as session:
+        related = entity(
+            name="Source",
+            description="Original",
+            description_vec=[0.0] * 3,
+            meta={},
+            meta_vec=[0.0] * 3,
+        )
+        session.add(related)
+        session.commit()
+        related_id = related.id
+    try:
+        yield database, editor, entity, edge, related_id
+    finally:
+        database.dispose()
+
+
+def create_synopsis(editor, session, related_id):
+    return editor.create_synopsis_entity(
+        session,
+        "Summary",
+        "Private description",
+        "Private topic",
+        {"note": "Private note"},
+        [related_id],
+    )
+
+
+def test_synopsis_commits_entity_edge_and_scoped_audit(graph):
+    database, editor, entity, edge, related_id = graph
+    with Session(database) as session:
+        created_id = create_synopsis(editor, session, related_id).id
+    with Session(database) as session:
+        assert session.get(entity, created_id).synopsis_info["entities"] == [related_id]
+        link = session.exec(select(edge)).one()
+        assert (link.source_entity_id, link.target_entity_id) == (
+            created_id,
+            related_id,
+        )
+        assert link.meta == {"relationship_type": "synopsis"}
+        log = session.exec(select(StaffActionLog)).one()
+        assert (log.action, log.target_type, log.target_id) == (
+            "create_synopsis_entity",
+            "entity",
+            created_id,
+        )
+        assert log.before == {} and log.after == {"knowledge_base_id": 17}
+
+
+def test_audit_failure_rolls_back_entity_and_edge(graph):
+    database, editor, entity, edge, related_id = graph
+
+    def fail_audit(mapper, connection, record):
+        raise RuntimeError("audit storage unavailable")
+
+    event.listen(StaffActionLog, "before_insert", fail_audit)
+    try:
+        with (
+            Session(database) as session,
+            pytest.raises(RuntimeError, match="audit storage unavailable"),
+        ):
+            create_synopsis(editor, session, related_id)
+    finally:
+        event.remove(StaffActionLog, "before_insert", fail_audit)
+    with Session(database) as session:
+        assert session.exec(select(entity.id)).all() == [related_id]
+        assert session.exec(select(edge)).all() == []
+        assert session.exec(select(StaffActionLog)).all() == []
+
+
+def test_graph_store_relationship_preserves_metadata_and_commit_choice(graph):
+    database, editor, entity, edge, related_id = graph
+    with Session(database) as session:
+        synopsis_id = create_synopsis(editor, session, related_id).id
+        source = session.get(entity, synopsis_id)
+        target = session.get(entity, related_id)
+        store = TiDBGraphStore(
+            knowledge_base=KnowledgeBase(id=17, name="Local fixture"),
+            dspy_lm=None,
+            session=session,
+            entity_db_model=entity,
+            relationship_db_model=edge,
+            chunk_db_model=get_dynamic_chunk_model(3, "synopsis_audit"),
+            embed_model=MockEmbedding(embed_dim=3),
+        )
+        relation = Relationship(
+            source_entity=source.name,
+            target_entity=target.name,
+            relationship_desc="Linked",
+        )
+        store.create_relationship(
+            source, target, relation, {"document_id": 12}, commit=False
+        )
+        session.rollback()
+        assert session.exec(select(edge).where(edge.document_id == 12)).first() is None
+        store.create_relationship(source, target, relation, {"document_id": 12})
+    with Session(database) as session:
+        link = session.exec(select(edge).where(edge.document_id == 12)).one()
+        assert (link.source_entity_id, link.target_entity_id) == (
+            synopsis_id,
+            related_id,
+        )
+        assert link.description == "Linked" and link.meta == {"document_id": 12}

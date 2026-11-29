@@ -108,12 +108,12 @@ chat:
   enable_post_verifications:
     default: true
     data_type: bool
-    description: "Enable post verification for all chats."
+    description: "Allow configured verifiers to receive questions and answers. Turning this off applies to every chat."
     client: true
   enable_post_verifications_for_widgets:
     default: false
     data_type: bool
-    description: "Enable post verification for chats from js widgets."
+    description: "Allow verification for the shared chat API used by the website, widgets and direct clients. Requires global verification to be enabled."
     client: true
 
 upload:

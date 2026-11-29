@@ -42,7 +42,7 @@ export default async function RootLayout ({
 
   const _experimentalFeatures = experimentalFeatures();
 
-  if (!settings.enable_post_verifications) {
+  if (!settings.enable_post_verifications || !settings.enable_post_verifications_for_widgets) {
     _experimentalFeatures.enable_message_post_verification = false;
   }
 

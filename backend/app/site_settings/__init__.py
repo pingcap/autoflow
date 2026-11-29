@@ -18,6 +18,26 @@ def get_settings_from_db(session: Session):
     return {name: value for name, value in results}
 
 
+def allow_post_verification(session: Session, *, internal_evaluation: bool) -> bool:
+    names = ["enable_post_verifications"]
+    if not internal_evaluation:
+        # The website, widget and direct clients share the same public endpoint.
+        names.append("enable_post_verifications_for_widgets")
+    # A chat may hold a transaction snapshot from before answer generation.
+    # Read the committed policy in a fresh transaction just before dispatch.
+    with Session(session.get_bind()) as reader:
+        rows = reader.exec(
+            select(DBSiteSetting.name, DBSiteSetting.value).where(
+                DBSiteSetting.name.in_(names)
+            )
+        ).all()
+    values = dict(rows)
+    return all(
+        values.get(name, getattr(default_settings, name).default) is True
+        for name in names
+    )
+
+
 def get_db_last_updated_at(session: Session):
     logger.debug("Getting the last updated_at timestamp from the database.")
     stmt = (

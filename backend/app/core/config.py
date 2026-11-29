@@ -40,7 +40,8 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     SECRET_KEY: str
     DOMAIN: str = "localhost"
-    ENVIRONMENT: Environment = Environment.LOCAL
+    ENVIRONMENT: Environment = Environment.PRODUCTION
+    ENABLE_API_DOCS: bool = False
     LOG_LEVEL: str = "INFO"
     SQLALCHEMY_LOG_LEVEL: str = "WARNING"
 
@@ -87,6 +88,10 @@ class Settings(BaseSettings):
 
     BROWSER_ID_COOKIE_NAME: str = "bid"
     BROWSER_ID_COOKIE_MAX_AGE: int = 3600 * 24 * 365 * 2
+
+    @property
+    def openapi_url(self) -> str | None:
+        return f"{self.API_V1_STR}/openapi.json" if self.ENABLE_API_DOCS else None
 
     @computed_field  # type: ignore[misc]
     @property

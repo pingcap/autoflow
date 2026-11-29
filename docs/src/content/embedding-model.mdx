@@ -205,7 +205,7 @@ You can find those parameters in the [Deployment Tab](https://ai.azure.com/resou
 
 Autoflow's local embedding server is a self-hosted embedding service built upon [sentence-transformers](https://www.sentence-transformers.org/) and deployed on your own infrastructure.
 
-You can choose from a variety of pre-trained models from [Hugging Face](https://huggingface.co/models), such as:
+The bundled service loads the following embedding model from its image. Each accepted model name maps to a reviewed revision in `backend/local_embedding_reranker/model_manifest.py`.
 
 | Embedding Model | Vector Dimensions | Max Tokens |
 | --------------- | ----------------- | ---------- |

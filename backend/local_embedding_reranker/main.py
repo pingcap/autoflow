@@ -18,8 +18,17 @@ except ImportError:
     from model_manifest import EMBEDDING_MODELS, RERANKER_MODELS
 
 logger = logging.getLogger(__name__)
-DEFAULT_EMBEDDING_MODEL = next(iter(EMBEDDING_MODELS))
-DEFAULT_RERANKER_MODEL = next(iter(RERANKER_MODELS))
+DEFAULT_EMBEDDING_MODEL = os.getenv(
+    "DEFAULT_EMBEDDING_MODEL", next(iter(EMBEDDING_MODELS))
+)
+DEFAULT_RERANKER_MODEL = os.getenv(
+    "DEFAULT_RERANKER_MODEL", next(iter(RERANKER_MODELS))
+)
+if (
+    DEFAULT_EMBEDDING_MODEL not in EMBEDDING_MODELS
+    or DEFAULT_RERANKER_MODEL not in RERANKER_MODELS
+):
+    raise ValueError("Default models must be listed in the image's model manifest")
 MAX_BODY_BYTES = 1024 * 1024
 MAX_TOTAL_CHARACTERS = 65536
 EMBEDDING_MODEL_DICT = {}

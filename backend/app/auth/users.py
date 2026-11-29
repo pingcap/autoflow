@@ -36,12 +36,12 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
     async def on_after_forgot_password(
         self, user: User, token: str, request: Optional[Request] = None
     ):
-        print(f"User {user.id} has forgot their password. Reset token: {token}")
+        logger.info("Password reset requested for user %s", user.id)
 
     async def on_after_request_verify(
         self, user: User, token: str, request: Optional[Request] = None
     ):
-        print(f"Verification requested for user {user.id}. Verification token: {token}")
+        logger.info("Verification requested for user %s", user.id)
 
 
 async def get_user_manager(user_db: SQLModelUserDatabaseAsync = Depends(get_user_db)):
@@ -180,6 +180,6 @@ async def update_user_password(
     except UserNotExists as e:
         logger.error(str(e))
         raise
-    except Exception as e:
-        logger.error(f"Failed to update password for user {id}: {e}")
+    except Exception:
+        logger.error("Failed to update password for user %s", user_id)
         raise

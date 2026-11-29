@@ -1,3 +1,4 @@
+import { chatChallengeHeaders } from '@/lib/chat-challenge';
 import type { ChatEngineOptions } from '@/api/chat-engines';
 import { type KnowledgeGraph, KnowledgeGraphEntityType, knowledgeGraphSchema } from '@/api/graph';
 import { bufferedReadableStreamTransformer } from '@/lib/buffered-readable-stream';
@@ -155,7 +156,7 @@ export async function getChatMessageSubgraph (chatMessageId: number): Promise<Kn
 export async function ensureChatMessageRecommendedQuestions (chatMessageId: number) {
   return await fetch(requestUrl(`/api/v1/chat-messages/${chatMessageId}/recommended-questions?refresh=false`), {
     method: 'POST',
-    headers: await authenticationHeaders(),
+    headers: await chatChallengeHeaders(requestUrl('/api/v1/chat-challenge'), new Headers(await authenticationHeaders())),
     credentials: 'include',
   })
     .then(handleResponse(z.string().array()));
@@ -164,7 +165,7 @@ export async function ensureChatMessageRecommendedQuestions (chatMessageId: numb
 export async function reloadChatMessageRecommendedQuestions (chatMessageId: number) {
   return await fetch(requestUrl(`/api/v1/chat-messages/${chatMessageId}/recommended-questions?refresh=true`), {
     method: 'POST',
-    headers: await authenticationHeaders(),
+    headers: await chatChallengeHeaders(requestUrl('/api/v1/chat-challenge'), new Headers(await authenticationHeaders())),
     credentials: 'include',
   })
     .then(handleResponse(z.string().array()));
@@ -178,6 +179,7 @@ export async function* chat ({ chat_id, chat_engine, content, headers: headersIn
     headers.set(key, value);
   }
 
+  await chatChallengeHeaders(requestUrl('/api/v1/chat-challenge'), headers, signal);
   const response = await fetch(requestUrl(`/api/v1/chats`), {
     method: 'POST',
     headers,

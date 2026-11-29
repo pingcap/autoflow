@@ -506,6 +506,35 @@ substitute for restoring the deployment's own private backup before rollout.
 CI runs the same script; no deployment database URL or
 credentials are accepted.
 
+### Optional reCAPTCHA for guest generation
+
+Deploy the backend before the matching web app and widget. Leave `CHAT_RECAPTCHA`
+unset to use the existing Redis limits alone. To require a challenge, provide a
+JSON object in this backend setting with `mode` (`v3` or `enterprise`), the
+public `site_key`, a server-only `verifier_key`, and an array of exact
+`hostnames` for the web app and any approved widget hosts. The default
+`min_score` is 0.5. Enterprise mode also requires `project_id` and uses a
+Google Cloud API key restricted to the reCAPTCHA Enterprise API. For v3,
+the verifier credential is the shared site secret.
+
+The browser reads the deployment's public mode and site key from
+`GET /api/v1/chat-challenge` with its usual credentials. In enabled guest
+sessions it loads Google's matching script on demand. Each generation attempt
+sends a fresh token in `X-Recaptcha-Token` for the fixed action `chat`.
+Approved widget origins need the existing credentialed CORS configuration.
+Sites with a Content Security Policy must permit their chosen Google
+integration. Signed-in clients use their existing authorization and quotas.
+
+The backend reserves quota before contacting Google. It verifies the action,
+hostname, score and issuance time before model work. An invalid proof returns
+403. If the provider is unavailable, guest generation returns 503. Both
+outcomes release the concurrency slot and retain the request charge. The
+backend sends the proof and its verification parameters to Google. It omits
+chat text, user IP addresses, account IDs and cookies.
+
+[v3 verification](https://developers.google.com/recaptcha/docs/verify) ·
+[Enterprise assessments](https://docs.cloud.google.com/recaptcha/docs/create-assessment-website)
+
 ## Security events and committed audit records
 
 Apply revision `31f7b624d9a0` before starting the new API or workers. It adds

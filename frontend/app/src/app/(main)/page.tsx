@@ -2,15 +2,12 @@
 
 import { Ask } from '@/components/chat/ask';
 import { useAsk } from '@/components/chat/use-ask';
-import { withReCaptcha } from '@/components/security-setting-provider';
 import { SystemWizardBanner } from '@/components/system/SystemWizardBanner';
 import { Button } from '@/components/ui/button';
 import DotPattern from '@/components/ui/dot-pattern';
 import { useSettingContext } from '@/components/website-setting-provider';
 import { cn } from '@/lib/utils';
 import NextLink from 'next/link';
-
-const security: { google_recaptcha_site_key: string, google_recaptcha: 'v3' | 'enterprise' | '' } | null = null;
 
 export default function Page () {
   const { loading, disabled, setEngine, ask, engine } = useAsk();
@@ -38,24 +35,11 @@ export default function Page () {
           {homepage_example_questions.map((item, index) => (
             <li key={index}>
               <Button
-                className="g-recaptcha font-normal text-xs"
+                className="font-normal text-xs"
                 disabled={loading}
                 variant="secondary"
                 size="sm"
-                onClick={() => {
-                  withReCaptcha({
-                    action: 'ask',
-                    siteKey: security?.google_recaptcha_site_key || '',
-                    mode: security?.google_recaptcha,
-                  }, ({ token, action }) => {
-                    ask(item, {
-                      headers: {
-                        'X-Recaptcha-Token': token,
-                        'X-Recaptcha-Action': action,
-                      },
-                    });
-                  });
-                }}
+                onClick={() => ask(item)}
               >
                 {item}
               </Button>

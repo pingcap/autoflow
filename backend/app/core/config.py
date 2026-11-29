@@ -20,6 +20,7 @@ from pydantic_core import MultiHostUrl
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing_extensions import Self
 from app.security.generation_limits import GenerationLimits
+from app.security.chat_challenge import ChatChallengeConfig
 
 
 def parse_cors(v: Any) -> list[str] | str:
@@ -165,6 +166,7 @@ class Settings(BaseSettings):
     CELERY_RESULT_BACKEND: str = "redis://redis:6379/0"
 
     GENERATION_LIMITS: GenerationLimits = Field(default_factory=GenerationLimits)
+    CHAT_RECAPTCHA: ChatChallengeConfig | None = None
     GENERATION_REDIS_URL: SecretStr | None = None
     GENERATION_QUOTA_NAMESPACE: str = Field(
         default="autoflow", pattern=r"^[a-zA-Z0-9_-]{1,32}$"

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from fastapi.encoders import jsonable_encoder
 
+from app.security.audit import data_read
 from app.api.admin_routes.knowledge_base.graph.models import (
     SynopsisEntityCreate,
     EntityUpdate,
@@ -206,6 +207,7 @@ def update_relationship(
 
 
 @router.post("/admin/knowledge_bases/{kb_id}/graph/retrieve")
+@data_read
 def retrieve_kb_knowledge_graph(
     db_session: SessionDep, kb_id: int, request: KBRetrieveKnowledgeGraphRequest
 ) -> KnowledgeGraphRetrievalResult:
@@ -228,6 +230,7 @@ def retrieve_kb_knowledge_graph(
 
 
 @router.post("/admin/knowledge_bases/{kb_id}/graph/search", deprecated=True)
+@data_read
 def legacy_search_graph(session: SessionDep, kb_id: int, request: GraphSearchRequest):
     try:
         kb = knowledge_base_repo.must_get(session, kb_id)
@@ -252,6 +255,7 @@ def legacy_search_graph(session: SessionDep, kb_id: int, request: GraphSearchReq
 
 
 @router.post("/admin/knowledge_bases/{kb_id}/graph/entire_graph")
+@data_read
 def get_entire_knowledge_graph(session: SessionDep, kb_id: int):
     try:
         kb = knowledge_base_repo.must_get(session, kb_id)

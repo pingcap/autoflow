@@ -57,7 +57,13 @@ def bind_actor(user, request=None):
         context.privileged = bool(user.is_superuser)
 
 
-def security_event(name, *, status=None, route=None):
+def data_read(endpoint):
+    """Mark a stored-data read, including anonymous downloads and POST retrieval."""
+    endpoint.audit_data_read = True
+    return endpoint
+
+
+def security_event(name, *, status=None, route=None, target_tags=None):
     context = audit_context.get() or AuditContext(actor_type="system")
     payload = {
         "event": name,
@@ -73,6 +79,8 @@ def security_event(name, *, status=None, route=None):
         payload["status"] = int(status)
     if route:
         payload["route"] = route
+    if target_tags:
+        payload["target_tags"] = target_tags
     security_logger.info("security_event", extra={"security_event": payload})
 
 
@@ -90,6 +98,7 @@ class SecurityEventFormatter(logging.Formatter):
             "source_hash",
             "status",
             "route",
+            "target_tags",
         )
         return json.dumps(
             {key: payload[key] for key in keys if key in payload}, separators=(",", ":")
@@ -109,8 +118,9 @@ class AuditMiddleware:
 
         context = AuditContext(method=scope.get("method", ""))
         peer = client_ip(Request(scope), settings.GENERATION_TRUSTED_PROXY_CIDRS)
+        key = settings.SECRET_KEY.get_secret_value().encode()
         context.source_hash = hmac.new(
-            settings.SECRET_KEY.get_secret_value().encode(),
+            key,
             b"autoflow-audit-ip-v1\0" + peer.encode(),
             hashlib.sha256,
         ).hexdigest()[:32]
@@ -132,11 +142,19 @@ class AuditMiddleware:
         try:
             await self.app(scope, receive, audited_send)
         finally:
-            route = getattr(scope.get("route"), "path", None)
+            matched_route = scope.get("route")
+            route = getattr(matched_route, "path", None)
             # Use the router template, never the raw path, query, headers or body.
             if status in (401, 403):
                 security_event("access_denied", status=status, route=route)
-            elif route and "/auth/" in route and context.method == "POST":
+            elif (
+                context.method == "POST"
+                and route
+                and (
+                    "/auth/" in route
+                    or getattr(matched_route, "name", "").startswith("auth:")
+                )
+            ):
                 security_event("authentication_request", status=status, route=route)
             elif context.privileged and context.method in {
                 "POST",
@@ -145,6 +163,27 @@ class AuditMiddleware:
                 "DELETE",
             }:
                 security_event("privileged_request", status=status, route=route)
+            if route and (200 <= status < 300 or status == 304):
+                read_request = context.actor_id is not None and context.method in {
+                    "GET",
+                    "HEAD",
+                }
+                if read_request or getattr(
+                    scope.get("endpoint"), "audit_data_read", False
+                ):
+                    targets = {
+                        name: hmac.new(
+                            key,
+                            f"autoflow-audit-target-v1\0{name}\0{value}".encode(),
+                            hashlib.sha256,
+                        ).hexdigest()[:32]
+                        for name, value in scope.get("path_params", {}).items()
+                        if (name == "id" or name.endswith("_id"))
+                        and len(str(value)) <= 128
+                    }
+                    security_event(
+                        "data_read", status=status, route=route, target_tags=targets
+                    )
             audit_context.reset(token)
 
 

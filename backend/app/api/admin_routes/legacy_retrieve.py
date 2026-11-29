@@ -3,6 +3,7 @@ from typing import Optional, List
 
 from fastapi import APIRouter
 from sqlmodel import Session
+from app.security.audit import data_read
 from app.models import Document
 from app.api.admin_routes.models import ChatEngineBasedRetrieveRequest
 from app.api.deps import SessionDep, CurrentSuperuserDep
@@ -106,6 +107,7 @@ def legacy_retrieve_chunks(
 
 
 @router.post("/admin/embedding_retrieve", deprecated=True)
+@data_read
 def legacy_retrieve_chunks_2(
     session: SessionDep,
     user: CurrentSuperuserDep,

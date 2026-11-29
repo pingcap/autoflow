@@ -10,6 +10,7 @@ from sqlmodel import select
 
 from app.api.deps import OptionalUserDep, SessionDep
 from app.rag.chat.public_options import sources_visible
+from app.security.audit import data_read
 from app.file_storage import get_file_storage
 from app.models import Chat, ChatEngine, ChatMessage, ChatVisibility, Document, Upload
 
@@ -36,6 +37,7 @@ class UploadResponse(StreamingResponse):
 
 
 @router.get("/documents/{doc_id}/download")
+@data_read
 def download_file(
     request: Request,
     doc_id: int,

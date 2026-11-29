@@ -1,13 +1,14 @@
 from pydantic import BaseModel
 
-from app.rag.retrievers.chunk.schema import VectorSearchRetrieverConfig
+from app.api.retrieval_limits import GraphQuery
+from app.api.routes.retrieve.models import RetrievalVectorConfig
 
 
 class KBChunkRetrievalConfig(BaseModel):
-    vector_search: VectorSearchRetrieverConfig
+    vector_search: RetrievalVectorConfig
     # TODO: add fulltext and knowledge graph search config
 
 
 class KBRetrieveChunksRequest(BaseModel):
-    query: str
+    query: GraphQuery
     retrieval_config: KBChunkRetrievalConfig

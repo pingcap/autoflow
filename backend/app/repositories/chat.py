@@ -1,7 +1,6 @@
 from sqlalchemy import false
 from sqlalchemy.orm import lazyload
 import re
-import enum
 from uuid import UUID
 from typing import Optional, List
 from datetime import datetime, UTC, date, timedelta
@@ -91,8 +90,6 @@ class ChatRepo(BaseRepo):
         chat_update: ChatUpdate,
     ) -> Chat:
         for field, value in chat_update.model_dump(exclude_unset=True).items():
-            if isinstance(value, enum.Enum):
-                value = value.value
             setattr(chat, field, value)
         session.commit()
         session.refresh(chat)

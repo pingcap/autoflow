@@ -1,7 +1,7 @@
 import enum
 from uuid import UUID
 from typing import Optional, Dict
-from pydantic import BaseModel, field_serializer
+from pydantic import BaseModel, field_serializer, field_validator
 from datetime import datetime
 
 from sqlmodel import (
@@ -65,6 +65,13 @@ class Chat(UUIDBaseModel, UpdatableBaseModel, table=True):
 class ChatUpdate(BaseModel):
     title: Optional[str] = None
     visibility: Optional[ChatVisibility] = None
+
+    @field_validator("title", "visibility")
+    @classmethod
+    def require_value_if_supplied(cls, value):
+        if value is None:
+            raise ValueError("Omit the field to keep its current value")
+        return value
 
 
 class ChatFilters(BaseModel):

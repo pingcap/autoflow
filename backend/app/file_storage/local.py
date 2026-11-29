@@ -1,4 +1,7 @@
+import errno
 import os
+import stat
+from contextlib import ExitStack
 from typing import IO
 
 from app.file_storage.base import FileStorage
@@ -11,6 +14,44 @@ class LocalFileStorage(FileStorage):
 
     def open(self, name: str, mode: str = "rb") -> IO:
         return open(self.path(name), mode)
+
+    def open_upload(self, name: str) -> IO:
+        parts = name.split("/")
+        if (
+            len(parts) < 2
+            or parts[0] != "uploads"
+            or any(part in {"", ".", ".."} for part in parts)
+        ):
+            raise ValueError("Invalid upload path")
+
+        # Open relative to directory descriptors so a renamed directory or a
+        # symlink cannot change which tree the open file belongs to.
+        directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        with ExitStack() as directories:
+            directory = os.open(
+                settings.LOCAL_FILE_STORAGE_PATH, os.O_RDONLY | os.O_DIRECTORY
+            )
+            directories.callback(os.close, directory)
+            try:
+                for component in parts[:-1]:
+                    directory = os.open(component, directory_flags, dir_fd=directory)
+                    directories.callback(os.close, directory)
+                fd = os.open(
+                    parts[-1],
+                    os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                    dir_fd=directory,
+                )
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise ValueError("Invalid upload path") from exc
+                raise
+        with ExitStack() as opened:
+            opened.callback(os.close, fd)
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("Invalid upload file")
+            file = os.fdopen(fd, "rb")
+            opened.pop_all()
+            return file
 
     def save(self, name: str, content: IO) -> None:
         path = self.path(name)

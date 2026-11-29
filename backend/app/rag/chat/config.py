@@ -10,6 +10,7 @@ from sqlmodel import Session
 from llama_index.core.postprocessor.types import BaseNodePostprocessor
 from llama_index.core.llms.llm import LLM
 
+from app.rag.chat.public_options import public_engine_options
 from app.rag.postprocessors.metadata_post_filter import MetadataPostFilter
 from app.rag.retrievers.chunk.schema import VectorSearchRetrieverConfig
 from app.rag.retrievers.knowledge_graph.schema import KnowledgeGraphRetrieverConfig
@@ -86,8 +87,8 @@ class ChatEngineConfig(BaseModel):
 
     @property
     def is_external_engine(self) -> bool:
-        return (
-            self.external_engine_config is not None
+        return bool(
+            self.external_engine_config
             and self.external_engine_config.stream_chat_api_url
         )
 
@@ -187,18 +188,4 @@ class ChatEngineConfig(BaseModel):
         return knowledge_base_repo.get_by_ids(db_session, self.knowledge_base.ids())
 
     def screenshot(self) -> dict:
-        return self.model_dump(
-            exclude={
-                "llm": [
-                    "condense_question_prompt",
-                    "text_qa_prompt",
-                    "refine_prompt",
-                    "intent_graph_knowledge",
-                    "normal_graph_knowledge",
-                    "generate_goal_prompt",
-                    "further_questions_prompt",
-                    "clarifying_question_prompt",
-                ],
-                "post_verification_token": True,
-            }
-        )
+        return public_engine_options(self.model_dump())

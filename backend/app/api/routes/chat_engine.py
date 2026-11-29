@@ -19,10 +19,14 @@ def list_chat_engines(
     params: Params = Depends(),
 ) -> Page[ChatEngine]:
     page = chat_engine_repo.paginate(db_session, params, need_public=True)
-    for chat_engine in page.items:
-        engine_config = ChatEngineConfig.model_validate(chat_engine.engine_options)
-        chat_engine.engine_options = engine_config.screenshot()
-    return page
+    return page.model_copy(
+        update={"items": [public_engine(engine) for engine in page.items]}
+    )
+
+
+def public_engine(engine: ChatEngine) -> ChatEngine:
+    config = ChatEngineConfig.model_validate(engine.engine_options)
+    return engine.model_copy(update={"engine_options": config.screenshot()})
 
 
 @router.get("/chat-engines/{chat_engine_id}")
@@ -33,6 +37,4 @@ def get_chat_engine(
     chat_engine = chat_engine_repo.must_get(
         db_session, chat_engine_id, need_public=True
     )
-    engine_config = ChatEngineConfig.model_validate(chat_engine.engine_options)
-    chat_engine.engine_options = engine_config.screenshot()
-    return chat_engine
+    return public_engine(chat_engine)

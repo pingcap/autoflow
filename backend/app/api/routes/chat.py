@@ -14,6 +14,11 @@ from llama_index.core.base.llms.types import ChatMessage, MessageRole
 
 from app.auth.chat_access import can_continue_chat
 from app.api.deps import SessionDep, OptionalUserDep, CurrentUserDep
+from app.rag.chat.source_visibility import (
+    chat_sources_visible,
+    message_for_reader,
+    chat_for_reader,
+)
 from app.rag.chat.chat_flow import ChatFlow
 from app.rag.retrievers.knowledge_graph.schema import KnowledgeGraphRetrievalResult
 from app.repositories import chat_repo
@@ -107,7 +112,10 @@ def list_chats(
 ) -> Page[Chat]:
     response.headers["Cache-Control"] = "private, no-store"
     browser_id = request.state.browser_id
-    return chat_repo.paginate(session, user, browser_id, filters, params)
+    page = chat_repo.paginate(session, user, browser_id, filters, params)
+    return page.model_copy(
+        update={"items": [chat_for_reader(chat) for chat in page.items]}
+    )
 
 
 @router.get("/chats/{chat_id}")
@@ -124,10 +132,14 @@ def get_chat(
     if not user_can_view_chat(chat, user):
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Access denied")
 
+    show_sources = chat_sources_visible(chat)
     return {
-        "chat": chat,
+        "chat": chat_for_reader(chat),
         "can_continue": can_continue_chat(chat, user, request.state.browser_id),
-        "messages": chat_repo.get_messages(session, chat),
+        "messages": [
+            message_for_reader(m, show_sources)
+            for m in chat_repo.get_messages(session, chat)
+        ],
     }
 
 
@@ -143,7 +155,7 @@ def update_chat(
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
             )
 
-        return chat_repo.update(session, chat, chat_update)
+        return chat_for_reader(chat_repo.update(session, chat, chat_update))
     except HTTPException as e:
         raise e
     except Exception as e:

@@ -25,6 +25,7 @@ from app.models import (
     ChatMessage as DBChatMessage,
 )
 from app.rag.chat.config import ChatEngineConfig
+from app.rag.chat.source_visibility import chat_sources_visible
 from app.rag.chat.retrieve.retrieve_flow import SourceDocument, RetrieveFlow
 from app.rag.chat.stream_protocol import (
     ChatEvent,
@@ -280,6 +281,7 @@ class ChatFlow:
             event_type=ChatEventType.DATA_PART,
             payload=ChatStreamDataPayload(
                 chat=self.db_chat_obj,
+                hide_sources=self.engine_config.hide_sources,
                 user_message=db_user_message,
                 assistant_message=db_assistant_message,
             ),
@@ -489,7 +491,10 @@ class ChatFlow:
                 event_type=ChatEventType.MESSAGE_ANNOTATIONS_PART,
                 payload=ChatStreamMessagePayload(
                     state=ChatMessageSate.SOURCE_NODES,
-                    context=source_documents,
+                    context=source_documents
+                    if chat_sources_visible(self.db_chat_obj)
+                    and not self.engine_config.hide_sources
+                    else [],
                 ),
             )
 
@@ -617,6 +622,7 @@ class ChatFlow:
             event_type=ChatEventType.DATA_PART,
             payload=ChatStreamDataPayload(
                 chat=self.db_chat_obj,
+                hide_sources=self.engine_config.hide_sources,
                 user_message=db_user_message,
                 assistant_message=db_assistant_message,
             ),
@@ -724,6 +730,10 @@ class ChatFlow:
             # Notice: External type chat engine doesn't support non-streaming mode for now.
             stackvm_response_text = ""
             task_id = None
+            show_external_annotations = (
+                chat_sources_visible(self.db_chat_obj)
+                and not self.engine_config.hide_sources
+            )
             for line in res.iter_lines():
                 if not line:
                     continue
@@ -737,7 +747,7 @@ class ChatFlow:
                         event_type=ChatEventType.TEXT_PART,
                         payload=word,
                     )
-                else:
+                elif show_external_annotations:
                     yield line + b"\n"
 
                 try:
@@ -791,6 +801,7 @@ class ChatFlow:
             event_type=ChatEventType.DATA_PART,
             payload=ChatStreamDataPayload(
                 chat=self.db_chat_obj,
+                hide_sources=self.engine_config.hide_sources,
                 user_message=db_user_message,
                 assistant_message=db_assistant_message,
             ),

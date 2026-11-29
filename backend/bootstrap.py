@@ -5,20 +5,23 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from colorama import Fore, Style
 import click
 
+from app.auth.passwords import PASSWORD_REQUIREMENT, valid_new_password
 from app.core.db import get_db_async_session_context
 from app.models import User, ChatEngine
 
 
 def admin_password(value: str | None) -> str:
-    if value:
-        return value
-    if not sys.stdin.isatty():
-        raise click.ClickException(
-            "Provide an administrator password with --password-stdin."
+    if value is None:
+        if not sys.stdin.isatty():
+            raise click.ClickException(
+                "Provide an administrator password with --password-stdin."
+            )
+        value = click.prompt(
+            "Administrator password", hide_input=True, confirmation_prompt=True
         )
-    return click.prompt(
-        "Administrator password", hide_input=True, confirmation_prompt=True
-    )
+    if not valid_new_password(value):
+        raise click.ClickException(PASSWORD_REQUIREMENT)
+    return value
 
 
 async def ensure_admin_user(

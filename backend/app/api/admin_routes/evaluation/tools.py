@@ -1,4 +1,5 @@
 from typing import TypeVar, Type
+from uuid import UUID
 from fastapi import status, HTTPException
 from sqlmodel import SQLModel, Session
 
@@ -16,7 +17,7 @@ def must_get(session: Session, model: Type[T], item_id: int) -> T:
 
 
 def must_get_and_belong(
-    session: Session, model: Type[T], item_id: int, user_id: int
+    session: Session, model: Type[T], item_id: int, user_id: UUID
 ) -> T:
     item = must_get(session, model, item_id)
 

@@ -37,9 +37,10 @@ async def add_semantic_cache(
             metadata=metadata,
         )
     except Exception as e:
+        logger.warning("Semantic cache update failed (%s)", type(e).__name__)
         return {
             "status": "failed",
-            "message": str(e),
+            "message": "Could not update the semantic cache.",
         }
 
     return {

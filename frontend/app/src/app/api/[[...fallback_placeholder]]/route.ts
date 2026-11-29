@@ -31,11 +31,11 @@ function handler (request: NextRequest) {
     body: request.body,
     duplex: request.body instanceof ReadableStream ? 'half' : 'half',
   }).then(response => {
-    console.log('[proxy]', request.method, newUrl.toString(), response.status, response.statusText, response.headers.get('Content-Type'));
+    console.log('[proxy]', request.method, response.status);
     return response;
-  }, error => {
-    console.error('[proxy]', request.method, newUrl.toString(), error);
-    return Promise.reject(error);
+  }, () => {
+    console.error('[proxy]', request.method, 'Upstream request failed');
+    throw new Error('Upstream request failed');
   });
 }
 

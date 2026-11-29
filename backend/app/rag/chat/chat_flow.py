@@ -46,14 +46,6 @@ from app.utils.tracing import LangfuseContextManager
 logger = logging.getLogger(__name__)
 
 
-def parse_chat_messages(
-    chat_messages: List[ChatMessage],
-) -> tuple[str, List[ChatMessage]]:
-    user_question = chat_messages[-1].content
-    chat_history = chat_messages[:-1]
-    return user_question, chat_history
-
-
 class ChatFlow:
     _trace_manager: LangfuseContextManager
 
@@ -79,7 +71,7 @@ class ChatFlow:
         self.engine_name = engine_name
 
         # Load chat engine and chat session.
-        self.user_question, self.chat_history = parse_chat_messages(chat_messages)
+        self.user_question = chat_messages[-1].content
         need_public = not (trusted_evaluation or can_use_private_engines(user))
         if chat_id:
             self.db_chat_obj = chat_repo.get(self.db_session, chat_id)
@@ -143,15 +135,21 @@ class ChatFlow:
             )
             chat_id = self.db_chat_obj.id
 
-            # Notice: slack/discord bots may create a new chat with history messages.
+            # Bots can seed a new chat with context from another conversation.
+            # Those messages came from the caller, including any quoted replies.
+            self.chat_history = [
+                ChatMessage(role=MessageRole.USER, content=message.content)
+                for message in chat_messages[:-1]
+            ]
             now = datetime.now(UTC)
             for i, m in enumerate(self.chat_history):
                 chat_repo.create_message(
                     session=self.db_session,
                     chat=self.db_chat_obj,
                     chat_message=DBChatMessage(
-                        role=m.role,
+                        role=MessageRole.USER.value,
                         content=m.content,
+                        meta={"source": "client_history"},
                         ordinal=i + 1,
                         created_at=now,
                         updated_at=now,

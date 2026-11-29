@@ -65,7 +65,14 @@ class ClientChatMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    messages: List[ClientChatMessage] = Field(min_length=1, max_length=20)
+    messages: List[ClientChatMessage] = Field(
+        min_length=1,
+        max_length=20,
+        description=(
+            "The last user message starts the turn. On a new chat, preceding messages "
+            "are saved as caller-supplied user context. With chat_id, saved history is used."
+        ),
+    )
     chat_engine: str = Field(default="default", min_length=1, max_length=100)
     chat_id: Optional[UUID] = None
     stream: bool = True

@@ -137,7 +137,13 @@ class ChatRepo(BaseRepo):
         rows = session.exec(
             select(
                 ChatMessage.role,
-                func.substr(ChatMessage.content, -20000).label("content"),
+                case(
+                    (
+                        func.char_length(ChatMessage.content) > 20000,
+                        func.substr(ChatMessage.content, -20000),
+                    ),
+                    else_=ChatMessage.content,
+                ).label("content"),
             )
             .where(
                 ChatMessage.chat_id == chat.id,

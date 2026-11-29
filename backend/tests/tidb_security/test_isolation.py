@@ -4,9 +4,32 @@ from uuid import uuid4
 import pytest
 from sqlmodel import Session
 
-from app.models import User, ChatEngine, ApiKey, ChatVisibility
+from app.models import User, Chat, ChatEngine, ChatMessage, ApiKey, ChatVisibility
+from app.repositories import chat_repo
 from tests.security.test_answer_cache import OWNER, cache_answer, current, lookups
 from tests.security.test_session_revocation import scenario
+
+
+def test_tidb_model_context_preserves_short_text_and_limits_long_text(database):
+    with Session(database) as session:
+        engine = ChatEngine(name="fixture")
+        session.add(engine)
+        session.commit()
+        chat = chat_repo.create(
+            session, Chat(title="Meeting notes", engine_id=engine.id)
+        )
+        short = "Agenda"
+        multilingual = "会" * 7000
+        tail = "a" * 19999 + "。"
+        for text in (short, multilingual, "prefix" + tail):
+            chat_repo.create_message(
+                session, chat, ChatMessage(role="user", content=text)
+            )
+        assert chat_repo.get_context_messages(session, chat, 40000) == [
+            ("user", short),
+            ("user", multilingual),
+            ("user", tail),
+        ]
 
 
 @pytest.mark.parametrize("rollback", [False, True])

@@ -168,14 +168,20 @@ class Evaluation:
         evaluator_embeddings = LangchainEmbeddingsWrapper(
             OpenAIEmbeddings(model="text-embedding-3-large")
         )
+        factual_correctness = FactualCorrectness(llm=evaluator_llm)
         metrics = [
             # LLMContextRecall(llm=evaluator_llm),  # retrieved_contexts required
-            FactualCorrectness(llm=evaluator_llm),
+            factual_correctness,
             # Faithfulness(llm=evaluator_llm),  # retrieved_contexts required
             SemanticSimilarity(embeddings=evaluator_embeddings),
         ]
         results = evaluate(dataset=ragas_dataset, metrics=metrics)
-        df_results = results.to_pandas()
+        df_results = results.to_pandas().rename(
+            columns={
+                f"{factual_correctness.name}(mode={factual_correctness.mode})": factual_correctness.name
+            },
+            errors="raise",
+        )
 
         df_raw_data = pd.DataFrame(ragas_list)
         additional_columns = df_raw_data.drop(

@@ -11,7 +11,7 @@ from langfuse import Langfuse
 from langfuse.client import DatasetItemClient
 from langfuse.model import DatasetStatus
 from tenacity import retry, stop_after_attempt, wait_fixed
-from llama_index.llms.gemini import Gemini
+from llama_index.llms.google_genai import GoogleGenAI
 from llama_index.llms.openai import OpenAI
 
 from app.core.config import settings
@@ -79,7 +79,9 @@ class Evaluation:
         if llm_provider == "openai":
             self._llama_llm = OpenAI(model="gpt-4o")
         elif llm_provider == "gemini":
-            self._llama_llm = Gemini(model="models/gemini-2.0-flash")
+            self._llama_llm = GoogleGenAI(
+                model="gemini-2.0-flash", api_key=os.getenv("GOOGLE_API_KEY")
+            )
         else:
             raise ValueError(f"Invalid LLM provider: {llm_provider}")
 
@@ -260,15 +262,19 @@ class Evaluation:
 
         return sample_data
 
+    def _chat_request_headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if settings.TIDB_AI_API_KEY:
+            headers["Authorization"] = (
+                f"Bearer {settings.TIDB_AI_API_KEY.get_secret_value()}"
+            )
+        return headers
+
     @retry(stop=stop_after_attempt(2), wait=wait_fixed(5))
     def _generate_answer_by_tidb_ai(self, messages: list) -> (str, str):
         response = requests.post(
             settings.TIDB_AI_CHAT_ENDPOINT,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {settings.TIDB_AI_API_KEY}",
-                "Origin": "evaluation",
-            },
+            headers={**self._chat_request_headers(), "Origin": "evaluation"},
             json={
                 "messages": messages,
                 "index": "default",
@@ -290,10 +296,7 @@ class Evaluation:
     def generate_answer_by_tidb_ai(self, messages: list) -> str:
         response = requests.post(
             settings.TIDB_AI_CHAT_ENDPOINT,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {settings.TIDB_AI_API_KEY}",
-            },
+            headers=self._chat_request_headers(),
             json={
                 "messages": messages,
                 "index": "default",

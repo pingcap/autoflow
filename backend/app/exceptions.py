@@ -67,6 +67,14 @@ class EmbeddingModelNotFound(EmbeddingModelException):
         self.detail = f"embedding model with id {model_id} not found"
 
 
+class EmbeddingModelInUse(EmbeddingModelException):
+    def __init__(self, model_id: int):
+        super().__init__(
+            status_code=409,
+            detail=f"A knowledge base still uses embedding model #{model_id}.",
+        )
+
+
 class DefaultEmbeddingModelNotFound(EmbeddingModelException):
     status_code = 404
 

@@ -61,9 +61,11 @@ class Settings(BaseSettings):
         default_factory=list, max_length=100
     )
 
-    @field_validator("CRAWLER_ALLOWED_PRIVATE_ORIGINS")
+    LANGFUSE_ALLOWED_ORIGINS: list[str] = Field(default_factory=list, max_length=100)
+
+    @field_validator("CRAWLER_ALLOWED_PRIVATE_ORIGINS", "LANGFUSE_ALLOWED_ORIGINS")
     @classmethod
-    def validate_crawler_origins(cls, values):
+    def validate_exact_origins(cls, values):
         for value in values:
             parsed = urlsplit(value)
             if (
@@ -78,7 +80,7 @@ class Settings(BaseSettings):
                 or "\\" in value
                 or any(ord(c) < 33 for c in value)
             ):
-                raise ValueError("Crawler origins must be exact HTTP(S) origins")
+                raise ValueError("Expected an exact HTTP(S) origin")
             # Parsing the port also rejects malformed or out-of-range values.
             _ = parsed.port
         return values

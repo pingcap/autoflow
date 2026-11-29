@@ -2,14 +2,19 @@ from typing import Optional, Type
 
 from fastapi_pagination import Params, Page
 from fastapi_pagination.ext.sqlmodel import paginate
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import flag_modified
-from sqlmodel import Session, select, update
+from sqlmodel import Session, delete, or_, select, update
 
 from app.api.admin_routes.embedding_model.models import (
     EmbeddingModelUpdate,
     EmbeddingModelCreate,
 )
-from app.exceptions import DefaultEmbeddingModelNotFound, EmbeddingModelNotFound
+from app.exceptions import (
+    DefaultEmbeddingModelNotFound,
+    EmbeddingModelInUse,
+    EmbeddingModelNotFound,
+)
 from app.models import EmbeddingModel
 from app.models.knowledge_base import KnowledgeBase
 from app.repositories.base_repo import BaseRepo
@@ -80,15 +85,44 @@ class EmbeddingModelRepo(BaseRepo):
         return embed_model
 
     def delete(self, session: Session, model: EmbeddingModel):
-        # TODO: Support to specify a new embedding model to replace the current embedding model.
-        session.exec(
-            update(KnowledgeBase)
-            .where(KnowledgeBase.embedding_model_id == model.id)
-            .values(embedding_model_id=None)
+        model_id = model.id
+        referenced = (
+            select(KnowledgeBase.id)
+            .where(KnowledgeBase.embedding_model_id == model_id)
+            .exists()
         )
-
-        session.delete(model)
-        session.commit()
+        # Legacy knowledge bases with no explicit model use the current default.
+        uses_default = (
+            select(KnowledgeBase.id)
+            .where(KnowledgeBase.embedding_model_id.is_(None))
+            .exists()
+        )
+        statement = (
+            delete(EmbeddingModel)
+            .where(
+                EmbeddingModel.id == model_id,
+                ~referenced,
+                or_(EmbeddingModel.is_default.is_(False), ~uses_default),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        try:
+            removed = session.exec(statement).rowcount
+            if removed != 1:
+                session.rollback()
+                model_exists = select(EmbeddingModel.id).where(
+                    EmbeddingModel.id == model_id
+                )
+                if session.scalar(model_exists) is None:
+                    raise EmbeddingModelNotFound(model_id)
+                raise EmbeddingModelInUse(model_id)
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+            # A concurrent writer can acquire a foreign-key reference first.
+            if exc.orig.args and exc.orig.args[0] in (1217, 1451):
+                raise EmbeddingModelInUse(model_id) from None
+            raise
 
     # Default model
 

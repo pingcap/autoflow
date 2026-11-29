@@ -5,6 +5,7 @@ from http import HTTPStatus
 
 from pydantic import (
     BaseModel,
+    Field,
     field_validator,
 )
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
@@ -41,7 +42,12 @@ router = APIRouter()
 
 
 class ChatRequest(BaseModel):
-    messages: List[ChatMessage]
+    messages: List[ChatMessage] = Field(
+        description=(
+            "The last user message starts the turn. On a new chat, preceding messages "
+            "are saved as caller-supplied user context. With chat_id, saved history is used."
+        )
+    )
     chat_engine: str = "default"
     chat_id: Optional[UUID] = None
     stream: bool = True

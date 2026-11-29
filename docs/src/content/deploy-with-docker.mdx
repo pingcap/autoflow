@@ -78,6 +78,10 @@ This document provides instructions for deploying the entire Autoflow applicatio
 
 6. Done! Now you can open your browser and visit [http://localhost:3000](http://localhost:3000) locally
 
+## Monitoring Celery workers
+
+The background service runs the default and evaluation queues. To open Flower for local development, configure the backend environment for your broker and run `make dev_celery_flower` from `backend/`. The dashboard listens on `127.0.0.1:5555`.
+
 ## Configuration
 
 After you deploy the application, you need to initialize the application by following [quick start guide](./quick-start.mdx).

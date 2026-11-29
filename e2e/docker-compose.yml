@@ -52,12 +52,11 @@ services:
     restart: always
     depends_on:
       - redis
-    ports:
-      - "5555:5555"
     env_file:
       - .env.backend
-    command: /usr/bin/supervisord
+    command: /usr/bin/supervisord -c /usr/etc/supervisord.conf
     volumes:
+      - ../backend/supervisord.conf:/usr/etc/supervisord.conf:ro
       - ${E2E_DATA_STORAGE_DIR:-.data/storage}:/shared/data
     logging:
       driver: json-file

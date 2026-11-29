@@ -34,7 +34,7 @@ run_backend:
 
 dev_celery_flower:
 	@echo "Running Celery Flower..."
-	@uv run celery -A app.celery flower --address=0.0.0.0 --port=5555
+	@uv run celery -A app.celery flower --address=127.0.0.1 --port=5555
 
 dev_background_worker:
 	@echo "Running background worker..."

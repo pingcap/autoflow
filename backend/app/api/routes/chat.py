@@ -10,10 +10,12 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     field_validator,
+    model_validator,
     Field,
 )
 from fastapi import Header, APIRouter, Depends, HTTPException, Request, Response, Query
 from app.core.config import settings
+from app.security.chat_origin import chat_origin
 from app.security.generation import (
     GenerationScope,
     GenerationIterator,
@@ -65,8 +67,37 @@ def chat_challenge(response: Response, user: OptionalUserDep):
 
 class ClientChatMessage(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=20000)
+
+    role: Literal["user", "assistant"] = "user"
+    content: str = Field(min_length=1, max_length=20_000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_text_blocks(cls, value):
+        # LlamaIndex serializes text messages as blocks. Only their text and
+        # role go into the conversation, just as with the plain text format.
+        if not isinstance(value, dict):
+            return value
+        if value.get("additional_kwargs") == {}:
+            value = {key: v for key, v in value.items() if key != "additional_kwargs"}
+        if isinstance(value.get("content"), str):
+            return value
+        blocks = value.get("content", value.get("blocks"))
+        if isinstance(blocks, list) and all(
+            isinstance(block, dict)
+            and block.get("block_type") == "text"
+            and isinstance(block.get("text"), str)
+            for block in blocks
+        ):
+            return {**{key: v for key, v in value.items() if key != "blocks"}, "content": "\n".join(block["text"] for block in blocks)}
+        return value
+
+    @field_validator("content")
+    @classmethod
+    def fits_database_text(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 65_535:
+            raise ValueError("message content exceeds 65535 UTF-8 bytes")
+        return value
 
 
 class ChatRequest(BaseModel):
@@ -74,6 +105,7 @@ class ChatRequest(BaseModel):
         min_length=1,
         max_length=20,
         description=(
+            "Send up to 20 messages with at most 40,000 characters in total. "
             "The last user message starts the turn. On a new chat, preceding messages "
             "are saved as caller-supplied user context. With chat_id, saved history is used."
         ),
@@ -87,16 +119,7 @@ class ChatRequest(BaseModel):
     def check_messages(
         cls, messages: List[ClientChatMessage]
     ) -> List[ClientChatMessage]:
-        if not messages:
-            raise ValueError("messages cannot be empty")
-        for m in messages:
-            if m.role not in [MessageRole.USER, MessageRole.ASSISTANT]:
-                raise ValueError("role must be either 'user' or 'assistant'")
-            if not m.content:
-                raise ValueError("message content cannot be empty")
-            if len(m.content) > 20000:
-                raise ValueError("message content cannot exceed 20000 characters")
-        if sum(len(m.content) for m in messages) > 40000:
+        if sum(len(message.content) for message in messages) > 40_000:
             raise ValueError("total message content cannot exceed 40000 characters")
         if messages[-1].role != MessageRole.USER:
             raise ValueError("last message must be from user")
@@ -110,7 +133,7 @@ def chats(
     user: OptionalUserDep,
     chat_request: ChatRequest,
 ):
-    origin = request.headers.get("Origin") or request.headers.get("Referer")
+    origin = chat_origin(request.headers.get("Origin") or request.headers.get("Referer"))
     browser_id = request.state.browser_id
     generation = GenerationScope(
         request, user, f"chat:{chat_request.chat_id}" if chat_request.chat_id else None

@@ -159,7 +159,7 @@ def test_changed_engine_scope_is_rechecked_before_creating_chat_or_calling_model
         chat_flow.ChatEngineConfig, "load_from_db", Mock(return_value=config)
     )
     create = Mock()
-    monkeypatch.setattr(chat_flow.chat_repo, "create", create)
+    monkeypatch.setattr(chat_flow.chat_repo, "create_with_history", create)
     with pytest.raises(HTTPException) as error:
         ChatFlow(
             db_session=Mock(),

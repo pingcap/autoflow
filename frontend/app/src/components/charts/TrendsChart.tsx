@@ -8,6 +8,29 @@ import { addDays, format, isAfter } from 'date-fns';
 import { ReactNode, useMemo } from 'react';
 import { Bar, BarChart, CartesianGrid, XAxis } from 'recharts';
 
+type Dimension<T> = Exclude<string & keyof T, 'date'>;
+type SeriesConfig<T> = Record<Dimension<T>, { label: string, color: string }>;
+
+export function prepareTrendChart<T extends { date: Date }> (
+  data: TrendResponse<T>, dimensions: Dimension<T>[], config: SeriesConfig<T>,
+) {
+  // Labels can be stored origin strings. Recharts data keys and CSS keys are internal.
+  const series = dimensions.map((dimension, index) => ({
+    dimension, id: `series-${index}`, ...config[dimension],
+  }));
+  const chartConfig = Object.fromEntries(series.map(item => [item.id, { label: item.label, color: item.color }]));
+  const byDate = new Map(data.values.map(row => [String(row.date), row]));
+  const chartData = [];
+  for (let date = data.start_date; !isAfter(date, data.end_date); date = addDays(date, 1)) {
+    const row = byDate.get(String(date));
+    const values = Object.fromEntries(series.map(({ id, dimension }) => [
+      id, row && Object.prototype.hasOwnProperty.call(row, dimension) ? row[dimension] : undefined,
+    ]));
+    chartData.push({ ...values, date: format(date, 'yyyy-MM-dd') });
+  }
+  return { chartData, chartConfig, series };
+}
+
 export function TrendsChart<T extends { date: Date }> ({
   className,
   title,
@@ -20,23 +43,12 @@ export function TrendsChart<T extends { date: Date }> ({
   title: ReactNode,
   description: ReactNode,
   data: TrendResponse<T>,
-  dimensions: Exclude<string & keyof T, 'date'>[],
-  config: { [P in Exclude<string & keyof T, 'date'>]: { label: string, color: string } }
+  dimensions: Dimension<T>[],
+  config: SeriesConfig<T>
 }) {
-  const chartData = useMemo(() => {
-    const dates: any[] = [];
-
-    for (let i = data.start_date; !isAfter(i, data.end_date); i = addDays(i, 1)) {
-      dates.push(i);
-    }
-
-    const map = new Map(data.values.map(item => [String(item.date), item]));
-
-    return dates.map(date => ({
-      ...map.get(String(date)),
-      date: format(date, 'yyyy-MM-dd'),
-    }));
-  }, [data]);
+  const { chartData, chartConfig, series } = useMemo(
+    () => prepareTrendChart(data, dimensions, config), [data, dimensions, config],
+  );
 
   return (
     <Card className={cn('size-full', className)}>
@@ -47,7 +59,7 @@ export function TrendsChart<T extends { date: Date }> ({
         </CardDescription>
       </CardHeader>
       <CardContent style={{ height: 320 }}>
-        <ChartContainer className="size-full" config={{ ...config }}>
+        <ChartContainer className="size-full" config={chartConfig}>
           <BarChart
             accessibilityLayer
             data={chartData}
@@ -67,14 +79,14 @@ export function TrendsChart<T extends { date: Date }> ({
             <ChartTooltip
               cursor={false}
 
-              content={<ChartTooltipContent indicator="dot" nameKey="date" />}
+              content={<ChartTooltipContent indicator="dot" />}
             />
             <ChartLegend content={<ChartLegendContent />} />
-            {dimensions.map((dimension) => (
+            {series.map(({ id, color }) => (
               <Bar
-                key={dimension}
-                dataKey={dimension}
-                fill={config[dimension].color}
+                key={id}
+                dataKey={id}
+                fill={color}
                 stackId="value"
               />
             ))}

@@ -2,6 +2,7 @@ from uuid import UUID
 from typing import Optional
 from pydantic import BaseModel
 
+from app.api.retrieval_limits import GraphQuery, GraphResultCount, OversamplingFactor
 from app.api.admin_routes.embedding_model.models import EmbeddingModelItem
 from app.rag.llms.provider import LLMProvider
 
@@ -43,9 +44,9 @@ class ChatEngineDescriptor(BaseModel):
 
 
 class ChatEngineBasedRetrieveRequest(BaseModel):
-    query: str
+    query: GraphQuery
     chat_engine: Optional[str] = "default"
-    top_k: Optional[int] = 5
-    similarity_top_k: Optional[int] = None
-    oversampling_factor: Optional[int] = 5
+    top_k: Optional[GraphResultCount] = 5
+    similarity_top_k: Optional[GraphResultCount] = None
+    oversampling_factor: Optional[OversamplingFactor] = 5
     refine_question_with_kg: Optional[bool] = False

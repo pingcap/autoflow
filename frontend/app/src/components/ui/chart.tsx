@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils"
 
 // Format: { THEME_NAME: CSS_SELECTOR }
 const THEMES = { light: "", dark: ".dark" } as const
+const chartToken = /^[A-Za-z0-9_-]+$/
 
 export type ChartConfig = {
   [k in string]: {
@@ -44,7 +45,7 @@ const ChartContainer = React.forwardRef<
   }
 >(({ id, className, children, config, ...props }, ref) => {
   const uniqueId = React.useId()
-  const chartId = `chart-${id || uniqueId.replace(/:/g, "")}`
+  const chartId = `chart-${id && chartToken.test(id) ? id : uniqueId.replace(/[^A-Za-z0-9_-]/g, "")}`
 
   return (
     <ChartContext.Provider value={{ config }}>
@@ -68,36 +69,22 @@ const ChartContainer = React.forwardRef<
 ChartContainer.displayName = "Chart"
 
 const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
-  const colorConfig = Object.entries(config).filter(
-    ([_, config]) => config.theme || config.color
-  )
+  if (!chartToken.test(id)) return null
 
-  if (!colorConfig.length) {
-    return null
-  }
+  const rules = Object.entries(THEMES).map(([theme, prefix]) => {
+    const declarations = []
+    for (const [key, item] of Object.entries(config)) {
+      const color = item.theme?.[theme as keyof typeof THEMES] || item.color
+      // A chart color can contain CSS color functions and variables, but no
+      // rule delimiters, markup, escapes, or resource references.
+      if (chartToken.test(key) && color && /^[a-zA-Z0-9#%., /()+-]+$/.test(color) && !/url\s*\(/i.test(color)) {
+        declarations.push(`--color-${key}: ${color};`)
+      }
+    }
+    return declarations.length ? `${prefix} [data-chart="${id}"] { ${declarations.join(" ")} }` : ""
+  }).filter(Boolean)
 
-  return (
-    <style
-      dangerouslySetInnerHTML={{
-        __html: Object.entries(THEMES)
-          .map(
-            ([theme, prefix]) => `
-${prefix} [data-chart=${id}] {
-${colorConfig
-  .map(([key, itemConfig]) => {
-    const color =
-      itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ||
-      itemConfig.color
-    return color ? `  --color-${key}: ${color};` : null
-  })
-  .join("\n")}
-}
-`
-          )
-          .join("\n"),
-      }}
-    />
-  )
+  return rules.length ? <style>{rules.join("\n")}</style> : null
 }
 
 const ChartTooltip = RechartsPrimitive.Tooltip
@@ -350,9 +337,9 @@ function getPayloadConfigFromPayload(
     ] as string
   }
 
-  return configLabelKey in config
+  return Object.prototype.hasOwnProperty.call(config, configLabelKey)
     ? config[configLabelKey]
-    : config[key as keyof typeof config]
+    : Object.prototype.hasOwnProperty.call(config, key) ? config[key] : undefined
 }
 
 export {

@@ -13,6 +13,7 @@ from fastapi_pagination.ext.sqlmodel import paginate
 from app.models import Chat, User, ChatMessage, ChatUpdate, ChatFilters, ChatOrigin
 from app.auth.chat_engines import can_use_private_engines
 from app.models import ChatEngine
+from app.security.chat_origin import chat_origin
 from app.repositories.base_repo import BaseRepo
 from app.exceptions import ChatNotFound, ChatMessageNotFound
 
@@ -172,6 +173,36 @@ class ChatRepo(BaseRepo):
             raise ChatMessageNotFound(chat_message_id)
         return msg
 
+    def create_with_history(
+        self, session: Session, chat: Chat, history: list[str]
+    ) -> Chat:
+        """Persist a new chat and its caller-supplied context in one transaction."""
+        now = datetime.now(UTC)
+        try:
+            session.add(chat)
+            session.flush()
+            session.add_all(
+                [
+                    ChatMessage(
+                        chat_id=chat.id,
+                        user_id=chat.user_id,
+                        role="user",
+                        content=content,
+                        meta={"source": "client_history"},
+                        ordinal=index,
+                        created_at=now,
+                        updated_at=now,
+                        finished_at=now,
+                    )
+                    for index, content in enumerate(history, start=1)
+                ]
+            )
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        return chat
+
     def create_message(
         self,
         session: Session,
@@ -318,8 +349,11 @@ class ChatRepo(BaseRepo):
         origins = set()
 
         for row in result:
-            date_origin_counts[row.date][row.origin] = row.count
-            origins.add(row.origin)
+            # Evaluation jobs have their own internal label. Historical browser
+            # referrers may contain paths and must share the new origin's bucket.
+            origin = "evaluation" if row.origin == "evaluation" else chat_origin(row.origin)
+            date_origin_counts[row.date][origin] += row.count
+            origins.add(origin)
 
         stats = []
         for d, origin_counts in date_origin_counts.items():

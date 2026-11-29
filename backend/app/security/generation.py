@@ -9,7 +9,9 @@ from threading import Lock
 import anyio
 from fastapi import HTTPException
 from redis import Redis
-from starlette.responses import StreamingResponse, JSONResponse
+from starlette.responses import StreamingResponse
+
+from app.security.generation_body import GenerationBodyLimitMiddleware as GenerationBodyLimitMiddleware
 
 from app.security.generation_limits import (
     GenerationLimiter,
@@ -209,51 +211,3 @@ class GenerationStreamingResponse(StreamingResponse):
             # reaching this point. Do not free its slot while it still runs.
             with anyio.CancelScope(shield=True):
                 await anyio.to_thread.run_sync(self.generation_iterator.close)
-
-
-class GenerationBodyLimitMiddleware:
-    def __init__(self, app, prefix="/api/v1", max_bytes=262144):
-        self.app, self.prefix, self.max_bytes = app, prefix, max_bytes
-
-    async def __call__(self, scope, receive, send):
-        path = scope.get("path", "")
-        limited = path == self.prefix + "/chats" or (
-            path.startswith(self.prefix + "/chat-messages/")
-            and path.endswith("/recommended-questions")
-        )
-        if scope["type"] != "http" or scope.get("method") != "POST" or not limited:
-            return await self.app(scope, receive, send)
-        chunks, size = [], 0
-        try:
-            with anyio.fail_after(15):
-                while True:
-                    message = await receive()
-                    if message["type"] == "http.disconnect":
-                        return
-                    chunk = message.get("body", b"")
-                    size += len(chunk)
-                    if size > self.max_bytes:
-                        return await JSONResponse(
-                            {"detail": "Request body too large"}, 413
-                        )(scope, receive, send)
-                    chunks.append(chunk)
-                    if not message.get("more_body", False):
-                        break
-        except TimeoutError:
-            return await JSONResponse({"detail": "Request body timed out"}, 408)(
-                scope, receive, send
-            )
-        delivered = False
-
-        async def bounded_receive():
-            nonlocal delivered
-            if not delivered:
-                delivered = True
-                return {
-                    "type": "http.request",
-                    "body": b"".join(chunks),
-                    "more_body": False,
-                }
-            return await receive()
-
-        await self.app(scope, bounded_receive, send)

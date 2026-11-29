@@ -257,7 +257,7 @@ def test_denied_chat_does_not_charge_and_denied_quota_does_not_create_chat(
     monkeypatch.setattr(generation, "get_generation_limiter", lambda: service)
     monkeypatch.setattr(routes.chat_repo, "get", lambda *args: None)
     create = Mock()
-    monkeypatch.setattr(routes.chat_repo, "create", create)
+    monkeypatch.setattr(routes.chat_repo, "create_with_history", create)
     with pytest.raises(HTTPException) as denied:
         routes.chats(
             request(),
@@ -312,7 +312,7 @@ def test_guest_chat_checks_proof_before_creating_a_chat_or_loading_a_model(
         ChatEngineConfig, "load_from_db", lambda *args, **kwargs: engine
     )
     create = Mock()
-    monkeypatch.setattr(routes.chat_repo, "create", create)
+    monkeypatch.setattr(routes.chat_repo, "create_with_history", create)
     with pytest.raises(HTTPException) as denied:
         routes.chats(
             request(),

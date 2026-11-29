@@ -6,6 +6,7 @@ from sqlmodel import Session
 from app.security.audit import data_read
 from app.models import Document
 from app.api.admin_routes.models import ChatEngineBasedRetrieveRequest
+from app.api.retrieval_limits import GraphQuery, GraphResultCount, OversamplingFactor
 from app.api.deps import SessionDep, CurrentSuperuserDep
 from llama_index.core.schema import NodeWithScore
 
@@ -42,12 +43,12 @@ def get_override_engine_config(
 def legacy_retrieve_documents(
     session: SessionDep,
     user: CurrentSuperuserDep,
-    question: str,
+    question: GraphQuery,
     chat_engine: str = "default",
     # Override chat engine config.
-    top_k: Optional[int] = 5,
-    similarity_top_k: Optional[int] = None,
-    oversampling_factor: Optional[int] = 5,
+    top_k: Optional[GraphResultCount] = 5,
+    similarity_top_k: Optional[GraphResultCount] = None,
+    oversampling_factor: Optional[OversamplingFactor] = 5,
     refine_question_with_kg: Optional[bool] = True,
 ) -> List[Document]:
     try:
@@ -76,12 +77,12 @@ def legacy_retrieve_documents(
 def legacy_retrieve_chunks(
     session: SessionDep,
     user: CurrentSuperuserDep,
-    question: str,
+    question: GraphQuery,
     chat_engine: str = "default",
     # Override chat engine config.
-    top_k: Optional[int] = 5,
-    similarity_top_k: Optional[int] = None,
-    oversampling_factor: Optional[int] = 5,
+    top_k: Optional[GraphResultCount] = 5,
+    similarity_top_k: Optional[GraphResultCount] = None,
+    oversampling_factor: Optional[OversamplingFactor] = 5,
     refine_question_with_kg=False,
 ) -> List[NodeWithScore]:
     try:

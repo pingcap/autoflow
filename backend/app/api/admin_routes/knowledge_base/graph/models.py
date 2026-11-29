@@ -1,9 +1,8 @@
 from typing import Annotated, List, Optional
 from pydantic import BaseModel, Field, model_validator
 
-from app.rag.retrievers.knowledge_graph.schema import (
-    KnowledgeGraphRetrieverConfig,
-)
+from app.api.retrieval_limits import GraphDepth, GraphQuery, GraphResultCount
+from app.api.routes.retrieve.models import GraphSearchRetrieverConfig
 
 
 class SynopsisEntityCreate(BaseModel):
@@ -11,7 +10,7 @@ class SynopsisEntityCreate(BaseModel):
     description: str
     topic: str
     meta: dict
-    entities: List[int] = Field(min_length=1, max_length=100)
+    entities: List[int]
 
     @model_validator(mode="after")
     def validate_entities(self):
@@ -32,9 +31,6 @@ class RelationshipUpdate(BaseModel):
     weight: Optional[int] = None
 
 
-GraphQuery = Annotated[str, Field(min_length=1, max_length=8192)]
-GraphDepth = Annotated[int, Field(ge=0, le=3)]
-GraphResultCount = Annotated[int, Field(ge=1, le=100)]
 GraphIDs = Annotated[list[int], Field(min_length=1, max_length=100)]
 SimilarityThreshold = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
@@ -48,10 +44,6 @@ class GraphSearchRequest(BaseModel):
 
 
 # Knowledge Graph Retrieval
-
-
-class GraphSearchRetrieverConfig(KnowledgeGraphRetrieverConfig):
-    depth: GraphDepth = 2
 
 
 class KBKnowledgeGraphRetrievalConfig(BaseModel):

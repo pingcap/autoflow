@@ -109,6 +109,8 @@ The background service runs the default and evaluation queues. To open Flower fo
 
 Serve the application over HTTPS in staging and production. The login cookie defaults to `Secure` and expires after 24 hours. The backend applies the same lifetime to database sessions, including existing sessions. Users with older sessions will need to sign in again after an upgrade.
 
+Saving shared widget settings, public navigation links, logo URLs or the analytics ID requires a browser sign-in within the last ten minutes. If prompted, open the sign-in link, authenticate with the same administrator account, then return to the original tab and save the pending edit.
+
 Before starting or upgrading a production or staging deployment, provision a dedicated TiDB account with the privileges required on the application schema. Configure its username and nonempty password on the backend and workers. The deployment rejects the root account, including a cluster-prefixed root username. Local development can explicitly select `ENVIRONMENT=local` for a disposable database.
 
 To delegate routine work, set `ADMIN_ROLE_GRANTS` to a JSON object that maps existing account UUIDs to role names. The default is an empty object. A `usage_analyst` can open the dashboard and read its two usage trends. A `model_operator` can configure, test, rotate and remove LLM, embedding and reranker models. Model changes can affect availability and provider charges. Grant each role to an active, verified account that uses browser sign-in. Each account can read its UUID from `GET /api/v1/users/me`. Apply the same grants to every API replica and restart all replicas after adding or revoking a grant.

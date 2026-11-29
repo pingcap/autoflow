@@ -26,7 +26,7 @@ from app.models import (
     ChatEngine,
 )
 from app.models.recommend_question import RecommendQuestion
-from app.rag.chat.retrieve.retrieve_flow import RetrieveFlow, SourceDocument
+from app.rag.chat.retrieve.retrieve_flow import SourceDocument
 from app.rag.chat.stream_protocol import ChatEvent
 from app.rag.retrievers.knowledge_graph.schema import (
     KnowledgeGraphRetrievalResult,
@@ -188,6 +188,8 @@ def get_graph_data_from_chat_message(
 def get_chat_message_subgraph(
     db_session: Session, chat_message: DBChatMessage, user: User | None = None
 ) -> KnowledgeGraphRetrievalResult:
+    if not chat_message.graph_data:
+        raise HTTPException(status_code=404, detail="Stored graph is unavailable")
     chat_engine: ChatEngine = chat_message.chat.engine
     engine_config = ChatEngineConfig.from_engine(
         chat_engine, need_public=not can_use_private_engines(user)
@@ -200,20 +202,11 @@ def get_chat_message_subgraph(
         )
         if knowledge_graph is not None:
             return knowledge_graph
-    except Exception as e:
-        logger.error(
-            f"Failed to get subgraph from chat_message.graph_data: {e}", exc_info=True
-        )
-
-    # Try to get subgraph based on the chat message content.
-    # Notice: it use current chat engine config, not the snapshot stored in chat_message.
-    retriever = RetrieveFlow(
-        db_session=db_session,
-        engine_name=chat_engine.name,
-        engine_config=engine_config,
-    )
-    knowledge_graph, _ = retriever.search_knowledge_graph(chat_message.content)
-    return knowledge_graph
+    except Exception as error:
+        logger.warning("Stored chat graph unavailable (%s)", type(error).__name__)
+    # This is a read endpoint, including for public viewers. Reconstructing a
+    # missing graph would call paid models outside generation admission.
+    raise HTTPException(status_code=404, detail="Stored graph is unavailable")
 
 
 def check_rag_required_config(session: Session) -> RequiredConfigStatus:

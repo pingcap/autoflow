@@ -14,7 +14,12 @@ from fastapi_pagination import Params, Page
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 
 from app.auth.chat_access import can_continue_chat
-from app.api.deps import SessionDep, OptionalUserDep, CurrentUserDep
+from app.api.deps import (
+    SessionDep,
+    OptionalUserDep,
+    CurrentUserDep,
+    CurrentSuperuserDep,
+)
 from app.rag.chat.source_visibility import (
     chat_sources_visible,
     message_for_reader,
@@ -195,7 +200,7 @@ def get_chat_subgraph(
     request: Request,
     response: Response,
     session: SessionDep,
-    user: OptionalUserDep,
+    user: CurrentSuperuserDep,
     chat_message_id: int,
 ):
     response.headers["Cache-Control"] = "private, no-store"
@@ -205,6 +210,11 @@ def get_chat_subgraph(
         if not user_can_view_chat(chat_message.chat, user, request.state.browser_id):
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
+            )
+
+        if not chat_sources_visible(chat_message.chat):
+            raise HTTPException(
+                status_code=HTTPStatus.NOT_FOUND, detail="Stored graph is unavailable"
             )
 
         result = get_chat_message_subgraph(session, chat_message, user)

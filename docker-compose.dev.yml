@@ -50,7 +50,7 @@ services:
       args:
         BUILDKIT_INLINE_CACHE: 1
     ports:
-      - "5002:5001"
+      - "127.0.0.1:5002:5001"
     environment:
       - PRE_LOAD_DEFAULT_EMBEDDING_MODEL=true
       - PRE_LOAD_DEFAULT_RERANKER_MODEL=false

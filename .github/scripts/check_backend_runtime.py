@@ -13,6 +13,13 @@ def docker(*args, **kwargs):
     return subprocess.run(["docker", *args], check=True, **kwargs)
 
 
+def worker_ready(log, worker):
+    return log.is_file() and any(
+        worker in line and line.rstrip().endswith(" ready.")
+        for line in log.read_text(errors="replace").splitlines()
+    )
+
+
 def check(api, worker):
     environment = {
         **os.environ,
@@ -90,24 +97,28 @@ def check_inside(component):
             finally:
                 browser.close()
         log = Path(tempfile.gettempdir()) / "autoflow-worker-check.log"
+        evaluation_log = Path.home() / "evaluation_worker.log"
         with log.open("w") as output, subprocess.Popen(
             ["/usr/bin/supervisord", "-c", "/etc/supervisor/supervisord.conf"],
-            stdout=output, stderr=subprocess.STDOUT,
+            stdout=output, stderr=subprocess.STDOUT, umask=0o077,
         ) as supervisor:
             try:
                 for _ in range(300):
                     if supervisor.poll() is not None:
                         raise RuntimeError("Supervisor exited")
                     children = psutil.Process(supervisor.pid).children()
-                    lines = log.read_text(errors="replace").splitlines()
-                    ready = {role for role in ("worker-default@", "worker-evaluation@")
-                             if any(role in line and line.rstrip().endswith(" ready.") for line in lines)}
-                    if len(ready) == 2 and Path("/home/autoflow/supervisord.pid").is_file():
+                    default_ready = worker_ready(log, "worker-default@")
+                    evaluation_ready = worker_ready(evaluation_log, "worker-evaluation@")
+                    if default_ready and evaluation_ready and (Path.home() / "supervisord.pid").is_file():
+                        assert evaluation_log.stat().st_mode & 0o777 == 0o600
+                        assert not worker_ready(log, "worker-evaluation@")
                         assert all(child.uids().effective == 10001 for child in children)
                         break
                     time.sleep(0.25)
                 else:
-                    raise RuntimeError("Worker queues did not become ready:\n" + "\n".join(lines[-35:]))
+                    raise RuntimeError(
+                        f"Worker readiness timed out (default={default_ready}, evaluation={evaluation_ready})"
+                    )
             finally:
                 supervisor.terminate()
                 supervisor.wait(timeout=30)

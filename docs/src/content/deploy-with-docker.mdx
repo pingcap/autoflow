@@ -53,6 +53,8 @@ Generate a separate `REDIS_PASSWORD` with `openssl rand -hex 32` and save it in 
     docker compose run --rm backend python bootstrap.py --email admin@example.com
     ```
 
+    New and replacement account passwords must contain 16 to 1024 characters, including at least one non-whitespace character. Spaces and Unicode passphrases are supported. Existing accounts apply this rule at their next password change.
+
     To reset an existing administrator password, run `docker compose run --rm backend python bootstrap.py -r`.
     For automation, pass a password from your secret store on standard input:
 

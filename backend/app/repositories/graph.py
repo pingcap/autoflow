@@ -42,9 +42,12 @@ class GraphRepo:
         )
         session.exec(stmt)
 
-    def delete_data_source_relationships(self, session: Session, datasource_id: int):
+    def delete_data_source_relationships(
+        self, session: Session, kb_id: int, datasource_id: int
+    ):
         doc_ids_subquery = select(Document.id).where(
-            Document.data_source_id == datasource_id
+            Document.knowledge_base_id == kb_id,
+            Document.data_source_id == datasource_id,
         )
         chunk_ids_subquery = select(self.chunk_model.id).where(
             self.chunk_model.document_id.in_(doc_ids_subquery)

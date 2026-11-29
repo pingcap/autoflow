@@ -70,6 +70,10 @@ dependencies = [
 ]
 
 
+[tool.uv]
+# PyArrow 26 requires NumPy 2 at import time. The backend lock uses NumPy 1.26.
+constraint-dependencies = ["pyarrow<26"]
+
 [dependency-groups]
 dev = [
     "pre-commit>=4.2.0",

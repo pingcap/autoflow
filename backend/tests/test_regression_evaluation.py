@@ -1,10 +1,75 @@
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from pydantic import SecretStr
 
 from app.evaluation import evals
+
+
+@pytest.fixture
+def offline_scores(monkeypatch):
+    async def factual_score(self, sample, callbacks):
+        return 0.75
+
+    async def similarity_score(self, sample, callbacks):
+        return 0.5
+
+    monkeypatch.setenv("RAGAS_DO_NOT_TRACK", "true")
+    monkeypatch.setattr(evals.FactualCorrectness, "_single_turn_ascore", factual_score)
+    monkeypatch.setattr(
+        evals.SemanticSimilarity, "_single_turn_ascore", similarity_score
+    )
+
+
+@pytest.mark.asyncio
+async def test_worker_persists_scores_from_the_ragas_executor(
+    monkeypatch, offline_scores
+):
+    from app.tasks import evaluate as worker
+
+    monkeypatch.setattr(worker.settings, "EVALUATION_OPENAI_API_KEY", "test-only")
+    session = MagicMock()
+    monkeypatch.setattr(worker, "Session", session)
+    item = SimpleNamespace(
+        id=1, query="Question", reference="Answer", response="Answer"
+    )
+
+    worker.evaluate_task(item)
+
+    assert item.status == worker.EvaluationStatus.DONE
+    assert item.factual_correctness == 0.75
+    assert item.semantic_similarity == 0.5
+    transaction = session.return_value.__enter__.return_value
+    transaction.merge.assert_called_once_with(item)
+    transaction.commit.assert_called_once_with()
+
+
+def test_csv_evaluation_keeps_metric_and_input_columns(
+    tmp_path, monkeypatch, offline_scores
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    source = tmp_path / "questions.csv"
+    source.write_text("query,reference,topic\nQuestion,Answer,documentation\n")
+    runner = evals.Evaluation.__new__(evals.Evaluation)
+    runner.run_name = "fixture"
+    monkeypatch.setattr(
+        runner, "_generate_answer_by_tidb_ai", lambda _: ("Answer", None)
+    )
+
+    runner.runeval_dataset(str(source))
+
+    result = evals.pd.read_csv(tmp_path / "results_fixture.csv")
+    assert result[["factual_correctness", "semantic_similarity", "topic"]].to_dict(
+        "records"
+    ) == [
+        {
+            "factual_correctness": 0.75,
+            "semantic_similarity": 0.5,
+            "topic": "documentation",
+        }
+    ]
 
 
 @pytest.mark.parametrize("provider", ["openai", "gemini"])

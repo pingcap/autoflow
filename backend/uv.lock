@@ -10,6 +10,9 @@ resolution-markers = [
     "python_full_version < '3.11'",
 ]
 
+[manifest]
+constraints = [{ name = "pyarrow", specifier = "<26" }]
+
 [[package]]
 name = "aiohappyeyeballs"
 version = "2.6.1"

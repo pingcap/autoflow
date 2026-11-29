@@ -15,7 +15,7 @@ from app.models.base import UpdatableBaseModel
 
 class BaseApiKey(UpdatableBaseModel):
     description: str = Field(max_length=100)
-    api_key_display: str = Field(max_length=100)
+    api_key_display: str = Field(max_length=100, index=True)
     is_active: bool = True
     expires_at: Optional[datetime] = Field(default=None, sa_type=DateTime)
     scopes: Optional[list[str]] = Field(

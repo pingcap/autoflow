@@ -27,7 +27,7 @@ def migrate(database, direction, revision):
     )
 
 
-@pytest.mark.parametrize("database", ["04947f9684ab"], indirect=True)
+@pytest.mark.parametrize("database", ["04947f9684ab", "14daa70dce43"], indirect=True)
 def test_populated_production_revision_upgrade_and_safe_schema_rollback(database):
     metadata = MetaData()
     tables = {

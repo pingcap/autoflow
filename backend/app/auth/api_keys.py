@@ -28,6 +28,11 @@ def generate_api_key(length=50):
 
 API_KEY_HEADER = "Authorization"
 BEARER_PREFIX = "Bearer "
+ISSUED_KEY = re.compile(r"ta-[A-Za-z0-9]{50}", re.ASCII)
+
+
+def display_api_key(api_key: str) -> str:
+    return api_key[:7] + "...." + api_key[-3:]
 
 
 def get_api_key_from_request(request: Request) -> str | None:
@@ -60,7 +65,7 @@ class ApiKeyManager:
         hashed_api_key = hash_api_key(api_key)
         api_key_obj = ApiKey(
             hashed_secret=hashed_api_key,
-            api_key_display=api_key[:7] + "...." + api_key[-3:],
+            api_key_display=display_api_key(api_key),
             user_id=user.id,
             auth_version=user.auth_version,
             description=description,
@@ -81,7 +86,7 @@ class ApiKeyManager:
         hashed_api_key = hash_api_key(api_key)
         api_key_obj = ApiKey(
             hashed_secret=hashed_api_key,
-            api_key_display=api_key[:7] + "...." + api_key[-3:],
+            api_key_display=display_api_key(api_key),
             user_id=user.id,
             auth_version=user.auth_version,
             description=description,
@@ -96,7 +101,7 @@ class ApiKeyManager:
         return api_key_obj, api_key
 
     async def _authenticate(self, session: AsyncSession, api_key: str | None):
-        if not api_key or not re.fullmatch(r"ta-[A-Za-z0-9]{50}", api_key):
+        if not api_key or not ISSUED_KEY.fullmatch(api_key):
             return None
         hashed_api_key = hash_api_key(api_key)
         results = await session.exec(

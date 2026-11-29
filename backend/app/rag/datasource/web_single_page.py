@@ -1,10 +1,11 @@
 from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Generator
 
+from app.core.config import settings
 from app.models import Document
 from app.rag.datasource.base import BaseDataSource
 from app.rag.datasource.web_base import load_web_documents
-from app.security.crawl_http import MAX_URLS, checked_url
+from app.security.crawl_http import MAX_URLS, checked_source_url
 
 
 class WebSinglePageConfig(BaseModel):
@@ -20,11 +21,10 @@ class WebSinglePageConfig(BaseModel):
     @field_validator("urls")
     @classmethod
     def validate_urls(cls, values):
-        for value in values:
-            if len(value) > 512:
-                raise ValueError("Document URL is too long")
-            checked_url(value)
-        return values
+        return [
+            checked_source_url(value, settings.CRAWLER_ALLOWED_PRIVATE_ORIGINS)
+            for value in values
+        ]
 
 
 class WebSinglePageDataSource(BaseDataSource):
@@ -33,5 +33,8 @@ class WebSinglePageDataSource(BaseDataSource):
 
     def load_documents(self) -> Generator[Document, None, None]:
         yield from load_web_documents(
-            self.knowledge_base_id, self.data_source_id, self.config["urls"]
+            self.knowledge_base_id,
+            self.data_source_id,
+            self.config["urls"],
+            settings.CRAWLER_ALLOWED_PRIVATE_ORIGINS,
         )

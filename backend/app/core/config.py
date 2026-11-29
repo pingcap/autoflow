@@ -127,10 +127,12 @@ class Settings(BaseSettings):
                 or parsed.fragment
                 or "*" in value
                 or "\\" in value
+                or any(ord(char) < 33 for char in value)
             ):
                 raise ValueError(
                     "Provider origins must be exact HTTP(S) origins without paths or credentials"
                 )
+            _ = parsed.port
         return values
 
     PROJECT_NAME: str = "TiDB.AI"

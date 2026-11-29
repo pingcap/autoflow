@@ -9,13 +9,20 @@ import tempfile
 
 import psutil
 
-from app.security.crawl_http import CrawlRejected, checked_url
+from app.security.crawl_http import CrawlRejected, private_source_origins
 
 
 def browser_cache_path():
     configured = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
-    if configured:
+    if configured == "0":
         return configured
+    if configured:
+        return str(Path(configured).resolve())
+    if sys.platform == "win32":
+        return str(
+            Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
+            / "ms-playwright"
+        )
     if sys.platform == "darwin":
         return str(Path.home() / "Library/Caches/ms-playwright")
     return str(
@@ -43,9 +50,9 @@ def terminate_crawl(process):
 
 
 def crawl(url: str, kind="page", private_origins=(), timeout=45):
-    checked_url(url)
+    permitted = private_source_origins(url, private_origins)
     payload = json.dumps(
-        {"kind": kind, "url": url, "private_origins": list(private_origins)}
+        {"kind": kind, "url": url, "private_origins": permitted}
     ).encode()
     if len(payload) >= 16384:
         raise CrawlRejected("Crawl configuration is too large")

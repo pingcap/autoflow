@@ -85,8 +85,11 @@ def render_page(url, private_origins=()):
                     }:
                         route.abort()
                         return
+                    # Fulfilling a route keeps the URL seen by the browser. Only
+                    # the initial document can safely follow a cross-origin move,
+                    # because page.goto below uses its resolved URL.
                     response = cached.pop(request.url, None) or fetcher.fetch(
-                        request.url
+                        request.url, keep_origin=True
                     )
                     if (
                         request.is_navigation_request()

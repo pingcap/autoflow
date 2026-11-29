@@ -106,6 +106,12 @@ def test_usual_response_encodings_share_the_same_output_budget(encoding, monkeyp
         http.read_body(response, headers)
 
 
+def test_mislabeled_document_is_reported_as_a_failed_import():
+    response = SimpleNamespace(iter_stream=lambda: iter([b"Plain fixture text"]))
+    with pytest.raises(CrawlRejected, match="Invalid compressed document"):
+        CrawlHTTP().read_body(response, {"content-encoding": "gzip"})
+
+
 def test_worker_receives_only_its_rendering_environment(monkeypatch):
     from app.security import crawler
 

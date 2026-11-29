@@ -213,7 +213,10 @@ class CrawlHTTP:
             if wire_size > MAX_RESPONSE_BYTES or self.received > MAX_PAGE_BYTES:
                 raise CrawlRejected("Crawler response budget exceeded")
             room = min(MAX_RESPONSE_BYTES - len(content), MAX_PAGE_BYTES - self.decoded)
-            data = decoder.decompress(chunk, room + 1) if decoder else chunk
+            try:
+                data = decoder.decompress(chunk, room + 1) if decoder else chunk
+            except zlib.error:
+                raise CrawlRejected("Invalid compressed document") from None
             if len(data) > room or (
                 decoder and (decoder.unconsumed_tail or decoder.unused_data)
             ):

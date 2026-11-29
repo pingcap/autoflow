@@ -60,7 +60,9 @@ def get_database_strategy(
         get_user_session_db
     ),
 ) -> DatabaseStrategy:
-    return DatabaseStrategy(user_session_db, lifetime_seconds=3600 * 24 * 90)
+    return DatabaseStrategy(
+        user_session_db, lifetime_seconds=settings.SESSION_COOKIE_MAX_AGE
+    )
 
 
 auth_backend = AuthenticationBackend(

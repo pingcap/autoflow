@@ -5,9 +5,12 @@ from urllib.parse import quote
 from pydantic import (
     AnyUrl,
     BeforeValidator,
+    Field,
     HttpUrl,
     MySQLDsn,
     SecretStr,
+    ValidationInfo,
+    field_validator,
     computed_field,
     model_validator,
 )
@@ -42,9 +45,17 @@ class Settings(BaseSettings):
     SQLALCHEMY_LOG_LEVEL: str = "WARNING"
 
     SESSION_COOKIE_NAME: str = "session"
-    # 90 days
-    SESSION_COOKIE_MAX_AGE: int = 3600 * 24 * 90
-    SESSION_COOKIE_SECURE: bool = False
+    SESSION_COOKIE_MAX_AGE: int = Field(default=3600 * 24, ge=60, le=3600 * 24 * 90)
+    SESSION_COOKIE_SECURE: bool = True
+
+    @field_validator("SESSION_COOKIE_SECURE")
+    @classmethod
+    def _validate_session_cookie_secure(
+        cls, secure: bool, info: ValidationInfo
+    ) -> bool:
+        if not secure and info.data.get("ENVIRONMENT") != Environment.LOCAL:
+            raise ValueError("Secure cookies are required outside local development.")
+        return secure
 
     BROWSER_ID_COOKIE_NAME: str = "bid"
     BROWSER_ID_COOKIE_MAX_AGE: int = 3600 * 24 * 365 * 2

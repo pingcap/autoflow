@@ -9,6 +9,7 @@ import { formFieldLayout } from '@/components/form/field-layout';
 import { CodeInput } from '@/components/form/widgets/CodeInput';
 import { useLLMProviders } from '@/components/llm/hooks';
 import { fieldAccessor, GeneralSettingsField, type GeneralSettingsFieldAccessor, GeneralSettingsForm } from '@/components/settings-form';
+import { dictionaryCredentialAccessor, dictionaryCredentialSchema } from '@/components/settings-form/dictionary-credentials';
 import type { KeyOfType } from '@/lib/typing-utils';
 import { zodJsonText } from '@/lib/zod';
 import { format } from 'date-fns';
@@ -72,7 +73,7 @@ export function UpdateLlmForm ({ llm }: { llm: LLM }) {
                 </field.Basic>
               </GeneralSettingsField>
             ) : (
-              <GeneralSettingsField accessor={dictCredentialAccessor} schema={dictCredentialSchema}>
+              <GeneralSettingsField accessor={dictionaryCredentialAccessor} schema={dictionaryCredentialSchema} resetAfterSave>
                 <field.Basic label="Credentials" name="value" description={provider?.credentials_description}>
                   <CodeInput language="json" placeholder={JSON.stringify(provider.default_credentials, undefined, 2)} />
                 </field.Basic>
@@ -157,19 +158,5 @@ const createdAtAccessor = getDatetimeAccessor('created_at');
 const updatedAtAccessor = getDatetimeAccessor('updated_at');
 
 const stringCredentialSchema = z.string().optional();
-const dictCredentialSchema = zodJsonText();
 
 const stringCredentialAccessor = fieldAccessor<UpdateLLM, 'credentials'>('credentials', '');
-const dictCredentialAccessor: GeneralSettingsFieldAccessor<UpdateLLM, string> = {
-  path: ['credentials'],
-  get (data) {
-    return JSON.stringify(data.config, undefined, 2);
-  },
-  set (data, value) {
-    return {
-      ...data,
-      // TODO: This is already converted to object by zodJsonText().
-      config: value,
-    };
-  },
-};

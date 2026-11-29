@@ -28,11 +28,12 @@ export function fieldAccessor<Data, Key extends keyof Data> (key: Key, defaultVa
 }
 
 export function GeneralSettingsField<Data, FieldData> ({
-  accessor, schema, children, readonly: fieldReadonly = false,
+  accessor, schema, children, readonly: fieldReadonly = false, resetAfterSave = false,
 }: {
   accessor: GeneralSettingsFieldAccessor<Data, FieldData>,
   schema: z.ZodType<FieldData, any>,
   readonly?: boolean,
+  resetAfterSave?: boolean,
   children: ReactNode,
 }) {
   const { data, disabled, readonly, onUpdateField } = useGeneralSettingsFormContext<Data>();
@@ -52,7 +53,7 @@ export function GeneralSettingsField<Data, FieldData> ({
       try {
         await onUpdateField(schema.parse(value), accessor);
         formApi.reset({
-          value,
+          value: resetAfterSave ? accessor.get(data) : value,
         });
       } catch (e) {
         formApi.setErrorMap({

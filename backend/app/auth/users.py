@@ -5,13 +5,13 @@ from http import HTTPStatus
 from typing import Optional
 
 from fastapi import Depends, Request, HTTPException
+from fastapi.security import OAuth2PasswordRequestForm
 from fastapi_users import BaseUserManager, FastAPIUsers, UUIDIDMixin
 from fastapi_users.authentication import (
     AuthenticationBackend,
     CookieTransport,
 )
 from app.auth.session_strategy import VersionedDatabaseStrategy
-from fastapi_users_db_sqlmodel import SQLModelUserDatabaseAsync
 from fastapi_users_db_sqlmodel.access_token import SQLModelAccessTokenDatabaseAsync
 from fastapi_users.exceptions import UserAlreadyExists, UserNotExists
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -19,7 +19,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core.config import settings
 from app.core.db import get_db_async_session
 from app.models import User, UserSession
-from app.auth.db import get_user_db, get_user_session_db
+from app.auth.db import RevokingUserDatabase, get_user_db, get_user_session_db
 from app.auth.api_keys import api_key_manager
 from app.auth.schemas import UserCreate, UserUpdate
 from app.security.audit import bind_actor, security_event, token_authentication_flow
@@ -28,8 +28,26 @@ logger = logging.getLogger(__name__)
 
 
 class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
+    user_db: RevokingUserDatabase
     reset_password_token_secret = settings.SECRET_KEY
     verification_token_secret = settings.SECRET_KEY
+
+    async def authenticate(self, credentials: OAuth2PasswordRequestForm) -> User | None:
+        try:
+            user = await self.get_by_email(credentials.username)
+        except UserNotExists:
+            self.password_helper.hash(credentials.password)
+            return None
+
+        verified, replacement = self.password_helper.verify_and_update(
+            credentials.password, user.hashed_password
+        )
+        if not verified:
+            return None
+        if replacement is not None:
+            if not await self.user_db.upgrade_verified_password_hash(user, replacement):
+                return None
+        return user
 
     async def on_after_login(self, user, request=None, response=None):
         bind_actor(user, request)
@@ -57,7 +75,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         logger.info("Email verification requested", extra={"user_id": str(user.id)})
 
 
-async def get_user_manager(user_db: SQLModelUserDatabaseAsync = Depends(get_user_db)):
+async def get_user_manager(user_db: RevokingUserDatabase = Depends(get_user_db)):
     yield UserManager(user_db)
 
 

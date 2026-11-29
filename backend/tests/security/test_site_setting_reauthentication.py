@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlmodel import SQLModel, Session, create_engine, select, update
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from tests.redis_fixtures import redis_server as redis_server
+
 from app.api.main import api_router
 from app.core.config import settings
 from app.core.db import get_db_async_session, get_db_session

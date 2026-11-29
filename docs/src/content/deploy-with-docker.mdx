@@ -109,6 +109,8 @@ The background service runs the default and evaluation queues. To open Flower fo
 
 Serve the application over HTTPS in staging and production. The login cookie defaults to `Secure` and expires after 24 hours. The backend applies the same lifetime to database sessions, including existing sessions. Users with older sessions will need to sign in again after an upgrade.
 
+New and replacement account passwords must contain 16 to 1024 characters, including at least one non-whitespace character. Spaces and Unicode passphrases are supported. Existing accounts apply this rule at their next password change.
+
 Password sign-in shares the Redis connection and trusted-proxy configuration used by the generation quota. Every API replica must use the same quota namespace and signing secret. Each account can make ten login attempts per minute and each source address sixty. Successful attempts count. A limited request returns HTTP 429 with a retry time and does not extend the window. If Redis is unavailable, sign-in returns HTTP 503. Existing sessions and logout remain available.
 
 Saving shared widget settings, public navigation links, logo URLs or the analytics ID requires a browser sign-in within the last ten minutes. If prompted, open the sign-in link, authenticate with the same administrator account, then return to the original tab and save the pending edit.

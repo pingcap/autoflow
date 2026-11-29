@@ -13,7 +13,11 @@ from fastapi_users.authentication import (
 )
 from app.auth.session_strategy import VersionedDatabaseStrategy
 from fastapi_users_db_sqlmodel.access_token import SQLModelAccessTokenDatabaseAsync
-from fastapi_users.exceptions import UserAlreadyExists, UserNotExists
+from fastapi_users.exceptions import (
+    InvalidPasswordException,
+    UserAlreadyExists,
+    UserNotExists,
+)
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import AdminRole, settings
@@ -21,6 +25,7 @@ from app.core.db import get_db_async_session
 from app.models import User, UserSession
 from app.auth.db import RevokingUserDatabase, get_user_db, get_user_session_db
 from app.auth.api_keys import api_key_manager
+from app.auth.passwords import PASSWORD_REQUIREMENT, valid_new_password
 from app.auth.schemas import UserCreate, UserUpdate
 from app.security.audit import (
     audit_context,
@@ -65,6 +70,10 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
     async def verify(self, token, request=None):
         with token_authentication_flow("verification"):
             return await super().verify(token, request)
+
+    async def validate_password(self, password: str, user: UserCreate | User) -> None:
+        if not valid_new_password(password):
+            raise InvalidPasswordException(reason=PASSWORD_REQUIREMENT)
 
     async def on_after_register(self, user: User, request: Optional[Request] = None):
         logger.info("User registered", extra={"user_id": str(user.id)})

@@ -6,6 +6,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from colorama import Fore, Style
 import click
 
+from app.auth.passwords import PASSWORD_REQUIREMENT, valid_new_password
 from app.core.db import get_db_async_session_context
 from app.models import User, ChatEngine
 
@@ -15,10 +16,12 @@ def require_password(value: str | None) -> str:
         value = click.prompt(
             "Administrator password", hide_input=True, confirmation_prompt=True
         )
-    if not value or not 16 <= len(value) <= 1024:
+    if value is None:
         raise click.ClickException(
             "Supply a 16–1024 character password using --password-file, --password-stdin or an interactive terminal"
         )
+    if not valid_new_password(value):
+        raise click.ClickException(PASSWORD_REQUIREMENT)
     return value
 
 

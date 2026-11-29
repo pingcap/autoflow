@@ -6,6 +6,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from redis.exceptions import ConnectionError as RedisConnectionError
 
+from tests.redis_fixtures import redis_server as redis_server
+
 from app.api.main import api_router
 from app.auth.users import get_user_manager
 from app.core.config import settings

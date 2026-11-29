@@ -4,6 +4,8 @@ from uuid import uuid4
 
 import pytest
 from redis import Redis
+from tests.redis_fixtures import redis_server as redis_server
+
 from app.security.generation_limits import (
     GenerationLimiter,
     GenerationLimits,

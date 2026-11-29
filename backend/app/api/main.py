@@ -54,7 +54,13 @@ from app.api.routes.retrieve import (
     routes as retrieve_routes,
 )
 
-from app.auth.users import auth_backend, fastapi_users, current_superuser
+from app.auth.users import (
+    auth_backend,
+    fastapi_users,
+    current_superuser,
+    model_operator,
+    usage_analyst,
+)
 
 api_router = APIRouter()
 admin_router = APIRouter(dependencies=[Depends(current_superuser)])
@@ -84,14 +90,24 @@ admin_router.include_router(
     admin_kb_document_router, tags=["admin/knowledge_base/document"]
 )
 admin_router.include_router(admin_kb_chunk_router, tags=["admin/knowledge_base/chunk"])
-admin_router.include_router(admin_llm_router, tags=["admin/llm"])
-admin_router.include_router(
-    admin_embedding_model_router, tags=["admin/embedding_model"]
+api_router.include_router(
+    admin_llm_router, tags=["admin/llm"], dependencies=[Depends(model_operator)]
 )
-admin_router.include_router(admin_reranker_model_router, tags=["admin/reranker_model"])
+api_router.include_router(
+    admin_embedding_model_router,
+    tags=["admin/embedding_model"],
+    dependencies=[Depends(model_operator)],
+)
+api_router.include_router(
+    admin_reranker_model_router,
+    tags=["admin/reranker_model"],
+    dependencies=[Depends(model_operator)],
+)
 admin_router.include_router(admin_langfuse.router, tags=["admin/langfuse"])
 admin_router.include_router(admin_legacy_retrieve.router, tags=["admin/retrieve_old"])
-admin_router.include_router(admin_stats.router, tags=["admin/stats"])
+api_router.include_router(
+    admin_stats.router, tags=["admin/stats"], dependencies=[Depends(usage_analyst)]
+)
 admin_router.include_router(admin_semantic_cache.router, tags=["admin/semantic_cache"])
 admin_router.include_router(
     admin_evaluation_task.router, tags=["admin/evaluation/task"]

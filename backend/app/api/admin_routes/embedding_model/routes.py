@@ -11,7 +11,7 @@ from app.api.admin_routes.embedding_model.models import (
     EmbeddingModelTestResult,
     EmbeddingModelCreate,
 )
-from app.api.deps import CurrentSuperuserDep, SessionDep
+from app.api.deps import ModelOperatorDep, SessionDep
 from app.repositories.embedding_model import embedding_model_repo
 from app.rag.embeddings.provider import (
     EmbeddingProviderOption,
@@ -25,21 +25,21 @@ router = APIRouter()
 
 @router.get("/admin/embedding-models/providers/options")
 def list_embedding_model_provider_options(
-    user: CurrentSuperuserDep,
+    user: ModelOperatorDep,
 ) -> List[EmbeddingProviderOption]:
     return embedding_provider_options
 
 
 @router.get("/admin/embedding-models")
 def list_embedding_models(
-    db_session: SessionDep, user: CurrentSuperuserDep, params: Params = Depends()
+    db_session: SessionDep, user: ModelOperatorDep, params: Params = Depends()
 ) -> Page[EmbeddingModelItem]:
     return embedding_model_repo.paginate(db_session, params)
 
 
 @router.post("/admin/embedding-models/test")
 def test_embedding_model(
-    user: CurrentSuperuserDep,
+    user: ModelOperatorDep,
     create: EmbeddingModelCreate,
 ) -> EmbeddingModelTestResult:
     try:
@@ -71,7 +71,7 @@ def test_embedding_model(
 @router.post("/admin/embedding-models")
 def create_embedding_model(
     db_session: SessionDep,
-    user: CurrentSuperuserDep,
+    user: ModelOperatorDep,
     create: EmbeddingModelCreate,
 ) -> EmbeddingModelDetail:
     return embedding_model_repo.create(db_session, create)
@@ -79,7 +79,7 @@ def create_embedding_model(
 
 @router.get("/admin/embedding-models/{model_id}")
 def get_embedding_model_detail(
-    db_session: SessionDep, user: CurrentSuperuserDep, model_id: int
+    db_session: SessionDep, user: ModelOperatorDep, model_id: int
 ) -> EmbeddingModelDetail:
     return embedding_model_repo.must_get(db_session, model_id)
 
@@ -87,7 +87,7 @@ def get_embedding_model_detail(
 @router.put("/admin/embedding-models/{model_id}")
 def update_embedding_model(
     db_session: SessionDep,
-    user: CurrentSuperuserDep,
+    user: ModelOperatorDep,
     model_id: int,
     update: EmbeddingModelUpdate,
 ) -> EmbeddingModelDetail:
@@ -97,7 +97,7 @@ def update_embedding_model(
 
 @router.delete("/admin/embedding-models/{model_id}")
 def delete_embedding_model(
-    db_session: SessionDep, user: CurrentSuperuserDep, model_id: int
+    db_session: SessionDep, user: ModelOperatorDep, model_id: int
 ) -> None:
     embedding_model = embedding_model_repo.must_get(db_session, model_id)
     embedding_model_repo.delete(db_session, embedding_model)
@@ -105,7 +105,7 @@ def delete_embedding_model(
 
 @router.put("/admin/embedding-models/{model_id}/set_default")
 def set_default_embedding_model(
-    db_session: SessionDep, user: CurrentSuperuserDep, model_id: int
+    db_session: SessionDep, user: ModelOperatorDep, model_id: int
 ) -> EmbeddingModelDetail:
     embed_model = embedding_model_repo.must_get(db_session, model_id)
     return embedding_model_repo.set_default(db_session, embed_model)

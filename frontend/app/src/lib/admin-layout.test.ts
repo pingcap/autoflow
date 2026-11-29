@@ -27,3 +27,19 @@ test('the administration layout renders for a superuser', async () => {
   getMe.mockResolvedValue({ ...member, is_superuser: true });
   await expect(AdminLayout({ children: 'Settings' })).resolves.toHaveProperty('props.children', 'Settings');
 });
+
+const { default: ModelLayout } = await import('../app/(main)/(model-admin)/layout');
+const { default: UsageLayout } = await import('../app/(main)/(usage-admin)/layout');
+
+test('a model operator can open model settings and has no access to owner pages or usage statistics', async () => {
+  getMe.mockResolvedValue({ ...member, admin_roles: ['model_operator'] });
+  await expect(ModelLayout({ children: 'Models' })).resolves.toHaveProperty('props.children', 'Models');
+  await expect(UsageLayout({ children: 'Usage' })).rejects.toMatchObject({ digest: 'NEXT_HTTP_ERROR_FALLBACK;404' });
+  await expect(AdminLayout({ children: 'Settings' })).rejects.toMatchObject({ digest: 'NEXT_HTTP_ERROR_FALLBACK;404' });
+});
+
+test('a usage analyst can open the dashboard while model configuration stays restricted', async () => {
+  getMe.mockResolvedValue({ ...member, admin_roles: ['usage_analyst'] });
+  await expect(UsageLayout({ children: 'Usage' })).resolves.toHaveProperty('props.children', 'Usage');
+  await expect(ModelLayout({ children: 'Models' })).rejects.toMatchObject({ digest: 'NEXT_HTTP_ERROR_FALLBACK;404' });
+});

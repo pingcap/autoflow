@@ -111,6 +111,14 @@ Serve the application over HTTPS in staging and production. The login cookie def
 
 Before starting or upgrading a production or staging deployment, provision a dedicated TiDB account with the privileges required on the application schema. Configure its username and nonempty password on the backend and workers. The deployment rejects the root account, including a cluster-prefixed root username. Local development can explicitly select `ENVIRONMENT=local` for a disposable database.
 
+To delegate routine work, set `ADMIN_ROLE_GRANTS` to a JSON object that maps existing account UUIDs to role names. The default is an empty object. A `usage_analyst` can open the dashboard and read its two usage trends. A `model_operator` can configure, test, rotate and remove LLM, embedding and reranker models. Model changes can affect availability and provider charges. Grant each role to an active, verified account that uses browser sign-in. Each account can read its UUID from `GET /api/v1/users/me`. Apply the same grants to every API replica and restart all replicas after adding or revoking a grant.
+
+```dotenv
+ADMIN_ROLE_GRANTS='{"00000000-0000-4000-8000-000000000001":["usage_analyst"]}'
+```
+
+The example UUID represents a fixture. Existing superusers retain access to all administration. Use an ordinary account for a delegated role so the account receives only the listed capabilities.
+
 The backend defaults to the production environment. Swagger UI, ReDoc and the OpenAPI schema are disabled by default. Set `ENABLE_API_DOCS=true` in the backend environment and restart the service to publish them to everyone with network access to the backend.
 
 Set `SESSION_COOKIE_MAX_AGE` in seconds to choose a lifetime between one minute and 90 days. A local HTTP development instance can use `ENVIRONMENT=local` and `SESSION_COOKIE_SECURE=false` in its backend environment.

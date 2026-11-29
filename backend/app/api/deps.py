@@ -9,6 +9,8 @@ from app.auth.users import (
     current_user,
     current_superuser,
     optional_current_user,
+    model_operator,
+    usage_analyst,
 )
 
 
@@ -21,3 +23,6 @@ OptionalUserDep = Annotated[User | None, Depends(optional_current_user)]
 # Dependencies for current user and superuser, it will return 401 if user is not authenticated
 CurrentUserDep = Annotated[User, Depends(current_user)]
 CurrentSuperuserDep = Annotated[User, Depends(current_superuser)]
+
+ModelOperatorDep = Annotated[User, Depends(model_operator)]
+UsageAnalystDep = Annotated[User, Depends(usage_analyst)]

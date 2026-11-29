@@ -16,13 +16,18 @@ from fastapi_users_db_sqlmodel.access_token import SQLModelAccessTokenDatabaseAs
 from fastapi_users.exceptions import UserAlreadyExists, UserNotExists
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.core.config import settings
+from app.core.config import AdminRole, settings
 from app.core.db import get_db_async_session
 from app.models import User, UserSession
 from app.auth.db import RevokingUserDatabase, get_user_db, get_user_session_db
 from app.auth.api_keys import api_key_manager
 from app.auth.schemas import UserCreate, UserUpdate
-from app.security.audit import bind_actor, security_event, token_authentication_flow
+from app.security.audit import (
+    audit_context,
+    bind_actor,
+    security_event,
+    token_authentication_flow,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +108,36 @@ auth_backend = AuthenticationBackend(
 )
 
 fastapi_users = FastAPIUsers[User, uuid.UUID](get_user_manager, [auth_backend])
+verified_browser_user = fastapi_users.current_user(
+    optional=True, active=True, verified=True
+)
+
+
+def admin_roles(user: User) -> frozenset[AdminRole]:
+    if not user.is_active or not user.is_verified:
+        return frozenset()
+    return settings.ADMIN_ROLE_GRANTS.get(user.id, frozenset())
+
+
+def require_admin_role(role: AdminRole):
+    async def authorize(
+        request: Request, user: User | None = Depends(verified_browser_user)
+    ) -> User:
+        if user is None:
+            raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED)
+        bind_actor(user, request)
+        if not user.is_superuser and role not in admin_roles(user):
+            raise HTTPException(status_code=HTTPStatus.FORBIDDEN)
+        context = audit_context.get()
+        if context:
+            context.privileged = True
+        return user
+
+    return authorize
+
+
+usage_analyst = require_admin_role(AdminRole.USAGE_ANALYST)
+model_operator = require_admin_role(AdminRole.MODEL_OPERATOR)
 
 
 # Following methods are used to get the current user from the request,
@@ -110,9 +145,7 @@ fastapi_users = FastAPIUsers[User, uuid.UUID](get_user_manager, [auth_backend])
 # it will first check for a session cookie, if not found, then check for an API key.
 async def current_user(
     request: Request,
-    user: User = Depends(
-        fastapi_users.current_user(optional=True, active=True, verified=True)
-    ),
+    user: User = Depends(verified_browser_user),
     session: AsyncSession = Depends(get_db_async_session),
 ) -> User:
     if user:
@@ -130,9 +163,7 @@ async def current_user(
 
 async def current_superuser(
     request: Request,
-    user: User = Depends(
-        fastapi_users.current_user(optional=True, active=True, verified=True)
-    ),
+    user: User = Depends(verified_browser_user),
     session: AsyncSession = Depends(get_db_async_session),
 ) -> User:
     if user:
@@ -153,9 +184,7 @@ async def current_superuser(
 
 async def optional_current_user(
     request: Request,
-    user: User = Depends(
-        fastapi_users.current_user(optional=True, active=True, verified=True)
-    ),
+    user: User = Depends(verified_browser_user),
     session: AsyncSession = Depends(get_db_async_session),
 ) -> Optional[User]:
     if user:

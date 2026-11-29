@@ -93,3 +93,80 @@ def test_authorized_graph_stream_retains_role_check_and_has_no_wildcard_cors(
     assert "access-control-allow-origin" not in response.headers
     assert response.headers["cache-control"] == "no-store"
     database.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "roles,usage_status,model_status",
+    [
+        ([], 403, 403),
+        (["usage_analyst"], 200, 403),
+        (["model_operator"], 403, 200),
+        (["usage_analyst", "model_operator"], 200, 200),
+    ],
+)
+def test_delegated_browser_roles_are_limited_to_their_areas(
+    application, monkeypatch, roles, usage_status, model_status
+):
+    from app.auth.users import verified_browser_user
+    from app.core.config import AdminRole, settings
+    from app.repositories import chat_repo
+
+    app, _ = application
+    member = User(
+        id=uuid4(),
+        email="operator@example.com",
+        hashed_password="unused",
+        is_active=True,
+        is_verified=True,
+        is_superuser=False,
+    )
+    monkeypatch.setattr(
+        settings,
+        "ADMIN_ROLE_GRANTS",
+        {member.id: frozenset(AdminRole(role) for role in roles)},
+    )
+    app.dependency_overrides[verified_browser_user] = lambda: member
+    monkeypatch.setattr(chat_repo, "chat_trend_by_user", lambda *args: [])
+    client = TestClient(app)
+    profile = client.get("/api/v1/users/me")
+    assert profile.status_code == 200
+    assert profile.json()["admin_roles"] == sorted(roles)
+    assert profile.json()["is_superuser"] is False
+    stats = client.get(
+        "/api/v1/admin/stats/trend/chat-user",
+        params={"start_date": "2025-01-01", "end_date": "2025-01-02"},
+    )
+    assert stats.status_code == usage_status
+    options = client.get("/api/v1/admin/embedding-models/providers/options")
+    assert options.status_code == model_status
+    assert client.get("/api/v1/admin/users/search").status_code == 403
+
+
+def test_delegated_model_actor_is_attributed_as_privileged(monkeypatch):
+    import asyncio
+    from starlette.requests import Request
+    from app.auth.users import model_operator
+    from app.core.config import AdminRole, settings
+    from app.security.audit import AuditContext, audit_context
+
+    member = User(
+        id=uuid4(),
+        email="operator@example.com",
+        hashed_password="unused",
+        is_active=True,
+        is_verified=True,
+        is_superuser=False,
+    )
+    monkeypatch.setattr(
+        settings, "ADMIN_ROLE_GRANTS", {member.id: {AdminRole.MODEL_OPERATOR}}
+    )
+    context = AuditContext()
+    token = audit_context.set(context)
+    try:
+        result = asyncio.run(
+            model_operator(Request({"type": "http", "state": {}}), member)
+        )
+        assert result is member and context.privileged
+        assert context.actor_id == str(member.id)
+    finally:
+        audit_context.reset(token)

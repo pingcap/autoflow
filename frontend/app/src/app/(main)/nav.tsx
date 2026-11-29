@@ -1,6 +1,7 @@
 'use client';
 
 import { logout } from '@/api/auth';
+import { hasAdminRole } from '@/lib/admin-roles';
 import type { PublicWebsiteSettings } from '@/api/site-settings';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { Branding } from '@/components/branding';
@@ -8,7 +9,7 @@ import { useAllChatEngines } from '@/components/chat-engine/hooks';
 import { ChatNewDialog } from '@/components/chat/chat-new-dialog';
 import { ChatsHistory } from '@/components/chat/chats-history';
 import { useAllKnowledgeBases } from '@/components/knowledge-base/hooks';
-import { type NavGroup, SiteNav } from '@/components/site-nav';
+import { type NavGroup, type NavItem, SiteNav } from '@/components/site-nav';
 import { useBootstrapStatus } from '@/components/system/BootstrapStatusProvider';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -59,11 +60,25 @@ function NavContent () {
     },
   ];
 
+  const dashboard: NavItem = { href: '/stats/trending', title: 'Dashboard', icon: ActivitySquareIcon };
+  const models: NavItem = {
+    parent: true,
+    key: 'models',
+    title: 'Models',
+    icon: ComponentIcon,
+    details: (!required.default_llm || !required.default_embedding_model) && <NavWarningDetails />,
+    children: [
+      { href: '/llms', title: 'LLMs', icon: BrainCircuitIcon, details: !required.default_llm ? <NavWarningDetails>You need to configure at least one Default LLM.</NavWarningDetails> : undefined },
+      { href: '/embedding-models', title: 'Embedding Models', icon: BinaryIcon, details: !required.default_embedding_model && <NavWarningDetails>You need to configure at least one Default Embedding Model.</NavWarningDetails> },
+      { href: '/reranker-models', title: 'Reranker Models', icon: ShuffleIcon },
+    ],
+  };
+
   if (user?.is_superuser) {
     groups.push({
       title: 'Admin',
       items: [
-        { href: '/stats/trending', title: 'Dashboard', icon: ActivitySquareIcon },
+        dashboard,
         {
           href: '/knowledge-bases',
           title: 'Knowledge Bases',
@@ -84,18 +99,7 @@ function NavContent () {
               ? <NavWarningDetails>You need to configure default Chat Engine.</NavWarningDetails>
               : <ChatEnginesNavDetails />,
         },
-        {
-          parent: true,
-          key: 'models',
-          title: 'Models',
-          icon: ComponentIcon,
-          details: (!required.default_llm || !required.default_embedding_model) && <NavWarningDetails />,
-          children: [
-            { href: '/llms', title: 'LLMs', icon: BrainCircuitIcon, details: !required.default_llm ? <NavWarningDetails>You need to configure at least one Default LLM.</NavWarningDetails> : undefined },
-            { href: '/embedding-models', title: 'Embedding Models', icon: BinaryIcon, details: !required.default_embedding_model && <NavWarningDetails>You need to configure at least one Default Embedding Model.</NavWarningDetails> },
-            { href: '/reranker-models', title: 'Reranker Models', icon: ShuffleIcon },
-          ],
-        },
+        models,
         { href: '/feedbacks', title: 'Feedbacks', icon: MessageCircleQuestionIcon },
         {
           parent: true,
@@ -111,6 +115,11 @@ function NavContent () {
       ],
       sectionProps: { className: 'mt-auto mb-0' },
     });
+  } else {
+    const items: NavItem[] = [];
+    if (hasAdminRole(user, 'usage_analyst')) items.push(dashboard);
+    if (hasAdminRole(user, 'model_operator')) items.push(models);
+    if (items.length) groups.push({ title: 'Admin', items });
   }
 
   if (user?.is_superuser) {

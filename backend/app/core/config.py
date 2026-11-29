@@ -3,6 +3,7 @@ import base64
 import hashlib
 from typing import Annotated, Any
 from urllib.parse import quote, urlsplit
+from uuid import UUID
 
 from pydantic import (
     AnyUrl,
@@ -37,6 +38,11 @@ class Environment(str, enum.Enum):
     PRODUCTION = "production"
 
 
+class AdminRole(str, enum.Enum):
+    USAGE_ANALYST = "usage_analyst"
+    MODEL_OPERATOR = "model_operator"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -50,13 +56,12 @@ class Settings(BaseSettings):
     DOMAIN: str = "localhost"
     ENVIRONMENT: Environment = Environment.PRODUCTION
     ENABLE_API_DOCS: bool = False
+    ADMIN_ROLE_GRANTS: dict[UUID, frozenset[AdminRole]] = Field(default_factory=dict)
     LOG_LEVEL: str = "INFO"
     SQLALCHEMY_LOG_LEVEL: str = "WARNING"
 
     SESSION_COOKIE_NAME: str = "session"
-    SESSION_COOKIE_MAX_AGE: int = Field(
-        default=3600 * 24, ge=60, le=3600 * 24 * 90
-    )
+    SESSION_COOKIE_MAX_AGE: int = Field(default=3600 * 24, ge=60, le=3600 * 24 * 90)
     SESSION_COOKIE_SECURE: bool = True
 
     # UTC Unix timestamp of this upgrade, shared by every API replica.
@@ -173,7 +178,9 @@ class Settings(BaseSettings):
         user = self.TIDB_USER.strip()
         # TiDB Cloud prefixes the database username with the cluster identifier.
         if not user or user.lower().rsplit(".", 1)[-1] == "root":
-            raise ValueError("Set TIDB_USER to a dedicated application database account")
+            raise ValueError(
+                "Set TIDB_USER to a dedicated application database account"
+            )
         if not self.TIDB_PASSWORD.get_secret_value().strip():
             raise ValueError("Set TIDB_PASSWORD for the application database account")
         return self

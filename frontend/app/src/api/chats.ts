@@ -152,9 +152,9 @@ export async function getChatMessageSubgraph (chatMessageId: number): Promise<Kn
     .then(handleResponse(knowledgeGraphSchema));
 }
 
-export async function getChatMessageRecommendedQuestions (chatMessageId: number) {
+export async function getChatMessageRecommendedQuestions (chatMessageId: number, chatId?: string) {
   return await fetch(requestUrl(`/api/v1/chat-messages/${chatMessageId}/recommended-questions`), {
-    headers: await authenticationHeaders(),
+    headers: { ...await authenticationHeaders(), ...(chatId ? { 'X-Chat-Id': chatId } : {}) },
     credentials: 'include',
   })
     .then(handleResponse(z.string().array()));

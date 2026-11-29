@@ -8,7 +8,7 @@ from pydantic import (
     Field,
     field_validator,
 )
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
+from fastapi import Header, APIRouter, Depends, HTTPException, Request, Response, Query
 from fastapi.responses import StreamingResponse
 from fastapi_pagination import Params, Page
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
@@ -233,17 +233,19 @@ def get_recommended_questions(
     session: SessionDep,
     user: OptionalUserDep,
     chat_message_id: int,
+    shared_chat_id: Annotated[UUID | None, Header(alias="X-Chat-Id")] = None,
 ) -> List[str]:
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        chat_message = chat_repo.must_get_message(session, chat_message_id)
-
-        if not user_can_view_chat(chat_message.chat, user, request.state.browser_id):
-            raise HTTPException(
-                status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
-            )
+        chat_message = chat_repo.get_message(session, chat_message_id)
+        if chat_message is None or not user_can_view_chat(
+            chat_message.chat, user, request.state.browser_id
+        ):
+            raise HTTPException(status_code=404, detail="Message not found")
 
         if not can_continue_chat(chat_message.chat, user, request.state.browser_id):
+            if shared_chat_id != chat_message.chat_id:
+                raise HTTPException(status_code=404, detail="Message not found")
             return read_chat_message_recommend_questions(session, chat_message_id) or []
         return get_chat_message_recommend_questions(session, chat_message, user)
     except HTTPException as e:

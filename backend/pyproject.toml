@@ -32,7 +32,7 @@ dependencies = [
     "sentry-sdk>=2.5.1",
     "langfuse>=2.59.1",
     "langchain-openai>=1.1.14",
-    "ragas>=0.4.3",
+    "ragas==0.4.4",
     "deepeval>=0.21.73",
     "click>=8.1.7",
     "tenacity~=8.4.0",
@@ -46,7 +46,7 @@ dependencies = [
     "psutil>=7.2.2,<8",
     "httpcore>=1.0.9,<2",
     "markdownify>=0.13.1",
-    "pypdf>=6.19.0",
+    "pypdf>=6.21.4",
     "python-docx>=1.1.2",
     "python-pptx>=1.0.2",
     "openpyxl>=3.1.5",
@@ -83,6 +83,8 @@ dev = [
 
 [tool.uv]
 constraint-dependencies = [
+    # PyArrow 26 requires NumPy 2 when the evaluation worker imports it.
+    "numpy>=2",
     # ragas imports `langchain_community.chat_models.vertexai`, which was removed in langchain-community 0.4.
     "langchain-community<0.4",
 ]

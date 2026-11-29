@@ -144,17 +144,11 @@ def evaluate_task(evaluation_task_item: EvaluationTaskItem):
 
     factual_correctness = FactualCorrectness(llm=evaluator_llm)
     semantic_similarity = SemanticSimilarity(embeddings=evaluator_embeddings)
-    metrics = [
-        # LLMContextRecall(llm=evaluator_llm),  # retrieved_contexts required
-        factual_correctness,
-        # Faithfulness(llm=evaluator_llm),  # retrieved_contexts required
-        semantic_similarity,
-    ]
 
     try:
         eval_result = evaluate(
             dataset=ragas_dataset,
-            metrics=metrics,
+            metrics=[factual_correctness, semantic_similarity],
             raise_exceptions=True,
             show_progress=False,
         )

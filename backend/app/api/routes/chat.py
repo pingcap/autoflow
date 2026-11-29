@@ -1,5 +1,5 @@
 from app.auth.chat_access import user_can_use_engine
-from app.utils.public_chat import chat_hides_sources, public_chat_message
+from app.rag.chat.public_options import chat_sources_visible
 import logging
 from uuid import UUID
 from typing import List, Optional, Annotated, Literal
@@ -21,11 +21,15 @@ from app.security.generation import (
 from fastapi_pagination import Params, Page
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 
-from app.api.deps import SessionDep, OptionalUserDep
+from app.auth.chat_access import can_continue_chat
+from app.api.deps import CurrentUserDep, SessionDep, OptionalUserDep
+from app.rag.chat.source_visibility import (
+    message_for_reader,
+    chat_for_reader,
+)
 from app.rag.chat.chat_flow import ChatFlow
 from app.rag.retrievers.knowledge_graph.schema import KnowledgeGraphRetrievalResult
 from app.repositories import chat_repo
-from app.models import Chat, ChatUpdate
 
 from app.rag.chat.chat_service import get_final_chat_result
 from app.models import Chat, ChatUpdate, ChatFilters
@@ -34,6 +38,7 @@ from app.rag.chat.chat_service import (
     user_can_edit_chat,
     get_chat_message_subgraph,
     get_chat_message_recommend_questions,
+    read_chat_message_recommend_questions,
 )
 from app.exceptions import InternalServerError
 
@@ -147,50 +152,61 @@ def chats(
 @router.get("/chats")
 def list_chats(
     request: Request,
+    response: Response,
     session: SessionDep,
     user: OptionalUserDep,
     filters: Annotated[ChatFilters, Query()],
     params: Params = Depends(),
 ) -> Page[Chat]:
+    response.headers["Cache-Control"] = "private, no-store"
     browser_id = request.state.browser_id
-    return chat_repo.paginate(session, user, browser_id, filters, params)
+    page = chat_repo.paginate(session, user, browser_id, filters, params)
+    return page.model_copy(
+        update={"items": [chat_for_reader(chat) for chat in page.items]}
+    )
 
 
 @router.get("/chats/{chat_id}")
 def get_chat(
-    request: Request, session: SessionDep, user: OptionalUserDep, chat_id: UUID
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    user: OptionalUserDep,
+    chat_id: UUID,
 ):
+    response.headers["Cache-Control"] = "private, no-store"
     chat = chat_repo.must_get(session, chat_id)
 
     if not user_can_view_chat(chat, user, request.state.browser_id):
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Access denied")
 
+    show_sources = chat_sources_visible(chat)
     return {
-        "chat": chat,
+        "chat": chat_for_reader(chat),
+        "can_continue": can_continue_chat(chat, user, request.state.browser_id),
         "messages": [
-            public_chat_message(message, chat_hides_sources(chat))
-            for message in chat_repo.get_messages(session, chat)
+            message_for_reader(m, show_sources)
+            for m in chat_repo.get_messages(session, chat)
         ],
     }
 
 
 @router.put("/chats/{chat_id}")
 def update_chat(
-    request: Request,
     session: SessionDep,
-    user: OptionalUserDep,
+    user: CurrentUserDep,
     chat_id: UUID,
     chat_update: ChatUpdate,
 ):
     try:
         chat = chat_repo.must_get(session, chat_id)
 
-        if not user_can_edit_chat(chat, user, request.state.browser_id):
+        if not user_can_edit_chat(chat, user):
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
             )
 
-        return chat_repo.update(session, chat, chat_update)
+        return chat_for_reader(chat_repo.update(session, chat, chat_update))
     except HTTPException as e:
         raise e
     except Exception as e:
@@ -199,13 +215,11 @@ def update_chat(
 
 
 @router.delete("/chats/{chat_id}")
-def delete_chat(
-    request: Request, session: SessionDep, user: OptionalUserDep, chat_id: UUID
-):
+def delete_chat(session: SessionDep, user: CurrentUserDep, chat_id: UUID):
     try:
         chat = chat_repo.must_get(session, chat_id)
 
-        if not user_can_edit_chat(chat, user, request.state.browser_id):
+        if not user_can_edit_chat(chat, user):
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
             )
@@ -235,9 +249,9 @@ def get_chat_subgraph(
 
         if not user_can_use_engine(chat_message.chat.engine, user):
             raise HTTPException(status_code=404, detail="Chat engine not found")
-        if chat_hides_sources(chat_message.chat):
+        if not chat_sources_visible(chat_message.chat):
             raise HTTPException(status_code=404, detail="Sources are hidden")
-        result = get_chat_message_subgraph(session, chat_message)
+        result = get_chat_message_subgraph(session, chat_message, user)
         return result.model_dump(exclude_none=True)
     except HTTPException as e:
         raise e
@@ -248,8 +262,13 @@ def get_chat_subgraph(
 
 @router.get("/chat-messages/{chat_message_id}/recommended-questions")
 def get_recommended_questions(
-    request: Request, session: SessionDep, user: OptionalUserDep, chat_message_id: int
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    user: OptionalUserDep,
+    chat_message_id: int,
 ) -> List[str]:
+    response.headers["Cache-Control"] = "private, no-store"
     try:
         chat_message = chat_repo.must_get_message(session, chat_message_id)
 
@@ -260,13 +279,20 @@ def get_recommended_questions(
 
         if not user_can_use_engine(chat_message.chat.engine, user):
             raise HTTPException(status_code=404, detail="Chat engine not found")
-        return get_chat_message_recommend_questions(
-            session,
-            chat_message,
-            engine_name=chat_message.chat.engine.name,
-            allow_generate=False,
-            need_public=not (user and user.is_superuser),
-        )
+        if not can_continue_chat(chat_message.chat, user, request.state.browser_id):
+            return read_chat_message_recommend_questions(session, chat_message_id) or []
+        generation = GenerationScope(request, user, f"chat:{chat_message.chat_id}")
+        try:
+            with generation.activate():
+                return get_chat_message_recommend_questions(
+                    session,
+                    chat_message,
+                    user,
+                    allow_generate=True,
+                    on_authorized=generation.admit,
+                )
+        finally:
+            generation.close()
     except HTTPException as e:
         raise e
     except Exception as e:
@@ -277,38 +303,33 @@ def get_recommended_questions(
 @router.post("/chat-messages/{chat_message_id}/recommended-questions")
 def refresh_recommended_questions(
     request: Request,
+    response: Response,
     session: SessionDep,
     user: OptionalUserDep,
     chat_message_id: int,
     refresh: bool = Query(default=True),
 ) -> List[str]:
+    response.headers["Cache-Control"] = "private, no-store"
     try:
         chat_message = chat_repo.must_get_message(session, chat_message_id)
 
-        can_generate = user_can_edit_chat(
-            chat_message.chat, user, request.state.browser_id
-        )
         if not user_can_view_chat(
             chat_message.chat, user, request.state.browser_id
-        ) or (refresh and not can_generate):
+        ) or not can_continue_chat(chat_message.chat, user, request.state.browser_id):
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
             )
-
         if not user_can_use_engine(chat_message.chat.engine, user):
             raise HTTPException(status_code=404, detail="Chat engine not found")
-        generation = GenerationScope(
-            request, user, f"chat:{chat_message.chat.id}" if can_generate else None
-        )
+        generation = GenerationScope(request, user, f"chat:{chat_message.chat_id}")
         try:
             with generation.activate():
                 return get_chat_message_recommend_questions(
                     session,
                     chat_message,
-                    engine_name=chat_message.chat.engine.name,
-                    allow_generate=can_generate,
-                    need_public=not (user and user.is_superuser),
-                    force_refresh=refresh,
+                    user,
+                    allow_generate=True,
+                    refresh=refresh,
                     on_authorized=generation.admit,
                 )
         finally:

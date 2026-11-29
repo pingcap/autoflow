@@ -23,6 +23,7 @@ export interface Chat {
 }
 
 export interface ChatDetail {
+  can_continue?: boolean;
   chat: Chat;
   messages: ChatMessage[];
 }
@@ -90,6 +91,7 @@ export const chatMessageSchema = z.object({
 }) satisfies ZodType<ChatMessage, any>;
 
 const chatDetailSchema = z.object({
+  can_continue: z.boolean().optional(),
   chat: chatSchema,
   messages: chatMessageSchema.array(),
 });
@@ -110,6 +112,7 @@ export interface PostChatParams {
 
 export async function listChats ({ page = 1, size = 10 }: PageParams = {}): Promise<Page<Chat>> {
   return await fetch(requestUrl('/api/v1/chats', { page, size }), {
+    cache: 'no-store',
     headers: await authenticationHeaders(),
   })
     .then(handleResponse(zodPage(chatSchema)));
@@ -117,6 +120,7 @@ export async function listChats ({ page = 1, size = 10 }: PageParams = {}): Prom
 
 export async function getChat (id: string): Promise<ChatDetail> {
   return await fetch(requestUrl(`/api/v1/chats/${id}`), {
+    cache: 'no-store',
     headers: await authenticationHeaders(),
   })
     .then(handleResponse(chatDetailSchema));

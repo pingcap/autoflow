@@ -31,8 +31,10 @@ def build_index_for_document(self, knowledge_base_id: int, document_id: int):
 
         # Check document.
         db_document = session.get(DBDocument, document_id)
-        if db_document is None:
-            logger.error(f"Document #{document_id} is not found")
+        if db_document is None or db_document.knowledge_base_id != kb.id:
+            logger.error(
+                "Document #%s is not in knowledge base #%s", document_id, kb.id
+            )
             return
 
         if db_document.index_status not in (

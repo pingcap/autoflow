@@ -13,6 +13,22 @@ from sqlmodel import (
 from .base import UpdatableBaseModel
 
 
+class LinkedKnowledgeBase(BaseModel):
+    id: int
+
+
+class KnowledgeBaseOption(BaseModel):
+    linked_knowledge_base: Optional[LinkedKnowledgeBase] = None
+    linked_knowledge_bases: Optional[list[LinkedKnowledgeBase]] = Field(
+        default_factory=list
+    )
+
+    def ids(self) -> list[int]:
+        if self.linked_knowledge_bases:
+            return [kb.id for kb in self.linked_knowledge_bases]
+        return [self.linked_knowledge_base.id] if self.linked_knowledge_base else []
+
+
 class ChatEngine(UpdatableBaseModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str = Field(max_length=256)

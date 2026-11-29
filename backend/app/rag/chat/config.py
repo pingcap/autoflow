@@ -1,18 +1,20 @@
 from app.security.prompt_template import validate_prompt
 from app.security.external_engine import validate_external_endpoint
 from pydantic import field_validator
-from app.utils.public_chat import public_engine_options
+
 from fastapi import HTTPException
 import logging
 import dspy
 
 from typing import Optional, List
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
+from app.models.chat_engine import KnowledgeBaseOption
 from sqlmodel import Session
 
 from llama_index.core.postprocessor.types import BaseNodePostprocessor
 from llama_index.core.llms.llm import LLM
 
+from app.rag.chat.public_options import public_engine_options
 from app.rag.postprocessors.metadata_post_filter import MetadataPostFilter
 from app.rag.retrievers.chunk.schema import VectorSearchRetrieverConfig
 from app.rag.retrievers.knowledge_graph.schema import KnowledgeGraphRetrieverConfig
@@ -74,17 +76,6 @@ class ExternalChatEngine(BaseModel):
     )
 
 
-class LinkedKnowledgeBase(BaseModel):
-    id: int
-
-
-class KnowledgeBaseOption(BaseModel):
-    linked_knowledge_base: LinkedKnowledgeBase = None
-    linked_knowledge_bases: Optional[List[LinkedKnowledgeBase]] = Field(
-        default_factory=list
-    )
-
-
 class ChatEngineConfig(BaseModel):
     external_engine_config: Optional[ExternalChatEngine] = None
 
@@ -113,8 +104,8 @@ class ChatEngineConfig(BaseModel):
 
     @property
     def is_external_engine(self) -> bool:
-        return (
-            self.external_engine_config is not None
+        return bool(
+            self.external_engine_config
             and self.external_engine_config.stream_chat_api_url
         )
 
@@ -124,13 +115,12 @@ class ChatEngineConfig(BaseModel):
     def get_linked_knowledge_base(self, session: Session) -> KnowledgeBase | None:
         if not self.knowledge_base:
             return None
-        return knowledge_base_repo.must_get(
-            session, self.knowledge_base.linked_knowledge_base.id
-        )
+        ids = self.knowledge_base.ids()
+        return knowledge_base_repo.must_get(session, ids[0]) if ids else None
 
     @classmethod
     def load_from_db(
-        cls, session: Session, engine_name: str, need_public: bool = False
+        cls, session: Session, engine_name: str, *, need_public: bool = False
     ) -> "ChatEngineConfig":
         if not engine_name or engine_name == "default":
             db_chat_engine = chat_engine_repo.get_default_engine(
@@ -143,6 +133,18 @@ class ChatEngineConfig(BaseModel):
         if not db_chat_engine:
             raise HTTPException(status_code=404, detail="Chat engine not found")
 
+        return cls.from_engine(db_chat_engine, need_public=need_public)
+
+    @classmethod
+    def from_engine(
+        cls, db_chat_engine: DBChatEngine | None, *, need_public: bool
+    ) -> "ChatEngineConfig":
+        if (
+            not db_chat_engine
+            or db_chat_engine.deleted_at
+            or (need_public and not db_chat_engine.is_public)
+        ):
+            raise HTTPException(status_code=404, detail="Chat engine not found")
         obj = cls.model_validate(db_chat_engine.engine_options)
         obj._db_chat_engine = db_chat_engine
         obj._db_llm = db_chat_engine.llm
@@ -200,18 +202,7 @@ class ChatEngineConfig(BaseModel):
     def get_knowledge_bases(self, db_session: Session) -> List[KnowledgeBase]:
         if not self.knowledge_base:
             return []
-        kb_config: KnowledgeBaseOption = self.knowledge_base
-        linked_knowledge_base_ids = []
-        if len(kb_config.linked_knowledge_bases) == 0:
-            linked_knowledge_base_ids.append(kb_config.linked_knowledge_base.id)
-        else:
-            linked_knowledge_base_ids.extend(
-                [kb.id for kb in kb_config.linked_knowledge_bases]
-            )
-        knowledge_bases = knowledge_base_repo.get_by_ids(
-            db_session, knowledge_base_ids=linked_knowledge_base_ids
-        )
-        return knowledge_bases
+        return knowledge_base_repo.get_by_ids(db_session, self.knowledge_base.ids())
 
     def screenshot(self) -> dict:
         return public_engine_options(self.model_dump())

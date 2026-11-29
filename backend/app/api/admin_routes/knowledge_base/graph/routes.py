@@ -2,7 +2,7 @@ import logging
 from typing import List
 import json
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from fastapi.encoders import jsonable_encoder
 
@@ -12,8 +12,11 @@ from app.api.admin_routes.knowledge_base.graph.models import (
     RelationshipUpdate,
     KBRetrieveKnowledgeGraphRequest,
     GraphSearchRequest,
+    GraphQuery,
+    GraphResultCount,
 )
 from app.api.deps import SessionDep
+from app.auth.users import current_superuser
 from app.exceptions import KBNotFound, InternalServerError
 from app.models import (
     EntityPublic,
@@ -31,7 +34,7 @@ from app.rag.retrievers.knowledge_graph.simple_retriever import (
 )
 from app.repositories import knowledge_base_repo
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(current_superuser)])
 logger = logging.getLogger(__name__)
 
 
@@ -40,7 +43,7 @@ logger = logging.getLogger(__name__)
     response_model=List[EntityPublic],
 )
 def search_similar_entities(
-    session: SessionDep, kb_id: int, query: str, top_k: int = 10
+    session: SessionDep, kb_id: int, query: GraphQuery, top_k: GraphResultCount = 10
 ):
     try:
         kb = knowledge_base_repo.must_get(session, kb_id)

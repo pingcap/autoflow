@@ -1,3 +1,4 @@
+import { usesExternalEngine } from '@/api/chat-engines';
 import { chat, type Chat, type ChatMessage, type PostChatParams } from '@/api/chats';
 import { BaseChatMessageController, ChatMessageController, LegacyChatMessageController, type OngoingState, StackVMChatMessageController } from '@/components/chat/chat-message-controller';
 import { AppChatStreamState, type BaseAnnotation, chatDataPartSchema, fixChatInitialData, type StackVMState } from '@/components/chat/chat-stream-state';
@@ -308,7 +309,7 @@ export class ChatController<State extends AppChatStreamState = AppChatStreamStat
       throw new Error('Unable to decide which chat engine used.');
     }
 
-    if ((this.chat.engine_options.external_engine_config?.enabled || this.chat.engine_options.external_engine_config?.stream_chat_api_url)) {
+    if (usesExternalEngine(this.chat.engine_options)) {
       return this.createStackVMMessage(message, initialOngoingState);
     } else {
       return this.createLegacyMessage(message, initialOngoingState);

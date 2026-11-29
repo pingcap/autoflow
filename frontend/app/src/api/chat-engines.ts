@@ -25,6 +25,7 @@ export interface CreateChatEngineParams {
 }
 
 export interface ChatEngineOptions {
+  is_external_engine?: boolean;
   external_engine_config?: {
     enabled?: boolean;
     stream_chat_api_url?: string | null
@@ -37,6 +38,10 @@ export interface ChatEngineOptions {
   post_verification_url?: string | null;
   post_verification_token?: string | null;
   hide_sources?: boolean | null;
+}
+
+export function usesExternalEngine (options: ChatEngineOptions): boolean {
+  return options.is_external_engine ?? !!options.external_engine_config?.stream_chat_api_url;
 }
 
 export interface ChatEngineKnowledgeBaseOptions {
@@ -100,6 +105,7 @@ const llmOptionsSchema =
   }).passthrough() as ZodType<ChatEngineLLMOptions, any>;
 
 const chatEngineOptionsSchema = z.object({
+  is_external_engine: z.boolean().optional(),
   external_engine_config: z.object({
     enabled: z.boolean().optional(),
     stream_chat_api_url: z.string().optional().nullable(),

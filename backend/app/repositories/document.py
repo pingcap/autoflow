@@ -1,5 +1,6 @@
 from typing import Type
 
+from sqlalchemy.orm import defer, lazyload
 from sqlmodel import select, Session, or_, delete
 from fastapi_pagination import Params, Page
 from fastapi_pagination.ext.sqlmodel import paginate
@@ -65,6 +66,28 @@ class DocumentRepo(BaseRepo):
         if not doc:
             raise DocumentNotFound(doc_id)
         return doc
+
+    def require_in_knowledge_base(
+        self,
+        session: Session,
+        kb_id: int,
+        document_ids: list[int],
+        *,
+        include_content: bool = False,
+    ) -> list[Document]:
+        if not document_ids:
+            return []
+        stmt = select(Document).where(
+            Document.knowledge_base_id == kb_id, Document.id.in_(document_ids)
+        )
+        if not include_content:
+            stmt = stmt.options(defer(Document.content), lazyload("*"))
+        documents = session.exec(stmt).all()
+        found_ids = {doc.id for doc in documents}
+        for doc_id in document_ids:
+            if doc_id not in found_ids:
+                raise DocumentNotFound(doc_id)
+        return documents
 
     def delete_by_datasource(self, session: Session, datasource_id: int):
         stmt = delete(Document).where(Document.data_source_id == datasource_id)

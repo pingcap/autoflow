@@ -511,16 +511,21 @@ def test_recommendation_refresh_preserves_cache_on_failure_and_replaces_atomical
     from app.rag.chat import chat_service
 
     database = create_engine("sqlite://")
-    RecommendQuestion.__table__.create(database)
+    with database.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE chat_messages (id integer PRIMARY KEY)")
+        conn.exec_driver_sql("INSERT INTO chat_messages VALUES (1)")
+        RecommendQuestion.__table__.create(conn)
     model = Mock()
     config = SimpleNamespace(
         llm=SimpleNamespace(further_questions_prompt="{{ chat_message_content }}"),
         get_llama_llm=lambda session: model,
     )
     monkeypatch.setattr(
-        chat_service.ChatEngineConfig, "load_from_db", lambda *args, **kwargs: config
+        chat_service.ChatEngineConfig, "from_engine", lambda *args, **kwargs: config
     )
-    message = SimpleNamespace(id=1, content="answer")
+    message = SimpleNamespace(
+        id=1, content="answer", chat=SimpleNamespace(engine=object())
+    )
     admitted = Mock()
     with Session(database) as session:
         session.add(RecommendQuestion(chat_message_id=1, questions=["old question"]))
@@ -531,7 +536,7 @@ def test_recommendation_refresh_preserves_cache_on_failure_and_replaces_atomical
                 session,
                 message,
                 allow_generate=True,
-                force_refresh=True,
+                refresh=True,
                 on_authorized=admitted,
             )
         assert session.exec(select(RecommendQuestion.questions)).all() == [
@@ -545,7 +550,7 @@ def test_recommendation_refresh_preserves_cache_on_failure_and_replaces_atomical
             session,
             message,
             allow_generate=True,
-            force_refresh=True,
+            refresh=True,
             on_authorized=admitted,
         ) == ["First question?", "Second question?"]
         assert session.exec(select(RecommendQuestion.questions)).all() == [

@@ -1,0 +1,134 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+from app.security import generation
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException, Request, Response
+from fastapi_pagination import Params
+from sqlmodel import Session, create_engine
+
+from app.api.routes import chat as routes
+from app.api.routes import feedback
+from app.models import ChatVisibility
+from app.models.recommend_question import RecommendQuestion
+from app.rag.chat import chat_service
+from app.repositories import feedback_repo
+
+
+def req(browser_id):
+    request = Request({"type": "http"})
+    request.state.browser_id = browser_id
+    return request
+
+
+@pytest.fixture
+def message(monkeypatch):
+    chat = SimpleNamespace(
+        deleted_at=None,
+        visibility=ChatVisibility.PUBLIC,
+        engine=SimpleNamespace(deleted_at=None, is_public=True),
+        user_id=None,
+        browser_id="h2.fixture-one",
+    )
+    msg = SimpleNamespace(id=1, chat_id=uuid4(), chat=chat, content="Example")
+    monkeypatch.setattr(routes.chat_repo, "get_message", lambda *_: msg)
+    return msg
+
+
+@pytest.fixture
+def db():
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE chat_messages (id integer PRIMARY KEY)")
+        conn.exec_driver_sql("INSERT INTO chat_messages VALUES (1)")
+        conn.exec_driver_sql(
+            "CREATE TABLE feedbacks (id integer PRIMARY KEY, origin text)"
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO feedbacks VALUES (1,NULL),(2,'example'),(3,'example')"
+        )
+        RecommendQuestion.__table__.create(conn)
+    with Session(engine) as sess:
+        yield sess
+    engine.dispose()
+
+
+def test_shared_reader_can_read_cached_questions_without_calling_model(
+    db, message, monkeypatch
+):
+    provider = Mock()
+    monkeypatch.setattr(chat_service.ChatEngineConfig, "from_engine", provider)
+    response = Response()
+    assert (
+        routes.get_recommended_questions(req("h2.reader"), response, db, None, 1) == []
+    )
+    db.add(RecommendQuestion(chat_message_id=1, questions=["Saved?"]))
+    db.commit()
+    assert routes.get_recommended_questions(
+        req("h2.reader"), response, db, None, 1
+    ) == ["Saved?"]
+    assert response.headers["cache-control"] == "private, no-store"
+    with pytest.raises(HTTPException) as error:
+        routes.refresh_recommended_questions(req("h2.reader"), response, db, None, 1)
+    assert error.value.status_code == 403
+    provider.assert_not_called()
+
+
+def test_creator_can_generate_and_refresh_without_losing_previous_result(
+    db, message, monkeypatch
+):
+    limiter = Mock()
+    monkeypatch.setattr(generation, "get_generation_limiter", lambda: limiter)
+    config = Mock()
+    config.llm.further_questions_prompt = "Questions for {{ chat_message_content }}"
+    model = config.get_llama_llm.return_value
+    model.predict.side_effect = [
+        "First?",
+        RuntimeError("fixture provider offline"),
+        "## malformed result",
+        "Second?",
+    ]
+    monkeypatch.setattr(
+        chat_service.ChatEngineConfig, "from_engine", lambda *_a, **_kw: config
+    )
+    args = (req("h2.fixture-one"), Response(), db, None, 1)
+    assert routes.get_recommended_questions(*args) == ["First?"]
+    assert routes.get_recommended_questions(*args) == ["First?"]
+    with pytest.raises(HTTPException):
+        routes.refresh_recommended_questions(*args)
+    assert chat_service.read_chat_message_recommend_questions(db, 1) == ["First?"]
+    assert routes.refresh_recommended_questions(*args) == ["Second?"]
+    assert chat_service.read_chat_message_recommend_questions(db, 1) == ["Second?"]
+    assert model.predict.call_count == 4
+    assert limiter.acquire.call_count == 3
+    assert limiter.acquire.return_value.close.call_count == 3
+
+
+def test_feedback_requires_current_chat_access_and_ownership(message, monkeypatch):
+    db = Mock()
+    data = feedback.FeedbackRequest(feedback_type="like", comment="Useful")
+    with pytest.raises(HTTPException) as other:
+        feedback.feedback(req("h2.reader"), db, None, 1, data, None, None)
+    assert other.value.status_code == 404
+    db.add.assert_not_called()
+    feedback.feedback(req("h2.fixture-one"), db, None, 1, data, None, None)
+    assert db.add.call_args.args[0].chat_id == message.chat_id
+    db.commit.assert_called_once()
+    message.chat.engine.is_public = False
+    with pytest.raises(HTTPException) as hidden:
+        feedback.feedback(req("h2.fixture-one"), db, None, 1, data, None, None)
+    monkeypatch.setattr(routes.chat_repo, "get_message", lambda *_: None)
+    with pytest.raises(HTTPException) as missing:
+        feedback.feedback(req("h2.fixture-one"), db, None, 1, data, None, None)
+    assert (missing.value.status_code, missing.value.detail) == (
+        hidden.value.status_code,
+        hidden.value.detail,
+    )
+    db.commit.assert_called_once()
+
+
+def test_missing_origin_does_not_break_admin_origin_list(db):
+    page = feedback_repo.list_feedback_origins(db, params=Params())
+    assert [(i.origin, i.feedbacks) for i in page.items] == [("example", 2)]
+    assert page.total == 1

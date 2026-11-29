@@ -16,7 +16,8 @@ from autoflow.models.rerank_models import RerankModel
 
 
 class ModelManager:
-    _registry: Dict[ModelProviders, ProviderConfig] = {}
+    def __init__(self):
+        self._registry: Dict[ModelProviders, ProviderConfig] = {}
 
     @classmethod
     def load_from_db(cls):

@@ -1,11 +1,13 @@
 #!/bin/bash
 
 set -e
+set -o pipefail
 umask 077
 
-# Every isolated test database gets fresh signing and encryption keys.
-export SECRET_KEY="$(openssl rand -hex 32)"
-export DATA_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+# Use separate, ephemeral signing and encryption keys for each isolated run.
+E2E_BACKEND_SECRET_KEY=$(openssl rand -hex 32)
+E2E_DATA_ENCRYPTION_KEY=$(openssl rand -base64 32)
+export E2E_BACKEND_SECRET_KEY E2E_DATA_ENCRYPTION_KEY
 
 # Formats
 NO_FORMAT="\033[0m"
@@ -78,13 +80,14 @@ echo -e "$TAG Execute migrations"
 docker compose run --rm backend /bin/sh -c "alembic upgrade head"
 
 echo -e "$TAG Execute bootstrap"
-openssl rand -base64 32 > "$E2E_DATA_STORAGE_DIR/.bootstrap-admin-password"
-docker compose run --rm backend python bootstrap.py --password-file /shared/data/.bootstrap-admin-password
-{
-  printf 'USERNAME=admin@example.com\nPASSWORD='
-  cat "$E2E_DATA_STORAGE_DIR/.bootstrap-admin-password"
-} > .credentials
-rm -f "$E2E_DATA_STORAGE_DIR/.bootstrap-admin-password"
+admin_password=$(openssl rand -hex 32)
+# Tagged backend images also expose bootstrap(), including images with the older CLI.
+# Those older images print the supplied password to stdout.
+printf '%s\n' "$admin_password" | docker compose run --rm -T backend python -c '
+import asyncio, sys
+from bootstrap import bootstrap
+asyncio.run(bootstrap(email="admin@example.com", password=sys.stdin.readline().rstrip("\r\n")))
+' >/dev/null
 
 echo -e "$TAG Start components"
 docker compose up -d redis frontend backend background static-web-server
@@ -101,7 +104,7 @@ do
   sleep 1
 done
 
-if npx playwright test ${PLAYWRIGHT_ARGS}; then
+if USERNAME=admin@example.com PASSWORD="$admin_password" npx playwright test ${PLAYWRIGHT_ARGS}; then
   :
 else
   e2e_test_status=$?

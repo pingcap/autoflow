@@ -3,6 +3,7 @@ from typing import List, Tuple, Mapping, Any
 
 from llama_index.embeddings.openai import OpenAIEmbedding, OpenAIEmbeddingModelType
 from llama_index.core.base.embeddings.base import BaseEmbedding, Embedding
+from sqlmodel import SQLModel
 
 # The configuration for the weight coefficient
 # format: ((min_weight, max_weight), coefficient)
@@ -110,3 +111,29 @@ def get_relationship_description_embedding(
         f"{relationship_desc} -> {target_entity_name}({target_entity_description}) "
     )
     return get_text_embedding(combined_text, embed_model)
+
+
+def build_relationship(
+    model: type[SQLModel],
+    source_entity: SQLModel,
+    target_entity: SQLModel,
+    description: str,
+    metadata: dict,
+    embed_model: BaseEmbedding,
+) -> SQLModel:
+    return model(
+        source_entity=source_entity,
+        target_entity=target_entity,
+        description=description,
+        description_vec=get_relationship_description_embedding(
+            source_entity.name,
+            source_entity.description,
+            target_entity.name,
+            target_entity.description,
+            description,
+            embed_model,
+        ),
+        meta=metadata,
+        document_id=metadata.get("document_id"),
+        chunk_id=metadata.get("chunk_id"),
+    )

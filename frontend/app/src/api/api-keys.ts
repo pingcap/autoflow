@@ -42,7 +42,7 @@ const apiKeySchema = z.object({
   chat_engine_ids: z.array(z.number()).nullable(),
   user_id: z.string(),
   id: z.number(),
-}) satisfies ZodType<ApiKey, any>;
+}) satisfies ZodType<ApiKey>;
 
 const createApiKeyResponseSchema = z.object({
   api_key: z.string(),

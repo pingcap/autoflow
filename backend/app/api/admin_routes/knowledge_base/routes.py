@@ -17,7 +17,6 @@ from .models import (
 )
 from app.exceptions import (
     InternalServerError,
-    KBIsUsedByChatEngines,
 )
 from app.models import (
     DataSource,
@@ -160,14 +159,6 @@ def delete_knowledge_base(session: SessionDep, user: CurrentSuperuserDep, kb_id:
     try:
         kb = knowledge_base_repo.must_get(session, kb_id)
 
-        # Check if the knowledge base has linked chat engines.
-        linked_chat_engines = knowledge_base_repo.list_linked_chat_engines(
-            session, kb.id
-        )
-        if len(linked_chat_engines) > 0:
-            raise KBIsUsedByChatEngines(kb_id, len(linked_chat_engines))
-
-        # Delete knowledge base.
         knowledge_base_repo.delete(session, kb)
 
         # Trigger purge knowledge base related resources after 5 seconds.

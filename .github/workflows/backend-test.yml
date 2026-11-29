@@ -25,7 +25,7 @@ jobs:
       - name: Install Ruff Format
         uses: astral-sh/ruff-action@v3
         with:
-          # Keep in sync with backend/uv.lock: ruff >= 0.16 enables a much larger default rule set.
+          # Use the same version as backend/uv.lock for the CI lint checks.
           version: "0.11.5"
       - name: Run Ruff Check
         run: ruff check

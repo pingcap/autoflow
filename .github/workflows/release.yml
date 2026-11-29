@@ -177,6 +177,12 @@ jobs:
             PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT: '60000'
           run: npx playwright install --with-deps chromium
 
+        - name: Generate a broker credential for this test run
+          run: |
+            password=$(openssl rand -hex 32)
+            echo "::add-mask::$password"
+            echo "REDIS_PASSWORD=$password" >> "$GITHUB_ENV"
+
         - name: Prepare Tests
           run: ./prepare-test.sh
           env:

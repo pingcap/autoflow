@@ -73,7 +73,7 @@ export function Conversation ({ open, chat, chatId, history, placeholder, preven
         'mx-auto space-y-4 transition-all relative md:max-w-screen-md md:min-h-screen md:p-body',
         className,
       )}>
-        <ConversationMessageGroups groups={groups} />
+        <ConversationMessageGroups groups={groups} canContinue={open} />
         <div className="h-24"></div>
       </div>
       {size && open && <form className={cn('block h-max p-4 fixed bottom-0', preventShiftMessageInput && 'absolute pb-0')} onSubmit={submitWithReCaptcha} style={{ left: (preventShiftMessageInput ? 0 : size.x) + 16, width: size.width - 32 }}>

@@ -3,7 +3,7 @@ import sentry_sdk
 
 from dotenv import load_dotenv
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.middleware.cors import CORSMiddleware
 from app.security.csrf import CSRFMiddleware
@@ -12,7 +12,7 @@ from app.security.audit import AuditMiddleware
 from app.api.main import api_router
 from app.core.config import settings
 from app.site_settings import SiteSetting
-from app.auth.browser_session import create_browser_session, verify_browser_session
+from app.auth.browser_session import identify_browser
 from app.security.telemetry import privacy_options
 
 
@@ -37,32 +37,7 @@ app = FastAPI(
 )
 
 
-@app.middleware("http")
-async def identify_browser(request: Request, call_next):
-    browser_id = verify_browser_session(
-        request.cookies.get(settings.BROWSER_ID_COOKIE_NAME),
-        settings.SECRET_KEY.get_secret_value(),
-        settings.BROWSER_ID_COOKIE_MAX_AGE,
-    )
-    has_browser_id = bool(browser_id)
-    if not browser_id:
-        browser_id, browser_cookie = create_browser_session(
-            settings.SECRET_KEY.get_secret_value()
-        )
-    request.state.browser_id = browser_id
-    response: Response = await call_next(request)
-    if not has_browser_id:
-        response.set_cookie(
-            settings.BROWSER_ID_COOKIE_NAME,
-            browser_cookie,
-            max_age=settings.BROWSER_ID_COOKIE_MAX_AGE,
-            secure=settings.SESSION_COOKIE_SECURE,
-            httponly=True,
-            samesite="lax",
-        )
-    response.headers["Cache-Control"] = "private, no-store"
-    return response
-
+app.middleware("http")(identify_browser)
 
 app.include_router(api_router, prefix=settings.API_V1_STR)
 

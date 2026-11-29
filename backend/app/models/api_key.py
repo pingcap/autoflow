@@ -11,7 +11,7 @@ from app.models.base import UpdatableBaseModel
 
 class BaseApiKey(UpdatableBaseModel):
     description: str = Field(max_length=100)
-    api_key_display: str = Field(max_length=100)
+    api_key_display: str = Field(max_length=100, index=True)
     is_active: bool = True
     user_id: UUID = Field(foreign_key="users.id", nullable=False)
 

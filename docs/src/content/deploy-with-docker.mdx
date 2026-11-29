@@ -82,6 +82,10 @@ The background service runs the default and evaluation queues. To open Flower fo
 
 ## Configuration
 
+Serve the application over HTTPS in staging and production. The login cookie defaults to `Secure` and expires after 24 hours. The backend applies the same lifetime to database sessions, including existing sessions. Users with older sessions will need to sign in again after an upgrade.
+
+Set `SESSION_COOKIE_MAX_AGE` in seconds to choose a lifetime between one minute and 90 days. A local HTTP development instance can use `ENVIRONMENT=local` and `SESSION_COOKIE_SECURE=false` in its backend environment.
+
 After you deploy the application, you need to initialize the application by following [quick start guide](./quick-start.mdx).
 
 1. Set up the default [LLM model](./llm.mdx) in the **Models > LLMs** page.

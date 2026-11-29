@@ -7,6 +7,10 @@ services:
     pull_policy: always
     volumes:
       - ${E2E_DATA_REDIS_DIR:-.data/redis}:/data
+      - ../docker/start-redis.sh:/usr/local/lib/start-redis.sh:ro
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a 64-character hex Redis password}
+    entrypoint: ["/bin/sh", "/usr/local/lib/start-redis.sh"]
 
   backend:
     image: tidbai/backend:${E2E_DOCKER_TAG_BACKEND}
@@ -17,7 +21,10 @@ services:
     ports:
       - "5001:80"
     env_file:
+      - ../docker/celery-redis.env
       - .env.backend
+    environment:
+      SECRET_KEY: ${E2E_BACKEND_SECRET_KEY:-}
     volumes:
       - ${E2E_DATA_STORAGE_DIR:-.data/storage}:/shared/data
     logging:
@@ -47,17 +54,19 @@ services:
         max-file: "6"
 
   background:
+    environment:
+      SECRET_KEY: ${E2E_BACKEND_SECRET_KEY:-}
     image: tidbai/backend:${E2E_DOCKER_TAG_BACKEND}
     platform: ${E2E_DOCKER_PLATFORM}
     restart: always
     depends_on:
       - redis
-    ports:
-      - "5555:5555"
     env_file:
+      - ../docker/celery-redis.env
       - .env.backend
-    command: /usr/bin/supervisord
+    command: /usr/bin/supervisord -c /usr/etc/supervisord.conf
     volumes:
+      - ../backend/supervisord.conf:/usr/etc/supervisord.conf:ro
       - ${E2E_DATA_STORAGE_DIR:-.data/storage}:/shared/data
     logging:
       driver: json-file

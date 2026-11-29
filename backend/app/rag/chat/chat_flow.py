@@ -534,14 +534,14 @@ class ChatFlow:
         external_request_id = f"{chat_id}_{message_id}"
         qa_content = f"User question: {user_question}\n\nAnswer:\n{response_text}"
 
-        with self._trace_manager.span(
-            name="post_verification",
-            input={
-                "external_request_id": external_request_id,
-                "qa_content": qa_content,
-            },
-        ) as span:
-            try:
+        try:
+            with self._trace_manager.span(
+                name="post_verification",
+                input={
+                    "external_request_id": external_request_id,
+                    "qa_content": qa_content,
+                },
+            ) as span:
                 resp = requests.post(
                     post_verification_url,
                     json={
@@ -570,9 +570,10 @@ class ChatFlow:
                 )
 
                 return post_verification_link
-            except Exception as e:
-                logger.exception("Failed to post verification: %s", e.message)
-                return None
+        except Exception as exc:
+            # Verification is optional. Provider error text may contain private data.
+            logger.warning("Post-verification unavailable (%s)", type(exc).__name__)
+            return None
 
     def _chat_finish(
         self,

@@ -4,6 +4,13 @@ This branch includes application changes and database migrations. Do not deploy
 only the frontend or skip migrations. This document will be extended as the
 remaining hardening changes are integrated.
 
+## Session lifetime
+
+The signed-in browser session now lasts 24 hours by default. Both the browser cookie
+and the server-side token check use `SESSION_COOKIE_MAX_AGE` in seconds. Existing
+sessions older than the configured lifetime require a fresh sign-in after rollout.
+Deployments that explicitly set this option retain their configured lifetime.
+
 ## Provider encryption and signing-key rotation
 
 Provider credentials now use AES-GCM with a separate 32-byte key, a fresh nonce,

@@ -1,10 +1,14 @@
+import asyncio
 import base64
-import string
-import secrets
 import hashlib
+import re
+import secrets
+import string
+from concurrent.futures import ThreadPoolExecutor
+from threading import BoundedSemaphore
 from typing import Optional, Tuple
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from sqlmodel import Session, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from fastapi_pagination import Params, Page
@@ -21,6 +25,15 @@ def generate_api_key(length=50):
 
 API_KEY_HEADER = "Authorization"
 BEARER_PREFIX = "Bearer "
+ISSUED_KEY = re.compile(r"ta-[A-Za-z0-9]{50}", re.ASCII)
+
+# Each process admits two derivations and at most two queued requests.
+_hash_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="api-key")
+_hash_slots = BoundedSemaphore(4)
+
+
+def display_api_key(api_key: str) -> str:
+    return api_key[:7] + "...." + api_key[-3:]
 
 
 def get_api_key_from_request(request: Request) -> str | None:
@@ -48,15 +61,30 @@ def encrypt_api_key(api_key: str) -> str:
     return "%s$%d$%s" % (algorithm, iterations, hash)
 
 
+async def derive_api_key(api_key: str) -> str:
+    if not _hash_slots.acquire(blocking=False):
+        raise HTTPException(
+            503, "API key verification busy", headers={"Retry-After": "1"}
+        )
+    try:
+        future = _hash_workers.submit(encrypt_api_key, api_key)
+    except RuntimeError:
+        _hash_slots.release()
+        raise
+    # Hold the slot until the work ends even when the HTTP request is cancelled.
+    future.add_done_callback(lambda _: _hash_slots.release())
+    return await asyncio.wrap_future(future)
+
+
 class ApiKeyManager:
     async def acreate_api_key(
         self, session: AsyncSession, user: User, description: str
     ) -> Tuple[ApiKey, str]:
         api_key = generate_api_key()
-        hashed_api_key = encrypt_api_key(api_key)
+        hashed_api_key = await derive_api_key(api_key)
         api_key_obj = ApiKey(
             hashed_secret=hashed_api_key,
-            api_key_display=api_key[:7] + "...." + api_key[-3:],
+            api_key_display=display_api_key(api_key),
             user_id=user.id,
             description=description,
         )
@@ -72,7 +100,7 @@ class ApiKeyManager:
         hashed_api_key = encrypt_api_key(api_key)
         api_key_obj = ApiKey(
             hashed_secret=hashed_api_key,
-            api_key_display=api_key[:7] + "...." + api_key[-3:],
+            api_key_display=display_api_key(api_key),
             user_id=user.id,
             description=description,
         )
@@ -82,11 +110,23 @@ class ApiKeyManager:
         return api_key_obj, api_key
 
     async def get_active_user_by_raw_api_key(
-        self, session: AsyncSession, api_key: str
+        self, session: AsyncSession, api_key: str | None
     ) -> Optional[User]:
-        if not api_key:
+        if not api_key or len(api_key) != 53 or not ISSUED_KEY.fullmatch(api_key):
             return None
-        hashed_api_key = encrypt_api_key(api_key)
+        # The display hint only selects candidates. Authentication below still
+        # requires the full stored digest and checks that the key is active.
+        candidates = await session.exec(
+            select(ApiKey.id)
+            .where(
+                ApiKey.api_key_display == display_api_key(api_key),
+                ApiKey.is_active == True,
+            )
+            .limit(1)
+        )
+        if candidates.first() is None:
+            return None
+        hashed_api_key = await derive_api_key(api_key)
         results = await session.exec(
             select(ApiKey).where(
                 ApiKey.is_active == True,
@@ -98,7 +138,7 @@ class ApiKeyManager:
             return None
 
         user = await session.get(User, api_key_obj.user_id)
-        if not (user.is_active and user.is_verified):
+        if not user or not (user.is_active and user.is_verified):
             return None
         return user
 

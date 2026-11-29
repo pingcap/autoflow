@@ -49,7 +49,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
-    openapi_url=f"{settings.API_V1_STR}/openapi.json",
+    openapi_url=settings.openapi_url,
     generate_unique_id_function=custom_generate_unique_id,
     lifespan=lifespan,
 )

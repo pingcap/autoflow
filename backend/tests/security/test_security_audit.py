@@ -269,7 +269,6 @@ def test_synopsis_and_kb_scoped_audit_commit_together(database, monkeypatch):
     AuditTestEntity.__table__.create(database)
     monkeypatch.setattr(module, "get_entity_description_embedding", lambda *args: [0.0])
     monkeypatch.setattr(module, "get_entity_metadata_embedding", lambda *args: [0.0])
-    monkeypatch.setattr(module, "TiDBGraphStore", lambda **kwargs: Mock())
     editor = module.TiDBGraphEditor.__new__(module.TiDBGraphEditor)
     editor.knowledge_base_id = 17
     editor._entity_db_model = AuditTestEntity

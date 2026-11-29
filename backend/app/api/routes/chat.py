@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from fastapi_pagination import Params, Page
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 
+from app.security.chat_origin import chat_origin
 from app.auth.chat_access import can_continue_chat
 from app.api.deps import (
     SessionDep,
@@ -81,7 +82,7 @@ def chats(
     user: OptionalUserDep,
     chat_request: ChatRequest,
 ):
-    origin = request.headers.get("Origin") or request.headers.get("Referer")
+    origin = chat_origin(request.headers.get("Origin") or request.headers.get("Referer"))
     browser_id = request.state.browser_id
 
     try:

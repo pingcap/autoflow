@@ -93,7 +93,8 @@ def test_creator_can_generate_and_refresh_without_losing_previous_result(
         chat_service.ChatEngineConfig, "from_engine", lambda *_a, **_kw: config
     )
     args = (req("h2.fixture-one"), Response(), db, None, 1)
-    assert routes.get_recommended_questions(*args) == ["First?"]
+    assert routes.get_recommended_questions(*args) == []
+    assert routes.refresh_recommended_questions(*args, refresh=False) == ["First?"]
     assert routes.get_recommended_questions(*args) == ["First?"]
     with pytest.raises(HTTPException):
         routes.refresh_recommended_questions(*args)

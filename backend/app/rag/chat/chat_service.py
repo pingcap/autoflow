@@ -159,6 +159,8 @@ def get_graph_data_from_chat_message(
 def get_chat_message_subgraph(
     db_session: Session, chat_message: DBChatMessage, user: User | None = None
 ) -> KnowledgeGraphRetrievalResult:
+    if not chat_message.graph_data:
+        raise HTTPException(status_code=404, detail="Stored graph is unavailable")
     chat_engine: ChatEngine = chat_message.chat.engine
     engine_config = ChatEngineConfig.from_engine(
         chat_engine, need_public=not can_use_private_engines(user)

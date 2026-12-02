@@ -36,16 +36,21 @@ def download(tmp_path, monkeypatch):
 
     with engine.begin() as conn:
         for statement in [
-            "CREATE TABLE documents (id integer, source_uri text)",
-            "CREATE TABLE uploads (path text, name text, mime_type text)",
+            "CREATE TABLE documents (id integer, source_uri text, data_source_id integer)",
+            "CREATE TABLE data_sources (id integer, user_id text, data_source_type text, deleted_at text)",
+            "CREATE TABLE uploads (path text, name text, mime_type text, user_id text)",
             "CREATE TABLE chats (id text, user_id text, engine_id integer, visibility integer, deleted_at text, engine_options json, browser_id text)",
             "CREATE TABLE chat_engines (id integer, is_public integer, deleted_at text, engine_options json)",
             "CREATE TABLE chat_messages (id integer, role text, chat_id text, sources json)",
         ]:
             conn.exec_driver_sql(statement)
-        conn.exec_driver_sql("INSERT INTO documents VALUES (1, ?)", (name,))
+        conn.exec_driver_sql("INSERT INTO documents VALUES (1, ?, 7)", (name,))
         conn.exec_driver_sql(
-            "INSERT INTO uploads VALUES (?, 'Guide.txt', 'text/plain')", (name,)
+            "INSERT INTO data_sources VALUES (7, ?, 'file', NULL)", (owner_id.hex,)
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO uploads VALUES (?, 'Guide.txt', 'text/plain', ?)",
+            (name, owner_id.hex),
         )
         conn.exec_driver_sql(
             "INSERT INTO chats VALUES (?, ?, 1, 1, NULL, '{}', NULL)",

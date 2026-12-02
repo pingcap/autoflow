@@ -1,10 +1,13 @@
 import logging
 import uuid
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
+from threading import BoundedSemaphore
 from http import HTTPStatus
 from typing import Optional
 
 from fastapi import Depends, Request, HTTPException
+from fastapi.security import OAuth2PasswordRequestForm
 from fastapi_users import BaseUserManager, FastAPIUsers, UUIDIDMixin
 from fastapi_users.authentication import (
     AuthenticationBackend,
@@ -25,15 +28,53 @@ from app.core.db import get_db_async_session
 from app.models import User, UserSession
 from app.auth.db import get_user_db, get_user_session_db
 from app.auth.api_keys import api_key_manager
+from app.auth.hash_workers import run_bounded_hash
 from app.auth.passwords import PASSWORD_REQUIREMENT, valid_new_password
 from app.auth.schemas import UserCreate, UserUpdate
 
 logger = logging.getLogger(__name__)
 
 
+# Argon2 is memory-intensive. Allow one active verification and one waiter per API worker.
+_password_workers = ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="password-login"
+)
+_password_slots = BoundedSemaphore(2)
+
+
 class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
     reset_password_token_secret = settings.SECRET_KEY
     verification_token_secret = settings.SECRET_KEY
+
+    async def authenticate(self, credentials: OAuth2PasswordRequestForm) -> User | None:
+        try:
+            user = await self.get_by_email(credentials.username)
+        except UserNotExists:
+            await run_bounded_hash(
+                _password_workers,
+                _password_slots,
+                "Password verification busy",
+                self.password_helper.hash,
+                credentials.password,
+            )
+            return None
+
+        verified, replacement = await run_bounded_hash(
+            _password_workers,
+            _password_slots,
+            "Password verification busy",
+            self.password_helper.verify_and_update,
+            credentials.password,
+            user.hashed_password,
+        )
+        if not verified:
+            return None
+        if (
+            replacement is not None
+            and not await self.user_db.upgrade_verified_password_hash(user, replacement)
+        ):
+            return None
+        return user
 
     async def validate_password(self, password: str, user: UserCreate | User) -> None:
         if not valid_new_password(password):

@@ -1,12 +1,15 @@
 """Bound password verification across API replicas before checking credentials."""
 
+import asyncio
 import hashlib
 import hmac
 import ipaddress
 import logging
 from functools import lru_cache
+from collections.abc import AsyncIterator
 
 from fastapi import HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from redis import Redis
 from redis.exceptions import RedisError
 from starlette.concurrency import run_in_threadpool
@@ -57,40 +60,68 @@ return 0
 """
 
 
+def login_ref(kind: str, identity: str) -> str:
+    data = f"autoflow-login-v1\0{kind}:{identity}".encode()
+    return hmac.new(settings.SECRET_KEY.encode(), data, hashlib.sha256).hexdigest()
+
+
 def reserve_login(account: str, peer: str) -> None:
-    secret = settings.SECRET_KEY.encode()
-    prefix = "af:login:{autoflow}:v1:"
-
-    def key(kind: str, identity: str) -> str:
-        data = f"autoflow-login-v1\0{kind}:{identity}".encode()
-        return prefix + kind + ":" + hmac.new(secret, data, hashlib.sha256).hexdigest()
-
     try:
         retry = get_login_redis().eval(
-            RESERVE, 2, key("account", account), key("ip", ip_bucket(peer)), 10, 60
+            RESERVE,
+            2,
+            "af:login:{autoflow}:v1:account:" + login_ref("account", account),
+            "af:login:{autoflow}:v1:ip:" + login_ref("ip", ip_bucket(peer)),
+            10,
+            60,
         )
     except (RedisError, ValueError):
-        logger.warning(
-            "Password login admission unavailable",
-            extra={"event": "login_store_unavailable"},
-        )
         raise HTTPException(
             503, "Login temporarily unavailable.", headers={"Retry-After": "5"}
         ) from None
     if retry:
-        logger.info("Password login throttled", extra={"event": "login_throttled"})
         raise HTTPException(
             429, "Too many login attempts.", headers={"Retry-After": str(retry)}
         )
 
 
-async def admit_password_login(request: Request) -> None:
+async def admit_password_login(request: Request) -> AsyncIterator[None]:
     # FastAPI Users also mounts logout on this router. Logout must always work.
     if request.scope["route"].name != "auth:database.login":
+        yield
         return
     form = await request.form()
     raw = form.get("username")
     account = raw.strip().casefold() if isinstance(raw, str) and len(raw) <= 320 else ""
     # The ASGI server resolves forwarded addresses only from its trusted proxies.
     peer = request.client.host if request.client else "unknown"
-    await run_in_threadpool(reserve_login, account, peer)
+    status = 500
+    try:
+        await run_in_threadpool(reserve_login, account, peer)
+        yield
+        status = 204
+    except HTTPException as exc:
+        status = exc.status_code
+        raise
+    except RequestValidationError:
+        status = 422
+        raise
+    except asyncio.CancelledError:
+        status = 499
+        raise
+    finally:
+        account_ref = login_ref("account", account)
+        source_ref = login_ref("ip", ip_bucket(peer))
+        logger.log(
+            logging.WARNING if status >= 500 else logging.INFO,
+            "password_login status=%s account_ref=%s source_ref=%s",
+            status,
+            account_ref,
+            source_ref,
+            extra={
+                "event": "password_login",
+                "status": status,
+                "account_ref": account_ref,
+                "source_ref": source_ref,
+            },
+        )

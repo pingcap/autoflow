@@ -1,3 +1,4 @@
+import logging
 import os
 import secrets
 from concurrent.futures import ThreadPoolExecutor
@@ -150,7 +151,7 @@ def test_atomic_admission_and_expiry(redis_store, monkeypatch):
 
 
 def test_existing_cookie_can_sign_out_during_an_admission_store_outage(
-    redis_store, monkeypatch, tmp_path, password_login
+    redis_store, monkeypatch, tmp_path, password_login, caplog
 ):
     import asyncio
     from fastapi import FastAPI
@@ -188,6 +189,7 @@ def test_existing_cookie_can_sign_out_during_an_admission_store_outage(
                     )
                 )
 
+    caplog.set_level(logging.INFO, logger=login_limits.__name__)
     asyncio.run(create_account())
     app = FastAPI()
     app.include_router(api_router, prefix="/api/v1")
@@ -208,5 +210,11 @@ def test_existing_cookie_can_sign_out_during_an_admission_store_outage(
             assert client.post("/api/v1/auth/logout").status_code == 204
             assert client.post("/api/v1/auth/logout").status_code == 401
             broken.eval.assert_called_once()
+            events = [
+                record
+                for record in caplog.records
+                if getattr(record, "event", None) == "password_login"
+            ]
+            assert [record.status for record in events] == [204, 503]
     finally:
         asyncio.run(engine.dispose())

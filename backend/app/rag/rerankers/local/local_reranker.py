@@ -1,7 +1,8 @@
-from typing import Any, List, Optional
-import requests
+from typing import List, Optional
 
-from llama_index.core.bridge.pydantic import Field, PrivateAttr
+from app.rag.local_model_http import local_model_endpoint, post_local_model
+
+from llama_index.core.bridge.pydantic import Field
 from llama_index.core.callbacks import CBEventType, EventPayload
 from llama_index.core.instrumentation import get_dispatcher
 from llama_index.core.instrumentation.events.rerank import (
@@ -16,7 +17,7 @@ dispatcher = get_dispatcher(__name__)
 
 class LocalRerank(BaseNodePostprocessor):
     api_url: str = Field(
-        default="http://127.0.0.1:5001/api/v1/reranker",
+        default_factory=lambda: local_model_endpoint("reranker"),
         description="API url.",
     )
     model: str = Field(
@@ -26,18 +27,15 @@ class LocalRerank(BaseNodePostprocessor):
 
     top_n: int = Field(description="Top N nodes to return.")
 
-    _session: Any = PrivateAttr()
-
     def __init__(
         self,
         top_n: int = 2,
         model: str = "BAAI/bge-reranker-v2-m3",
-        api_url: str = "http://127.0.0.1:5001/api/v1/reranker",
+        api_url: str | None = None,
     ):
         super().__init__(top_n=top_n, model=model)
-        self.api_url = api_url
+        self.api_url = api_url or self.api_url
         self.model = model
-        self._session = requests.Session()
 
     @classmethod
     def class_name(cls) -> str:
@@ -75,18 +73,17 @@ class LocalRerank(BaseNodePostprocessor):
                 node.node.get_content(metadata_mode=MetadataMode.EMBED)
                 for node in nodes
             ]
-            resp = self._session.post(  # type: ignore
+            resp_json = post_local_model(
                 self.api_url,
-                json={
+                "reranker",
+                {
                     "query": query_bundle.query_str,
                     "model": self.model,
                     "passages": texts,
                 },
             )
-            resp.raise_for_status()
-            resp_json = resp.json()
             if "scores" not in resp_json:
-                raise RuntimeError(f"Got error from reranker: {resp_json}")
+                raise RuntimeError("Local reranker returned a response without scores")
 
             results = zip(range(len(nodes)), resp_json["scores"])
             results = sorted(results, key=lambda x: x[1], reverse=True)[: self.top_n]

@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     )
     API_V1_STR: str = "/api/v1"
     SECRET_KEY: str
+    SIDECAR_AUTH_TOKEN: SecretStr | None = None
+    LOCAL_MODEL_SERVICE_ORIGIN: str = "http://local-embedding-reranker:5001"
     DOMAIN: str = "localhost"
     ENVIRONMENT: Environment = Environment.PRODUCTION
     ENABLE_API_DOCS: bool = False

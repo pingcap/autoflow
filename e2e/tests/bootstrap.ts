@@ -1,4 +1,4 @@
-import { azureChatConfig } from '../utils/azure-chat-config.cjs';
+import { chatTestSettings } from '../utils/azure-chat-config.cjs';
 import { readModelVerification } from '../utils/model-verification';
 import { expect, test } from '@playwright/test';
 
@@ -13,9 +13,6 @@ test('Bootstrap', async ({ browser, page }) => {
   const {
     USERNAME,
     PASSWORD,
-    E2E_LLM_PROVIDER,
-    E2E_LLM_MODEL,
-    E2E_LLM_CREDENTIALS,
     E2E_EMBEDDING_PROVIDER,
     E2E_EMBEDDING_MODEL,
     E2E_EMBEDDING_CREDENTIALS,
@@ -23,6 +20,7 @@ test('Bootstrap', async ({ browser, page }) => {
     E2E_RERANKER_MODEL,
     E2E_RERANKER_CREDENTIALS,
   } = process.env;
+  const chat = chatTestSettings(process.env);
 
   await test.step('Visit home page', async () => {
     await page.goto('/');
@@ -128,7 +126,7 @@ test('Bootstrap', async ({ browser, page }) => {
     }
   });
 
-  await test.step(`Create Default LLM (${E2E_LLM_PROVIDER} ${E2E_LLM_MODEL})`, async () => {
+  await test.step(`Create Default LLM (${chat.provider} ${chat.model})`, async () => {
     await clickTab('LLMs', '/llms');
 
     await page.getByText('Loading Data').waitFor({ state: 'detached' });
@@ -142,19 +140,18 @@ test('Bootstrap', async ({ browser, page }) => {
       // Select provider
       await page.getByLabel('Provider').locator('..').locator('button').click();
       await page.getByRole('option').filter({
-        has: page.getByText(E2E_LLM_PROVIDER, { exact: true }),
+        has: page.getByText(chat.provider, { exact: true }),
       }).click();
 
       // Fill model if provided
-      if (E2E_LLM_MODEL) {
+      if (chat.model) {
         const modelInput = await page.waitForSelector('[name=model]');
-        await modelInput.fill(E2E_LLM_MODEL);
+        await modelInput.fill(chat.model);
       }
 
-      const azure = azureChatConfig(process.env);
-      if (azure) {
+      if (chat.config) {
         await page.getByRole('button', { name: 'Advanced Settings' }).click();
-        const config = JSON.stringify(azure);
+        const config = JSON.stringify(chat.config);
         const editor = page.locator('div:has(+ input[name="config"]) .monaco-editor');
         await editor.click();
         await page.keyboard.press('ControlOrMeta+a');
@@ -171,7 +168,7 @@ test('Bootstrap', async ({ browser, page }) => {
 
       // Fill credentials
       const credentialsInput = await page.waitForSelector('[name=credentials]');
-      await credentialsInput.fill(E2E_LLM_CREDENTIALS);
+      await credentialsInput.fill(chat.credentials);
 
       // Click create button
       const createButton = page.getByRole('button', { name: 'Create LLM' });

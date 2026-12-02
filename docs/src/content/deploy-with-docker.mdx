@@ -8,6 +8,14 @@ This document provides instructions for deploying the entire Autoflow applicatio
 
 Generate a separate `REDIS_PASSWORD` with `openssl rand -hex 32` and save it in the private `.env` before starting or upgrading the stack. Recreate Redis, the backend and the background worker together when rotating it. To use an external store, set `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` explicitly. For local E2E runs, export a fresh Redis password before running both preparation and test scripts. CI generates one per run.
 
+Password sign-in uses Redis to share one-minute limits across API replicas: 10 attempts per normalized account and 60 per client IPv4 address or IPv6 /64. Both successful and unsuccessful submissions count. A limited request receives HTTP 429 with a retry interval. If Redis is unavailable, sign-in returns HTTP 503 and existing sessions can still sign out. Use the same `SECRET_KEY` and Redis service on every API replica. The default is the Celery Redis broker. Set `LOGIN_REDIS_URL` for a separate Redis service or when Celery uses a different broker type.
+
+Behind a reverse proxy, configure the ASGI server’s `FORWARDED_ALLOW_IPS` with only the addresses of your trusted proxies. The proxy must replace untrusted forwarded headers before passing requests to the API. Without a trusted proxy, clients behind the same connection source share its limit.
+
+Each API worker runs one password derivation at a time and allows one additional check to wait. When both places are occupied, the API returns HTTP 503 with a retry interval. Password login audit events record the outcome and keyed account and network references. Operators can use those references to correlate failures without retaining submitted credentials, email addresses or source IPs in the login event.
+
+
+
 ## Prerequisites
 
 - Set up a TiDB cluster, you can use either:
@@ -88,7 +96,11 @@ Generate a separate `REDIS_PASSWORD` with `openssl rand -hex 32` and save it in 
     docker compose up
     ```
 
-    If you want to use the built-in local embedding reranker, start the services with the following command:
+    For the optional bundled model service, generate a distinct token with `openssl rand -hex 32` and set `SIDECAR_AUTH_TOKEN` in the private deployment `.env`. The API, background worker and model service must receive the same value. The provider form can keep its existing placeholder. Local inference requires client and server versions that support this token.
+
+    On upgrade, first roll out compatible backend and background images with the token while the old model service is still running. Then rebuild and recreate the model service. The Compose release files pin backend images, so select a release containing the authenticated client or build it from the same revision. For rotation, drain model work and recreate all three services with the replacement token before resuming.
+
+    Start the profile with:
 
     ```bash
     docker compose --profile local-embedding-reranker build local-embedding-reranker

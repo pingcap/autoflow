@@ -13,8 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.responses import JSONResponse
 
 try:
+    from .limits import MAX_BODY_BYTES, MAX_CHARACTERS, MAX_ITEMS, MAX_TEXT
     from .model_manifest import EMBEDDING_MODELS, RERANKER_MODELS
 except ImportError:
+    from limits import MAX_BODY_BYTES, MAX_CHARACTERS, MAX_ITEMS, MAX_TEXT
     from model_manifest import EMBEDDING_MODELS, RERANKER_MODELS
 
 logger = logging.getLogger(__name__)
@@ -29,8 +31,6 @@ if (
     or DEFAULT_RERANKER_MODEL not in RERANKER_MODELS
 ):
     raise ValueError("Default models must be listed in the image's model manifest")
-MAX_BODY_BYTES = 1024 * 1024
-MAX_TOTAL_CHARACTERS = 65536
 EMBEDDING_MODEL_DICT = {}
 RERANKER_MODEL_DICT = {}
 MODEL_LOCK = Lock()
@@ -53,12 +53,16 @@ class RequestBoundary:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        if scope["path"] != "/api/v1/healthz":
-            headers = dict(scope.get("headers", []))
+        if not (scope["method"] == "GET" and scope["path"] == "/api/v1/healthz"):
+            credentials = [v for k, v in scope["headers"] if k == b"authorization"]
             expected = ("Bearer " + authentication_token()).encode()
-            if not hmac.compare_digest(headers.get(b"authorization", b""), expected):
+            if len(credentials) != 1 or not hmac.compare_digest(
+                credentials[0], expected
+            ):
                 return await JSONResponse(
-                    {"detail": "Authentication required"}, status_code=401
+                    {"detail": "Authentication required"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": "Bearer"},
                 )(scope, receive, send)
         body = bytearray()
         try:
@@ -67,11 +71,12 @@ class RequestBoundary:
                     message = await receive()
                     if message["type"] == "http.disconnect":
                         return
-                    body.extend(message.get("body", b""))
-                    if len(body) > MAX_BODY_BYTES:
+                    chunk = message.get("body", b"")
+                    if len(body) + len(chunk) > MAX_BODY_BYTES:
                         return await JSONResponse(
                             {"detail": "Request too large"}, status_code=413
                         )(scope, receive, send)
+                    body.extend(chunk)
                     if not message.get("more_body", False):
                         break
         except TimeoutError:
@@ -126,8 +131,8 @@ def get_reranker_model(model_name):
         return RERANKER_MODEL_DICT[model_name]
 
 
-Text = Annotated[str, Field(min_length=1, max_length=8192)]
-Texts = Annotated[list[Text], Field(min_length=1, max_length=32)]
+Text = Annotated[str, Field(min_length=1, max_length=MAX_TEXT)]
+Texts = Annotated[list[Text], Field(min_length=1, max_length=MAX_ITEMS)]
 
 
 class EmbeddingRequest(BaseModel):
@@ -138,7 +143,7 @@ class EmbeddingRequest(BaseModel):
 
     @model_validator(mode="after")
     def bounded(self):
-        if sum(map(len, self.sentences)) > MAX_TOTAL_CHARACTERS:
+        if sum(map(len, self.sentences)) > MAX_CHARACTERS:
             raise ValueError("Too much embedding input")
         if self.model not in EMBEDDING_MODELS:
             raise ValueError("Embedding model is not approved")
@@ -158,7 +163,10 @@ class RerankerRequest(BaseModel):
 
     @model_validator(mode="after")
     def bounded(self):
-        if len(self.query) + sum(map(len, self.passages)) > MAX_TOTAL_CHARACTERS:
+        if (
+            len(self.query) * len(self.passages) + sum(map(len, self.passages))
+            > MAX_CHARACTERS
+        ):
             raise ValueError("Too much reranker input")
         if self.model not in RERANKER_MODELS:
             raise ValueError("Reranker model is not approved")

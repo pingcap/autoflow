@@ -12,8 +12,8 @@ from urllib.request import Request, urlopen
 if os.geteuid() == 0:
     raise RuntimeError("The model service must run as an unprivileged user")
 
-os.environ["SIDECAR_AUTH_TOKEN"] = secrets.token_urlsafe(32)
 base = "http://127.0.0.1:5001/api/v1"
+token = secrets.token_urlsafe(32)
 server = subprocess.Popen(
     [
         sys.executable,
@@ -24,18 +24,19 @@ server = subprocess.Popen(
         "127.0.0.1",
         "--port",
         "5001",
-    ]
+    ],
+    env={**os.environ, "SIDECAR_AUTH_TOKEN": token},
 )
 
 
-def post(endpoint, payload):
+def post(endpoint, payload, *, authenticated=True):
+    headers = {"Content-Type": "application/json"}
+    if authenticated:
+        headers["Authorization"] = "Bearer " + token
     request = Request(
         base + endpoint,
         data=json.dumps(payload).encode(),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": "Bearer " + os.environ["SIDECAR_AUTH_TOKEN"],
-        },
+        headers=headers,
     )
     with urlopen(request, timeout=180) as response:
         return json.load(response)
@@ -58,6 +59,12 @@ try:
         ("/embedding", {"sentences": ["hello"]}),
         ("/reranker", {"query": "hello", "passages": ["world"]}),
     ]:
+        try:
+            post(endpoint, payload, authenticated=False)
+        except HTTPError as error:
+            assert error.code == 401
+        else:
+            raise AssertionError("Inference accepted an unauthenticated request")
         try:
             post(endpoint, dict(payload, model="sample/unlisted-model"))
         except HTTPError as error:

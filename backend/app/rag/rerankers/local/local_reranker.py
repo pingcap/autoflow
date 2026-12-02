@@ -1,6 +1,11 @@
-from typing import Any, List, Optional
-from app.security.provider_http import ProviderSession
-from app.rag.local_model_batches import local_model_batches
+from typing import List, Optional
+
+from app.rag.local_model_http import (
+    batch_results,
+    local_model_batches,
+    local_model_endpoint,
+    post_local_model,
+)
 
 from llama_index.core.bridge.pydantic import Field, PrivateAttr
 from llama_index.core.callbacks import CBEventType, EventPayload
@@ -17,7 +22,7 @@ dispatcher = get_dispatcher(__name__)
 
 class LocalRerank(BaseNodePostprocessor):
     api_url: str = Field(
-        default="http://127.0.0.1:5001/api/v1/reranker",
+        default_factory=lambda: local_model_endpoint("reranker"),
         description="API url.",
     )
     model: str = Field(
@@ -27,20 +32,19 @@ class LocalRerank(BaseNodePostprocessor):
 
     top_n: int = Field(description="Top N nodes to return.")
 
-    _session: Any = PrivateAttr()
+    _api_key: str | None = PrivateAttr(default=None)
 
     def __init__(
         self,
         top_n: int = 2,
         model: str = "BAAI/bge-reranker-v2-m3",
-        api_url: str = "http://127.0.0.1:5001/api/v1/reranker",
-        api_key: str = "",
+        api_url: str | None = None,
+        api_key: str | None = None,
     ):
         super().__init__(top_n=top_n, model=model)
-        self.api_url = api_url
+        self.api_url = api_url or self.api_url
+        self._api_key = api_key
         self.model = model
-        self._session = ProviderSession(self.api_url)
-        self._session.headers["Authorization"] = f"Bearer {api_key}"
 
     @classmethod
     def class_name(cls) -> str:
@@ -79,22 +83,18 @@ class LocalRerank(BaseNodePostprocessor):
                 for node in nodes
             ]
             scores = []
-            for batch in local_model_batches(texts, query=query_bundle.query_str):
-                with self._session.post(
+            query = query_bundle.query_str
+            for batch in local_model_batches(
+                self.api_url, "reranker", texts, query=query
+            ):
+                response = post_local_model(
                     self.api_url,
-                    json={
-                        "query": query_bundle.query_str,
-                        "model": self.model,
-                        "passages": batch,
-                    },
-                ) as response:
-                    response.raise_for_status()
-                    values = response.json().get("scores")
-                    if not isinstance(values, list) or len(values) != len(batch):
-                        raise RuntimeError(
-                            "Local reranker returned an invalid response"
-                        )
-                    scores.extend(values)
+                    "reranker",
+                    {"query": query, "model": self.model, "passages": batch},
+                    api_key=self._api_key,
+                )
+                scores.extend(batch_results(response, "scores", len(batch)))
+
             results = zip(range(len(nodes)), scores)
             results = sorted(results, key=lambda x: x[1], reverse=True)[: self.top_n]
 

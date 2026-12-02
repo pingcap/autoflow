@@ -272,10 +272,10 @@ def prepare_provider_config(kind, provider, model, config, credentials):
             default = "https://open.bigmodel.cn/api/paas/v4"
         result.setdefault(field, default)
     if provider == "local":
-        result.setdefault(
-            "api_url",
-            f"http://local-embedding-reranker:5001/api/v1/{'embedding' if kind == 'embedding' else 'reranker'}",
-        )
+        operation = "embedding" if kind == "embedding" else "reranker"
+        origin = settings.LOCAL_MODEL_SERVICE_ORIGIN.removesuffix("/")
+        managed_endpoint = f"{origin}/api/v1/{operation}"
+        result.setdefault("api_url", managed_endpoint)
     if provider in {"azure_openai", "baisheng"} and not result.get(
         "azure_endpoint" if provider == "azure_openai" else "api_url"
     ):
@@ -283,6 +283,12 @@ def prepare_provider_config(kind, provider, model, config, credentials):
     allowed = PUBLIC_ORIGINS.get(provider, set()) | {
         endpoint_origin(origin) for origin in settings.PROVIDER_ALLOWED_ORIGINS
     }
+    if (
+        provider == "local"
+        and result["api_url"] == managed_endpoint
+        and settings.SIDECAR_AUTH_TOKEN
+    ):
+        allowed.add(endpoint_origin(managed_endpoint))
     for field in ENDPOINT_FIELDS & result.keys():
         if endpoint_origin(result[field]) not in allowed:
             raise ProviderConfigurationError(
@@ -324,7 +330,14 @@ def prepare_provider_config(kind, provider, model, config, credentials):
                 "Explicit AWS credentials and region are required"
             )
     elif provider == "local":
-        if not isinstance(credentials, str) or not re.fullmatch(
+        if result["api_url"] == managed_endpoint and settings.SIDECAR_AUTH_TOKEN:
+            from app.rag.local_model_http import local_model_headers
+
+            try:
+                local_model_headers(managed_endpoint, operation)
+            except ValueError as error:
+                raise ProviderConfigurationError(str(error)) from None
+        elif not isinstance(credentials, str) or not re.fullmatch(
             r"[A-Za-z0-9._~+/-]{32,128}={0,2}", credentials
         ):
             raise ProviderConfigurationError(

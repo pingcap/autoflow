@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     SECRET_KEY: SecretStr
     DATA_ENCRYPTION_KEY: SecretStr
+    SIDECAR_AUTH_TOKEN: SecretStr | None = None
+    LOCAL_MODEL_SERVICE_ORIGIN: str = "http://local-embedding-reranker:5001"
     DOMAIN: str = "localhost"
     ENVIRONMENT: Environment = Environment.PRODUCTION
     ENABLE_API_DOCS: bool = False
@@ -178,6 +180,7 @@ class Settings(BaseSettings):
 
     ENABLE_QUESTION_CACHE: bool = False
 
+    LOGIN_REDIS_URL: SecretStr | None = None
     CELERY_BROKER_URL: str = "redis://redis:6379/0"
     CELERY_RESULT_BACKEND: str = "redis://redis:6379/0"
 

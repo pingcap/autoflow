@@ -1,8 +1,13 @@
-"""Jina embeddings file."""
+"""Client for the local embedding service."""
 
 from typing import Any, List, Optional
-from app.security.provider_http import ProviderSession
-from app.rag.local_model_batches import local_model_batches
+from app.rag.local_model_http import (
+    apost_local_model,
+    batch_results,
+    local_model_batches,
+    local_model_endpoint,
+    post_local_model,
+)
 
 from llama_index.core.base.embeddings.base import DEFAULT_EMBED_BATCH_SIZE
 from llama_index.core.bridge.pydantic import Field, PrivateAttr
@@ -17,49 +22,45 @@ class _APICaller:
         self,
         model: str,
         api_url: str,
-        api_key: str,
+        api_key: str | None = None,
         normalize_embeddings: bool = True,
         **kwargs: Any,
     ) -> None:
         self.api_url = api_url
+        self.api_key = api_key
         self.model = model
         self.normalize_embeddings = normalize_embeddings
-        self._session = ProviderSession(api_url)
-        self._session.headers["Authorization"] = f"Bearer {api_key}"
+
+    def payload(self, sentences: list[str]) -> dict:
+        return {
+            "sentences": sentences,
+            "model": self.model,
+            "normalize_embeddings": self.normalize_embeddings,
+        }
 
     def get_embeddings(self, sentences: list[str]) -> List[List[float]]:
-        """Get embeddings."""
-        # Call Jina AI Embedding API
         embeddings = []
-        for batch in local_model_batches(sentences):
-            with self._session.post(
-                self.api_url,
-                json={
-                    "sentences": batch,
-                    "model": self.model,
-                    "normalize_embeddings": self.normalize_embeddings,
-                },
-            ) as response:
-                response.raise_for_status()
-                values = response.json().get("embeddings")
-                if not isinstance(values, list) or len(values) != len(batch):
-                    raise RuntimeError(
-                        "Local embedding provider returned an invalid response"
-                    )
-                embeddings.extend(values)
+        for batch in local_model_batches(self.api_url, "embedding", sentences):
+            response = post_local_model(
+                self.api_url, "embedding", self.payload(batch), api_key=self.api_key
+            )
+            embeddings.extend(batch_results(response, "embeddings", len(batch)))
         return embeddings
 
     async def aget_embeddings(self, sentences: list[str]) -> List[List[float]]:
-        """Asynchronously get text embeddings."""
-        import asyncio
-
-        return await asyncio.to_thread(self.get_embeddings, sentences)
+        embeddings = []
+        for batch in local_model_batches(self.api_url, "embedding", sentences):
+            response = await apost_local_model(
+                self.api_url, "embedding", self.payload(batch), api_key=self.api_key
+            )
+            embeddings.extend(batch_results(response, "embeddings", len(batch)))
+        return embeddings
 
 
 class LocalEmbedding(BaseEmbedding):
     model: str = Field(
         default="BAAI/bge-m3",
-        description="The model to use when calling Jina AI API",
+        description="The model to use for local embeddings",
     )
 
     _encoding_queries: str = PrivateAttr()
@@ -69,9 +70,9 @@ class LocalEmbedding(BaseEmbedding):
     def __init__(
         self,
         model: str = "BAAI/bge-m3",
-        api_url: str = "http://127.0.0.1:5001/api/v1/embedding",
+        api_url: str | None = None,
+        api_key: str | None = None,
         normalize_embeddings: bool = True,
-        api_key: str = "",
         embed_batch_size: int = DEFAULT_EMBED_BATCH_SIZE,
         callback_manager: Optional[CallbackManager] = None,
         **kwargs: Any,
@@ -84,7 +85,7 @@ class LocalEmbedding(BaseEmbedding):
         )
         self._api: _APICaller = _APICaller(
             model=model,
-            api_url=api_url,
+            api_url=api_url or local_model_endpoint("embedding"),
             api_key=api_key,
             normalize_embeddings=normalize_embeddings,
         )

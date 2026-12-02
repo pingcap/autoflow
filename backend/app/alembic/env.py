@@ -6,6 +6,7 @@ from sqlmodel import SQLModel
 from tidb_vector.sqlalchemy import VectorType
 
 from app.core.config import settings
+from app.core.db_tls import require_sync_tls
 from app.models import *  # noqa
 from app.models.knowledge_base_scoped.table_naming import (
     KB_CHUNKS_TABLE_PATTERN,
@@ -84,6 +85,9 @@ def run_migrations_online():
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
+
+    if settings.TIDB_SSL:
+        require_sync_tls(connectable)
 
     with connectable.connect() as connection:
         connection.dialect.ischema_names["vector"] = VectorType

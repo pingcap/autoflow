@@ -7,11 +7,26 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.core.config import settings
+from local_embedding_reranker.limits import inference_batches
 
 
 def local_model_endpoint(operation: str) -> str:
     origin = settings.LOCAL_MODEL_SERVICE_ORIGIN.removesuffix("/")
     return f"{origin}/api/v1/{operation}"
+
+
+def local_model_batches(url, operation, texts, *, query=""):
+    if url == local_model_endpoint(operation):
+        yield from inference_batches(texts, query=query)
+    elif texts:
+        yield texts
+
+
+def batch_results(response, field, count):
+    values = response.get(field)
+    if not isinstance(values, list) or len(values) != count:
+        raise RuntimeError("Local model returned an unexpected result count")
+    return values
 
 
 def local_model_headers(url: str, operation: str) -> dict[str, str]:

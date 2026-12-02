@@ -1,6 +1,11 @@
 from typing import List, Optional
 
-from app.rag.local_model_http import local_model_endpoint, post_local_model
+from app.rag.local_model_http import (
+    batch_results,
+    local_model_batches,
+    local_model_endpoint,
+    post_local_model,
+)
 
 from llama_index.core.bridge.pydantic import Field
 from llama_index.core.callbacks import CBEventType, EventPayload
@@ -73,19 +78,19 @@ class LocalRerank(BaseNodePostprocessor):
                 node.node.get_content(metadata_mode=MetadataMode.EMBED)
                 for node in nodes
             ]
-            resp_json = post_local_model(
-                self.api_url,
-                "reranker",
-                {
-                    "query": query_bundle.query_str,
-                    "model": self.model,
-                    "passages": texts,
-                },
-            )
-            if "scores" not in resp_json:
-                raise RuntimeError("Local reranker returned a response without scores")
+            scores = []
+            query = query_bundle.query_str
+            for batch in local_model_batches(
+                self.api_url, "reranker", texts, query=query
+            ):
+                response = post_local_model(
+                    self.api_url,
+                    "reranker",
+                    {"query": query, "model": self.model, "passages": batch},
+                )
+                scores.extend(batch_results(response, "scores", len(batch)))
 
-            results = zip(range(len(nodes)), resp_json["scores"])
+            results = zip(range(len(nodes)), scores)
             results = sorted(results, key=lambda x: x[1], reverse=True)[: self.top_n]
 
             new_nodes = []

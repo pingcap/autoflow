@@ -40,6 +40,22 @@ class TiDBGraphEditor:
                 model=OpenAIEmbeddingModelType.TEXT_EMBED_3_SMALL
             )
 
+    def _record_update(self, session, target_type, record, before):
+        after = record.screenshot()
+        changed_fields = sorted(key for key in after if before.get(key) != after[key])
+        create_staff_action_log(
+            session,
+            "update",
+            target_type,
+            record.id,
+            {},
+            {
+                "knowledge_base_id": self.knowledge_base_id,
+                "changed_fields": changed_fields,
+            },
+            commit=False,
+        )
+
     def get_entity(self, session: Session, entity_id: int) -> Optional[SQLModel]:
         return session.get(self._entity_db_model, entity_id)
 
@@ -75,12 +91,9 @@ class TiDBGraphEditor:
                 self._embed_model,
             )
             session.add(relationship)
+        self._record_update(session, "entity", entity, old_entity_dict)
         session.commit()
         session.refresh(entity)
-        new_entity_dict = entity.screenshot()
-        create_staff_action_log(
-            session, "update", "entity", entity.id, old_entity_dict, new_entity_dict
-        )
         return entity
 
     def get_entity_subgraph(
@@ -134,18 +147,11 @@ class TiDBGraphEditor:
             relationship.description,
             self._embed_model,
         )
+        self._record_update(
+            session, "relationship", relationship, old_relationship_dict
+        )
         session.commit()
         session.refresh(relationship)
-        new_relationship_dict = relationship.screenshot()
-        # FIXME: some error when create staff action log
-        create_staff_action_log(
-            session,
-            "update",
-            "relationship",
-            relationship.id,
-            old_relationship_dict,
-            new_relationship_dict,
-        )
         return relationship
 
     def search_similar_entities(

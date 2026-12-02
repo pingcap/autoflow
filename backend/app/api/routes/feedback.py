@@ -7,6 +7,7 @@ from app.rag.chat.chat_service import user_can_view_chat
 from app.api.deps import SessionDep, OptionalUserDep
 from app.models import FeedbackType, Feedback
 from app.repositories import chat_repo
+from app.security.chat_origin import chat_origin
 
 router = APIRouter()
 
@@ -39,13 +40,14 @@ def feedback(
         raise HTTPException(
             status_code=HTTPStatus.NOT_FOUND, detail="Chat message not found"
         )
+    source = origin or referer
     feedback = Feedback(
         feedback_type=request.feedback_type,
         comment=request.comment,
         chat_message_id=chat_message_id,
         chat_id=chat_message.chat_id,
         user_id=user.id if user else None,
-        origin=origin or referer,
+        origin=chat_origin(source) if source else None,
     )
     session.add(feedback)
     session.commit()

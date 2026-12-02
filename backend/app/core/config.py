@@ -1,13 +1,12 @@
 import enum
 import base64
 import hashlib
-from typing import Annotated, Any
+import json
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 from pydantic import (
     AnyUrl,
-    BeforeValidator,
     Field,
     HttpUrl,
     MySQLDsn,
@@ -22,14 +21,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing_extensions import Self
 from app.security.generation_limits import GenerationLimits
 from app.security.chat_challenge import ChatChallengeConfig
-
-
-def parse_cors(v: Any) -> list[str] | str:
-    if isinstance(v, str) and not v.startswith("["):
-        return [i.strip() for i in v.split(",")]
-    elif isinstance(v, list | str):
-        return v
-    raise ValueError(v)
 
 
 class Environment(str, enum.Enum):
@@ -83,19 +74,19 @@ class Settings(BaseSettings):
             return f"http://{self.DOMAIN}"
         return f"https://{self.DOMAIN}"
 
-    BACKEND_CORS_ORIGINS: Annotated[
-        list[AnyUrl] | str, BeforeValidator(parse_cors)
-    ] = []
+    BACKEND_CORS_ORIGINS: list[AnyUrl] | str = []
     BACKEND_CORS_ORIGIN_REGEXP: str | None = None
 
-    @field_validator("BACKEND_CORS_ORIGINS")
+    @field_validator("BACKEND_CORS_ORIGINS", mode="before")
     @classmethod
     def cors_origins_must_be_exact(cls, values):
-        import json
         from app.security.csrf import canonical_origin
 
         if isinstance(values, str):
-            values = json.loads(values)
+            if values.lstrip().startswith("["):
+                values = json.loads(values)
+            else:
+                values = [origin.strip() for origin in values.split(",")]
         if not isinstance(values, list) or len(values) > 100:
             raise ValueError("CORS requires a bounded list of exact origins")
         return [AnyUrl(canonical_origin(str(value))) for value in values]

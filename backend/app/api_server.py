@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
-from starlette.middleware.cors import CORSMiddleware
+from app.security.cors import add_credentialed_cors
 from app.security.csrf import CSRFMiddleware
 from app.security.generation import GenerationBodyLimitMiddleware
 from app.security.audit import AuditMiddleware
@@ -51,22 +51,7 @@ app.add_middleware(
     allowed_origins=[settings.server_host, *settings.BACKEND_CORS_ORIGINS],
     cookie_names=[settings.SESSION_COOKIE_NAME, settings.BROWSER_ID_COOKIE_NAME],
 )
-if settings.BACKEND_CORS_ORIGINS:
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=[
-            str(origin).rstrip("/") for origin in settings.BACKEND_CORS_ORIGINS
-        ],
-        allow_credentials=True,
-        allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=[
-            "Content-Type",
-            "Authorization",
-            "X-CSRF-Guard",
-            "X-Request-ID",
-            "X-Recaptcha-Token",
-        ],
-    )
+add_credentialed_cors(app, settings)
 
 app.add_middleware(AuditMiddleware, prefix=settings.API_V1_STR)
 

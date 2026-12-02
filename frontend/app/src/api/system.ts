@@ -52,6 +52,7 @@ export async function getBootstrapStatus (): Promise<BootstrapStatus> {
       ...await authenticationHeaders(),
     },
     credentials: 'include',
+    cache: 'no-store',
   }).then(handleResponse(bootstrapStatusSchema));
 }
 

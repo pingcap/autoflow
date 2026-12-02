@@ -211,7 +211,11 @@ The bundled service loads the following embedding model from its image. Each acc
 | --------------- | ----------------- | ---------- |
 | `BAAI/bge-m3`   | 1024              | 8192       |
 
-To configure the Local Embedding Service, set the API URL in the **Advanced Settings**:
+The bundled service authenticates the backend and worker using the deployment’s `SIDECAR_AUTH_TOKEN`. The same token covers both embedding and reranking. The provider form can keep its default credential placeholder.
+
+The backend sends this token only to the exact `/api/v1/embedding` and `/api/v1/reranker` endpoints under `LOCAL_MODEL_SERVICE_ORIGIN`. The default origin is `http://local-embedding-reranker:5001`. For a host-based backend using the development Compose port, set the origin to `http://127.0.0.1:5002` and use that origin in the saved model URLs. Remote instances require HTTPS. Other custom endpoints receive no deployment credential.
+
+Set the API URL in **Advanced Settings**:
 
 ```json
 {

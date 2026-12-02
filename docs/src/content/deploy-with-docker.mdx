@@ -70,7 +70,11 @@ Generate a separate `REDIS_PASSWORD` with `openssl rand -hex 32` and save it in 
     docker compose up
     ```
 
-    If you want to use the built-in local embedding reranker, start the services with the following command:
+    For the optional bundled model service, generate a distinct token with `openssl rand -hex 32` and set `SIDECAR_AUTH_TOKEN` in the private deployment `.env`. The API, background worker and model service must receive the same value. The provider form can keep its existing placeholder. Local inference requires client and server versions that support this token.
+
+    On upgrade, first roll out compatible backend and background images with the token while the old model service is still running. Then rebuild and recreate the model service. The Compose release files pin backend images, so select a release containing the authenticated client or build it from the same revision. For rotation, drain model work and recreate all three services with the replacement token before resuming.
+
+    Start the profile with:
 
     ```bash
     docker compose --profile local-embedding-reranker build local-embedding-reranker

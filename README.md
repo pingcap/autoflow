@@ -37,7 +37,7 @@ AutoFlow is an open source graph rag (graphrag: knowledge graph rag) based knowl
 
 - [Deploy with Docker Compose](https://autoflow.tidb.ai/deploy-with-docker) (with: 4 CPU cores and 8GB RAM)
 
-  With the optional local model profile, the backend and background worker reach `local-embedding-reranker:5001` on a private Compose network. For host-based development, `docker-compose.dev.yml` publishes the model service on `127.0.0.1:5002`.
+  With the optional local model profile, the backend and background worker reach `local-embedding-reranker:5001` on a private Compose network. Set a separate random `SIDECAR_AUTH_TOKEN` in the deployment’s private `.env` before enabling this profile. For host-based development, `docker-compose.dev.yml` publishes the model service on `127.0.0.1:5002`.
 
 ## Tech Stack
 

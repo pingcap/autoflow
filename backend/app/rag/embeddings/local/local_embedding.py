@@ -1,7 +1,11 @@
-"""Jina embeddings file."""
+"""Client for the local embedding service."""
 
 from typing import Any, List, Optional
-import requests
+from app.rag.local_model_http import (
+    apost_local_model,
+    local_model_endpoint,
+    post_local_model,
+)
 
 from llama_index.core.base.embeddings.base import DEFAULT_EMBED_BATCH_SIZE
 from llama_index.core.bridge.pydantic import Field, PrivateAttr
@@ -22,49 +26,29 @@ class _APICaller:
         self.api_url = api_url
         self.model = model
         self.normalize_embeddings = normalize_embeddings
-        self._session = requests.Session()
+
+    def payload(self, sentences: list[str]) -> dict:
+        return {
+            "sentences": sentences,
+            "model": self.model,
+            "normalize_embeddings": self.normalize_embeddings,
+        }
 
     def get_embeddings(self, sentences: list[str]) -> List[List[float]]:
-        """Get embeddings."""
-        # Call Jina AI Embedding API
-        resp = self._session.post(  # type: ignore
-            self.api_url,
-            json={
-                "sentences": sentences,
-                "model": self.model,
-                "normalize_embeddings": self.normalize_embeddings,
-            },
-        )
-        resp.raise_for_status()
-        resp_json = resp.json()
-        if "embeddings" not in resp_json:
-            raise RuntimeError(
-                f"Call local embedding api {self.api_url} failed {resp.status_code}"
-            )
-
-        return resp_json["embeddings"]
+        response = post_local_model(self.api_url, "embedding", self.payload(sentences))
+        return response["embeddings"]
 
     async def aget_embeddings(self, sentences: list[str]) -> List[List[float]]:
-        """Asynchronously get text embeddings."""
-        import aiohttp
-
-        async with aiohttp.ClientSession(trust_env=True) as session:
-            async with session.post(
-                self.api_url,
-                json={
-                    "sentences": sentences,
-                    "model": self.model,
-                },
-            ) as response:
-                resp = await response.json()
-                response.raise_for_status()
-                return resp["embeddings"]
+        response = await apost_local_model(
+            self.api_url, "embedding", self.payload(sentences)
+        )
+        return response["embeddings"]
 
 
 class LocalEmbedding(BaseEmbedding):
     model: str = Field(
         default="BAAI/bge-m3",
-        description="The model to use when calling Jina AI API",
+        description="The model to use for local embeddings",
     )
 
     _encoding_queries: str = PrivateAttr()
@@ -74,7 +58,7 @@ class LocalEmbedding(BaseEmbedding):
     def __init__(
         self,
         model: str = "BAAI/bge-m3",
-        api_url: str = "http://127.0.0.1:5001/api/v1/embedding",
+        api_url: str | None = None,
         normalize_embeddings: bool = True,
         embed_batch_size: int = DEFAULT_EMBED_BATCH_SIZE,
         callback_manager: Optional[CallbackManager] = None,
@@ -87,7 +71,9 @@ class LocalEmbedding(BaseEmbedding):
             **kwargs,
         )
         self._api: _APICaller = _APICaller(
-            model=model, api_url=api_url, normalize_embeddings=normalize_embeddings
+            model=model,
+            api_url=api_url or local_model_endpoint("embedding"),
+            normalize_embeddings=normalize_embeddings,
         )
 
     @classmethod

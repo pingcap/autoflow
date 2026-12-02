@@ -59,6 +59,7 @@ services:
     ports:
       - "127.0.0.1:5002:5001"
     environment:
+      - SIDECAR_AUTH_TOKEN=${SIDECAR_AUTH_TOKEN:-}
       - PRE_LOAD_DEFAULT_EMBEDDING_MODEL=true
       - PRE_LOAD_DEFAULT_RERANKER_MODEL=false
       - TRANSFORMERS_OFFLINE=1

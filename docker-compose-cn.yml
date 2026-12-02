@@ -74,6 +74,7 @@ services:
     networks:
       - models
     environment:
+      - SIDECAR_AUTH_TOKEN=${SIDECAR_AUTH_TOKEN:-}
       - PRE_LOAD_DEFAULT_EMBEDDING_MODEL=true
       # If you want to pre-load the default reranker model, change the following environment to true
       - PRE_LOAD_DEFAULT_RERANKER_MODEL=false

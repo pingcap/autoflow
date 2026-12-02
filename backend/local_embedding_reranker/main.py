@@ -1,11 +1,14 @@
+import hmac
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
 from threading import Lock
 
 import uvicorn
 from fastapi import APIRouter, FastAPI, HTTPException
 from pydantic import BaseModel, TypeAdapter
+from starlette.responses import JSONResponse
 
 if __package__:
     from .model_manifest import EMBEDDING_MODELS, RERANKER_MODELS
@@ -130,6 +133,12 @@ def reranker_texts(request: RerankerRequest) -> RerankerResponse:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    token = os.environ.get("SIDECAR_AUTH_TOKEN", "")
+    if not re.fullmatch(r"[A-Za-z0-9._~+/-]{32,128}={0,2}", token):
+        raise RuntimeError(
+            "Set a random SIDECAR_AUTH_TOKEN before starting the model service"
+        )
+    app.state.authorization = ("Bearer " + token).encode("ascii")
     if PRE_LOAD_DEFAULT_EMBEDDING_MODEL:
         logger.info(f"Loading default embedding model: {DEFAULT_EMBEDDING_MODEL}")
         get_embedding_model(DEFAULT_EMBEDDING_MODEL)
@@ -141,7 +150,36 @@ async def lifespan(app: FastAPI):
     yield
 
 
+class InferenceAuthentication:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or (
+            scope["method"] == "GET" and scope["path"] == "/api/v1/healthz"
+        ):
+            return await self.app(scope, receive, send)
+
+        expected = getattr(scope["app"].state, "authorization", None)
+        credentials = [
+            value for name, value in scope["headers"] if name == b"authorization"
+        ]
+        if (
+            expected is None
+            or len(credentials) != 1
+            or not hmac.compare_digest(credentials[0], expected)
+        ):
+            response = JSONResponse(
+                {"detail": "Authentication required"},
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+            return await response(scope, receive, send)
+        return await self.app(scope, receive, send)
+
+
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(InferenceAuthentication)
 app.include_router(router=router, prefix="/api/v1")
 
 

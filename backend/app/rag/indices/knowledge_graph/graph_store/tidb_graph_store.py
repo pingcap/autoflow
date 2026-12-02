@@ -379,8 +379,8 @@ class TiDBGraphStore(KnowledgeGraphStore):
                 ).label("distance"),
             )
             .filter(
-                self._entity_model.name == entity.name
-                and self._entity_model.entity_type == entity_type
+                self._entity_model.name == entity.name,
+                self._entity_model.entity_type == entity_type,
             )
             .prefix_with(hint)
             .order_by(asc("distance"))

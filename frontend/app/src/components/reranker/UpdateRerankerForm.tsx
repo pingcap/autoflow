@@ -26,13 +26,15 @@ export function UpdateRerankerForm ({ reranker }: { reranker: Reranker }) {
 
   return (
     <div className="max-w-screen-sm space-y-4">
-      <GeneralSettingsForm<UpdateReranker>
+      <GeneralSettingsForm<UpdateReranker & Pick<Reranker, 'is_default'>>
         data={reranker}
         readonly={false}
         loading={transitioning}
         onUpdate={async (data, path) => {
           if (path[0] === 'is_default') {
-            await setDefault('embedding-models', reranker.id);
+            if (data.is_default) {
+              await setDefault('reranker-models', reranker.id);
+            }
           } else {
             const key = path[0] as keyof UpdateReranker;
             await updateReranker(reranker.id, {
@@ -90,7 +92,7 @@ export function UpdateRerankerForm ({ reranker }: { reranker: Reranker }) {
             <FormInput type="number" min={1} step={1} />
           </field.Basic>
         </GeneralSettingsField>
-        <GeneralSettingsField accessor={isDefaultAccessor} schema={anySchema}>
+        <GeneralSettingsField accessor={isDefaultAccessor} schema={anySchema} readonly={reranker.is_default}>
           <field.Contained label="Is Default" name="value">
             <FormSwitch />
           </field.Contained>

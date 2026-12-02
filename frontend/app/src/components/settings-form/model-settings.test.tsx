@@ -24,6 +24,23 @@ const model = {
 const originalFetch = globalThis.fetch;
 afterEach(() => { cleanup(); globalThis.fetch = originalFetch; });
 
+test('saving the reranker default targets the reranker with the selected ID', async () => {
+  const request = jest.fn<typeof fetch>().mockResolvedValue(Response.json(model));
+  globalThis.fetch = request;
+  render(<UpdateRerankerForm reranker={model} />);
+  fireEvent.click(screen.getByRole('switch', { name: 'Is Default' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+  const [url, options] = request.mock.calls[0];
+  expect(String(url)).toMatch(/\/api\/v1\/admin\/reranker-models\/7\/set_default$/);
+  expect(options?.method).toBe('PUT');
+});
+
+test('the current default reranker cannot be unset in isolation', () => {
+  render(<UpdateRerankerForm reranker={{ ...model, is_default: true }} />);
+  expect(screen.getByRole<HTMLButtonElement>('switch', { name: 'Is Default' }).disabled).toBe(true);
+});
+
 test.each([
   ['llms', () => <UpdateLlmForm llm={model} />],
   ['embedding-models', () => <UpdateEmbeddingModelForm embeddingModel={model} />],

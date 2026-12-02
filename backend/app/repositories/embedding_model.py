@@ -11,6 +11,7 @@ from app.api.admin_routes.embedding_model.models import (
     EmbeddingModelCreate,
 )
 from app.exceptions import (
+    DefaultEmbeddingModelInUse,
     DefaultEmbeddingModelNotFound,
     EmbeddingModelInUse,
     EmbeddingModelNotFound,
@@ -42,18 +43,22 @@ class EmbeddingModelRepo(BaseRepo):
             raise EmbeddingModelNotFound(model_id)
         return db_embed_model
 
-    def exists_any_model(self, session: Session) -> bool:
-        stmt = select(EmbeddingModel).with_for_update().limit(1)
-        return session.exec(stmt).one_or_none() is not None
+    def _lock_model_defaults(self, session: Session) -> dict[int, bool]:
+        # Both default writers acquire the catalog rows in primary key order.
+        stmt = (
+            select(EmbeddingModel.id, EmbeddingModel.is_default)
+            .order_by(EmbeddingModel.id)
+            .with_for_update()
+        )
+        return dict(session.exec(stmt).all())
 
     def create(self, session: Session, create: EmbeddingModelCreate):
         # If there is currently no model, the first model will be
         # set as the default model.
-        if not self.exists_any_model(session):
-            create.is_default = True
-
-        if create.is_default:
-            self._unset_default(session)
+        defaults = self._lock_model_defaults(session)
+        is_default = not defaults or bool(create.is_default)
+        if is_default:
+            self._unset_other_defaults(session, defaults)
 
         embed_model = EmbeddingModel(
             name=create.name,
@@ -62,7 +67,7 @@ class EmbeddingModelRepo(BaseRepo):
             vector_dimension=create.vector_dimension,
             config=create.config,
             credentials=create.credentials,
-            is_default=create.is_default,
+            is_default=is_default,
         )
         session.add(embed_model)
         session.commit()
@@ -139,17 +144,41 @@ class EmbeddingModelRepo(BaseRepo):
             raise DefaultEmbeddingModelNotFound()
         return embed_model
 
-    def _unset_default(self, session: Session):
+    def _unset_other_defaults(
+        self, session: Session, defaults: dict[int, bool], keep_id: int | None = None
+    ):
+        displaced = [
+            model_id
+            for model_id, is_default in defaults.items()
+            if is_default and model_id != keep_id
+        ]
+        if not displaced:
+            return
+        legacy_kb = (
+            select(KnowledgeBase.id)
+            .where(KnowledgeBase.embedding_model_id.is_(None))
+            .limit(1)
+            .with_for_update()
+        )
+        if session.exec(legacy_kb).first() is not None:
+            session.rollback()
+            raise DefaultEmbeddingModelInUse()
         session.exec(
             update(EmbeddingModel)
             .values(is_default=False)
-            .where(EmbeddingModel.is_default == True)
+            .where(EmbeddingModel.id.in_(displaced))
         )
 
     def set_default(self, session: Session, model: EmbeddingModel):
-        self._unset_default(session)
-        model.is_default = True
-        flag_modified(model, "is_default")
+        model_id = model.id
+        defaults = self._lock_model_defaults(session)
+        if model_id not in defaults:
+            session.rollback()
+            raise EmbeddingModelNotFound(model_id)
+        self._unset_other_defaults(session, defaults, keep_id=model_id)
+        if not defaults[model_id]:
+            model.is_default = True
+            flag_modified(model, "is_default")
         session.commit()
         session.refresh(model)
         return model

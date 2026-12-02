@@ -23,7 +23,8 @@ tests
 pytest.ini
 
 # Extra
-local_embedding_reranker/
+local_embedding_reranker/*
+!local_embedding_reranker/limits.py
 .pre-commit-config.yaml
 .gitignore
 Dockerfile

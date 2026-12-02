@@ -7,7 +7,7 @@ RUN pip install --no-cache-dir --require-hashes -r /app/requirements.lock
 COPY model_manifest.py cache_models.py /app/
 ARG PRELOAD_MODELS=true
 RUN if [ "$PRELOAD_MODELS" = "true" ]; then python cache_models.py; fi
-COPY main.py /app/main.py
+COPY main.py limits.py /app/
 RUN groupadd --gid 10001 model && useradd --uid 10001 --gid model --create-home model && mkdir -p /opt/model-cache && chown -R model:model /opt/model-cache
 ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false
 USER model

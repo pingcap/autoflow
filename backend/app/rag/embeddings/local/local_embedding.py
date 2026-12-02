@@ -3,6 +3,8 @@
 from typing import Any, List, Optional
 from app.rag.local_model_http import (
     apost_local_model,
+    batch_results,
+    local_model_batches,
     local_model_endpoint,
     post_local_model,
 )
@@ -35,14 +37,20 @@ class _APICaller:
         }
 
     def get_embeddings(self, sentences: list[str]) -> List[List[float]]:
-        response = post_local_model(self.api_url, "embedding", self.payload(sentences))
-        return response["embeddings"]
+        embeddings = []
+        for batch in local_model_batches(self.api_url, "embedding", sentences):
+            response = post_local_model(self.api_url, "embedding", self.payload(batch))
+            embeddings.extend(batch_results(response, "embeddings", len(batch)))
+        return embeddings
 
     async def aget_embeddings(self, sentences: list[str]) -> List[List[float]]:
-        response = await apost_local_model(
-            self.api_url, "embedding", self.payload(sentences)
-        )
-        return response["embeddings"]
+        embeddings = []
+        for batch in local_model_batches(self.api_url, "embedding", sentences):
+            response = await apost_local_model(
+                self.api_url, "embedding", self.payload(batch)
+            )
+            embeddings.extend(batch_results(response, "embeddings", len(batch)))
+        return embeddings
 
 
 class LocalEmbedding(BaseEmbedding):

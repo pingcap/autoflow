@@ -215,6 +215,8 @@ The bundled service authenticates the backend and worker using the deployment’
 
 The backend sends this token only to the exact `/api/v1/embedding` and `/api/v1/reranker` endpoints under `LOCAL_MODEL_SERVICE_ORIGIN`. The default origin is `http://local-embedding-reranker:5001`. For a host-based backend using the development Compose port, set the origin to `http://127.0.0.1:5002` and use that origin in the saved model URLs. Remote instances require HTTPS. Other custom endpoints receive no deployment credential.
 
+Each inference request accepts up to 32 inputs of 8,192 characters each and 65,536 characters in total. Reranking counts the query once per passage. The backend splits larger batches and preserves result order. One inference runs per model worker. Busy workers return HTTP 429 with a retry interval.
+
 Set the API URL in **Advanced Settings**:
 
 ```json

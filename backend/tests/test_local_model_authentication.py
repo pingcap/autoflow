@@ -60,11 +60,13 @@ def test_authentication_precedes_inference_and_body_validation(service):
 
 
 def test_registered_clients_use_the_authenticated_service(monkeypatch, service):
-    def embed(*, sentences, normalize_embeddings):
+    def embed(*, sentences, normalize_embeddings, batch_size):
+        assert batch_size == 4
         assert sentences == ["example"] and normalize_embeddings is False
         return SimpleNamespace(tolist=lambda: [[0.25]])
 
-    def rank(pairs, *, convert_to_tensor):
+    def rank(pairs, *, convert_to_tensor, batch_size):
+        assert batch_size == 4
         assert pairs == [("example", "first"), ("example", "second")]
         return SimpleNamespace(tolist=lambda: [0.2, 0.8])
 

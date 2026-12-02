@@ -1,18 +1,22 @@
+import asyncio
 import hmac
 import logging
 import os
 import re
-from contextlib import asynccontextmanager
-from threading import Lock
+from contextlib import asynccontextmanager, contextmanager
+from threading import BoundedSemaphore, Lock
+from typing import Annotated
 
 import uvicorn
 from fastapi import APIRouter, FastAPI, HTTPException
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter, model_validator
 from starlette.responses import JSONResponse
 
 if __package__:
+    from .limits import MAX_BODY_BYTES, MAX_CHARACTERS, MAX_ITEMS, MAX_TEXT
     from .model_manifest import EMBEDDING_MODELS, RERANKER_MODELS
 else:
+    from limits import MAX_BODY_BYTES, MAX_CHARACTERS, MAX_ITEMS, MAX_TEXT
     from model_manifest import EMBEDDING_MODELS, RERANKER_MODELS
 
 
@@ -52,6 +56,17 @@ def healthz():
 EMBEDDING_MODEL_DICT = {}
 RERANKER_MODEL_DICT = {}
 MODEL_LOCK = Lock()
+INFERENCE_SLOT = BoundedSemaphore(1)
+
+
+@contextmanager
+def inference_slot():
+    if not INFERENCE_SLOT.acquire(blocking=False):
+        raise HTTPException(429, "Model service is busy", headers={"Retry-After": "1"})
+    try:
+        yield
+    finally:
+        INFERENCE_SLOT.release()
 
 
 def get_embedding_model(model_name):
@@ -88,10 +103,20 @@ def get_reranker_model(model_name):
         return RERANKER_MODEL_DICT[model_name]
 
 
+Text = Annotated[str, Field(min_length=1, max_length=MAX_TEXT)]
+Texts = Annotated[list[Text], Field(min_length=1, max_length=MAX_ITEMS)]
+
+
 class EmbeddingRequest(BaseModel):
-    sentences: list[str]
-    model: str = DEFAULT_EMBEDDING_MODEL
+    sentences: Texts
+    model: str = Field(default=DEFAULT_EMBEDDING_MODEL, max_length=128)
     normalize_embeddings: bool = True
+
+    @model_validator(mode="after")
+    def validate_batch_size(self):
+        if sum(map(len, self.sentences)) > MAX_CHARACTERS:
+            raise ValueError("Embedding batch is too large")
+        return self
 
 
 class EmbeddingResponse(BaseModel):
@@ -101,21 +126,32 @@ class EmbeddingResponse(BaseModel):
 
 @router.post("/embedding")
 def get_texts_embedding(request: EmbeddingRequest) -> EmbeddingResponse:
-    embed_model = get_embedding_model(model_name=request.model)
-    embeddings = embed_model.encode(
-        sentences=request.sentences,
-        normalize_embeddings=request.normalize_embeddings,
-    )
-    return EmbeddingResponse(
-        model=request.model,
-        embeddings=embeddings.tolist(),
-    )
+    with inference_slot():
+        embed_model = get_embedding_model(model_name=request.model)
+        embeddings = embed_model.encode(
+            sentences=request.sentences,
+            batch_size=4,
+            normalize_embeddings=request.normalize_embeddings,
+        )
+        return EmbeddingResponse(
+            model=request.model,
+            embeddings=embeddings.tolist(),
+        )
 
 
 class RerankerRequest(BaseModel):
-    model: str = DEFAULT_RERANKER_MODEL
-    query: str
-    passages: list[str]
+    model: str = Field(default=DEFAULT_RERANKER_MODEL, max_length=128)
+    query: Text
+    passages: Texts
+
+    @model_validator(mode="after")
+    def validate_batch_size(self):
+        if (
+            len(self.query) * len(self.passages) + sum(map(len, self.passages))
+            > MAX_CHARACTERS
+        ):
+            raise ValueError("Reranking batch is too large")
+        return self
 
 
 class RerankerResponse(BaseModel):
@@ -125,10 +161,13 @@ class RerankerResponse(BaseModel):
 
 @router.post("/reranker")
 def reranker_texts(request: RerankerRequest) -> RerankerResponse:
-    reranker_model = get_reranker_model(request.model)
-    sentence_pairs = [(request.query, p) for p in request.passages]
-    scores = reranker_model.predict(sentence_pairs, convert_to_tensor=True)
-    return RerankerResponse(model=request.model, scores=scores.tolist())
+    with inference_slot():
+        reranker_model = get_reranker_model(request.model)
+        sentence_pairs = [(request.query, p) for p in request.passages]
+        scores = reranker_model.predict(
+            sentence_pairs, batch_size=4, convert_to_tensor=True
+        )
+        return RerankerResponse(model=request.model, scores=scores.tolist())
 
 
 @asynccontextmanager
@@ -175,7 +214,39 @@ class InferenceAuthentication:
                 headers={"WWW-Authenticate": "Bearer"},
             )
             return await response(scope, receive, send)
-        return await self.app(scope, receive, send)
+        if scope["method"] != "POST":
+            return await self.app(scope, receive, send)
+        body = bytearray()
+        try:
+            async with asyncio.timeout(15):
+                while True:
+                    message = await receive()
+                    if message["type"] == "http.disconnect":
+                        return
+                    chunk = message.get("body", b"")
+                    if len(chunk) + len(body) > MAX_BODY_BYTES:
+                        return await JSONResponse(
+                            {"detail": "Request body too large"}, 413
+                        )(scope, receive, send)
+                    body.extend(chunk)
+                    if not message.get("more_body", False):
+                        break
+        except TimeoutError:
+            return await JSONResponse({"detail": "Request body timed out"}, 408)(
+                scope, receive, send
+            )
+
+        buffered = bytes(body)
+
+        async def bounded_receive():
+            nonlocal buffered
+            if buffered is None:
+                return await receive()
+            message = {"type": "http.request", "body": buffered, "more_body": False}
+            buffered = None
+            return message
+
+        return await self.app(scope, bounded_receive, send)
 
 
 app = FastAPI(lifespan=lifespan)

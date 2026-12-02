@@ -1,10 +1,10 @@
 import enum
-from typing import Annotated, Any
+import json
+import warnings
 from urllib.parse import quote, urlsplit
 
 from pydantic import (
     AnyUrl,
-    BeforeValidator,
     Field,
     HttpUrl,
     MySQLDsn,
@@ -17,14 +17,6 @@ from pydantic import (
 from pydantic_core import MultiHostUrl
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing_extensions import Self
-
-
-def parse_cors(v: Any) -> list[str] | str:
-    if isinstance(v, str) and not v.startswith("["):
-        return [i.strip() for i in v.split(",")]
-    elif isinstance(v, list | str):
-        return v
-    raise ValueError(v)
 
 
 class Environment(str, enum.Enum):
@@ -101,10 +93,32 @@ class Settings(BaseSettings):
             return f"http://{self.DOMAIN}"
         return f"https://{self.DOMAIN}"
 
-    BACKEND_CORS_ORIGINS: Annotated[
-        list[AnyUrl] | str, BeforeValidator(parse_cors)
-    ] = []
+    BACKEND_CORS_ORIGINS: list[AnyUrl] | str = []
     BACKEND_CORS_ORIGIN_REGEXP: str | None = None
+
+    @field_validator("BACKEND_CORS_ORIGINS", mode="before")
+    @classmethod
+    def _validate_cors_origins(cls, value):
+        if isinstance(value, str):
+            if value.lstrip().startswith("["):
+                value = json.loads(value)
+            else:
+                value = [origin.strip() for origin in value.split(",")]
+        if not isinstance(value, list):
+            raise ValueError("Expected a list of HTTP(S) origins")
+        return cls.validate_exact_origins([str(origin) for origin in value])
+
+    @field_validator("BACKEND_CORS_ORIGIN_REGEXP")
+    @classmethod
+    def _ignore_cors_regex(cls, value: str | None) -> None:
+        if value:
+            warnings.warn(
+                "BACKEND_CORS_ORIGIN_REGEXP is ignored. Register exact browser "
+                "origins in BACKEND_CORS_ORIGINS.",
+                UserWarning,
+                stacklevel=2,
+            )
+        return None
 
     PROJECT_NAME: str = "TiDB.AI"
     SENTRY_DSN: HttpUrl | None = None

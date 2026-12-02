@@ -2,16 +2,20 @@ name: Deploy to Production
 on:
     workflow_dispatch:
 
+permissions: {}
+
 jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
     steps:
     - name: ssh and deploy
-      uses: appleboy/ssh-action@v1.0.3
-      with:
-        host: ${{ secrets.DEPLOY_HOST }}
-        username: ${{ secrets.DEPLOY_USERNAME }}
-        key: ${{ secrets.DEPLOY_SSH_KEY }}
-        port: ${{ secrets.DEPLOY_PORT }}
-        script: cd /home/ubuntu/py.tidb.ai-docker && docker compose up -d --force-recreate --pull always
+      # The SSH action used this drone-ssh release as its container entrypoint.
+      uses: docker://ghcr.io/appleboy/drone-ssh@sha256:179cbd253771007f2ebcaf7a3860afe059207351de1f3378efafac93bd310158 # 1.7.3
+      env:
+        GITHUB: 'true'
+        PLUGIN_HOST: ${{ secrets.DEPLOY_HOST }}
+        PLUGIN_USERNAME: ${{ secrets.DEPLOY_USERNAME }}
+        PLUGIN_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        PLUGIN_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+        PLUGIN_SCRIPT: cd /home/ubuntu/py.tidb.ai-docker && docker compose up -d --force-recreate --pull always

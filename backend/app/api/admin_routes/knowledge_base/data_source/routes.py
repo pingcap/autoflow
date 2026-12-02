@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi_pagination import Params, Page
 
 from app.api.admin_routes.knowledge_base.data_source.models import (
@@ -8,6 +8,7 @@ from app.api.admin_routes.knowledge_base.data_source.models import (
     KBDataSource,
 )
 from app.api.admin_routes.knowledge_base.models import KBDataSourceCreate
+from app.rag.datasource.file import FileUploadUnavailable
 from app.api.deps import SessionDep, CurrentSuperuserDep
 from app.exceptions import InternalServerError, KBDataSourceNotFound, KBNotFound
 from app.models import DataSource
@@ -31,7 +32,9 @@ def create_kb_datasource(
 ) -> KBDataSource:
     try:
         kb = knowledge_base_repo.must_get(session, kb_id)
+        create.check_uploads(session, user.id)
         new_data_source = DataSource(
+            user_id=user.id,
             name=create.name,
             description="",
             data_source_type=create.data_source_type,
@@ -44,6 +47,8 @@ def create_kb_datasource(
         import_documents_from_kb_datasource.delay(kb_id, new_data_source.id)
 
         return new_data_source
+    except FileUploadUnavailable as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except KBNotFound as e:
         raise e
     except Exception as e:

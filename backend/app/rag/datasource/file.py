@@ -1,8 +1,10 @@
-import logging
 import docx
 import pptx
 import openpyxl
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, TypeAdapter
+from sqlmodel import Session, select
+from sqlalchemy.orm import lazyload
+from uuid import UUID
 from typing import Generator, IO
 from pypdf import PdfReader
 
@@ -11,29 +13,51 @@ from app.file_storage import default_file_storage
 from app.types import MimeTypes
 from .base import BaseDataSource
 
-logger = logging.getLogger(__name__)
-
 
 class FileConfig(BaseModel):
-    file_id: int
+    file_id: int = Field(gt=0)
+    file_name: str | None = None
+
+
+file_config = TypeAdapter(list[FileConfig])
+
+
+class FileUploadUnavailable(ValueError):
+    def __init__(self):
+        super().__init__("One or more uploads are unavailable")
+
+
+def require_owned_uploads(
+    session: Session, owner_id: UUID | None, files: list[FileConfig]
+) -> None:
+    if owner_id is None:
+        raise FileUploadUnavailable()
+    ids = {entry.file_id for entry in files}
+    if not ids:
+        return
+    found = session.exec(
+        select(Upload.id).where(Upload.user_id == owner_id, Upload.id.in_(ids))
+    )
+    if set(found) != ids:
+        raise FileUploadUnavailable()
 
 
 class FileDataSource(BaseDataSource):
     def validate_config(self):
-        if not isinstance(self.config, list):
-            raise ValueError("config must be a list")
-        for f_config in self.config:
-            FileConfig.model_validate(f_config)
+        self.files = file_config.validate_python(self.config)
 
     def load_documents(self) -> Generator[Document, None, None]:
-        for f_config in self.config:
-            upload_id = f_config["file_id"]
-            upload = self.session.get(Upload, upload_id)
+        require_owned_uploads(self.session, self.user_id, self.files)
+        for entry in self.files:
+            upload = self.session.exec(
+                select(Upload)
+                .options(lazyload(Upload.user))
+                .where(Upload.id == entry.file_id, Upload.user_id == self.user_id)
+            ).one_or_none()
             if upload is None:
-                logger.error(f"Upload with id {upload_id} not found")
-                continue
+                raise FileUploadUnavailable()
 
-            with default_file_storage.open(upload.path) as f:
+            with default_file_storage.open_upload(upload.path) as f:
                 if upload.mime_type == MimeTypes.PDF:
                     content = extract_text_from_pdf(f)
                     mime_type = MimeTypes.PLAIN_TXT
@@ -60,7 +84,6 @@ class FileDataSource(BaseDataSource):
                 mime_type=mime_type,
                 knowledge_base_id=self.knowledge_base_id,
                 data_source_id=self.data_source_id,
-                user_id=self.user_id,
                 source_uri=upload.path,
                 last_modified_at=upload.created_at,
             )

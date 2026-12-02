@@ -2,6 +2,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi_pagination import Params, Page
+from app.rag.datasource.file import FileUploadUnavailable
 from app.api.deps import SessionDep, CurrentSuperuserDep
 from app.rag.knowledge_base.index_store import (
     init_kb_tidb_vector_store,
@@ -48,6 +49,8 @@ def create_knowledge_base(
     session: SessionDep, user: CurrentSuperuserDep, create: KnowledgeBaseCreate
 ) -> KnowledgeBaseDetail:
     try:
+        for source in create.data_sources:
+            source.check_uploads(session, user.id)
         data_sources = [
             data_source_repo.create(
                 session,
@@ -91,6 +94,8 @@ def create_knowledge_base(
         import_documents_for_knowledge_base.delay(knowledge_base.id)
 
         return knowledge_base
+    except FileUploadUnavailable as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as e:

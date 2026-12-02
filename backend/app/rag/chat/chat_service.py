@@ -240,23 +240,20 @@ def check_rag_optional_config(session: Session) -> OptionalConfigStatus:
     )
 
 
-def check_rag_config_need_migration(session: Session) -> NeedMigrationStatus:
-    """
-    Check if any configuration needs to be migrated.
-    """
-    chat_engines_without_kb_configured = session.exec(
-        select(ChatEngine.id)
-        .where(ChatEngine.deleted_at == None)
-        .where(
-            text(
-                "JSON_EXTRACT(engine_options, '$.knowledge_base.linked_knowledge_bases') IS NULL AND "
-                "JSON_EXTRACT(engine_options, '$.knowledge_base.linked_knowledge_base') IS NULL"
-            )
-        )
+def check_rag_config_need_migration(
+    session: Session, *, include_private: bool = False
+) -> NeedMigrationStatus:
+    stmt = select(ChatEngine.id).where(
+        ChatEngine.deleted_at.is_(None),
+        text(
+            "JSON_EXTRACT(engine_options, '$.knowledge_base.linked_knowledge_bases') IS NULL AND "
+            "JSON_EXTRACT(engine_options, '$.knowledge_base.linked_knowledge_base') IS NULL"
+        ),
     )
-
+    if not include_private:
+        stmt = stmt.where(ChatEngine.is_public.is_(True))
     return NeedMigrationStatus(
-        chat_engines_without_kb_configured=chat_engines_without_kb_configured,
+        chat_engines_without_kb_configured=session.exec(stmt).all(),
     )
 
 

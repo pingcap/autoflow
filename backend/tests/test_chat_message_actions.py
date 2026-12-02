@@ -5,11 +5,11 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException, Request, Response
 from fastapi_pagination import Params
-from sqlmodel import Session, create_engine
+from sqlmodel import Session, create_engine, select
 
 from app.api.routes import chat as routes
 from app.api.routes import feedback
-from app.models import ChatVisibility
+from app.models import ChatVisibility, Feedback
 from app.models.recommend_question import RecommendQuestion
 from app.rag.chat import chat_service
 from app.repositories import feedback_repo
@@ -156,6 +156,40 @@ def test_feedback_requires_current_chat_access_and_ownership(message, monkeypatc
         hidden.value.detail,
     )
     db.commit.assert_called_once()
+
+
+def test_feedback_persists_only_bounded_origins_and_groups_attribution(message):
+    engine = create_engine("sqlite://")
+    Feedback.__table__.create(engine)
+    data = feedback.FeedbackRequest(feedback_type="like", comment="Useful")
+    try:
+        with Session(engine) as session:
+            for origin, referer in [
+                ("HTTPS://DOCS.EXAMPLE.TEST:443", "https://ignored.example.test/page"),
+                (None, "https://docs.example.test/" + "x" * 300 + "?source=example"),
+                ("https://name:pass@example.test/old", None),
+                (None, "https://example.test/" + "x" * 8200),
+                (None, None),
+            ]:
+                feedback.feedback(
+                    req("h2.fixture-one"), session, None, 1, data, origin, referer
+                )
+            stored = session.exec(select(Feedback.origin).order_by(Feedback.id)).all()
+            assert stored == [
+                "https://docs.example.test",
+                "https://docs.example.test",
+                "unknown",
+                "unknown",
+                None,
+            ]
+            page = feedback_repo.list_feedback_origins(session, params=Params())
+            assert {item.origin: item.feedbacks for item in page.items} == {
+                "https://docs.example.test": 2,
+                "unknown": 2,
+            }
+            assert page.total == 2
+    finally:
+        engine.dispose()
 
 
 def test_missing_origin_does_not_break_admin_origin_list(db):

@@ -13,6 +13,8 @@ If you want to embed the JavaScript snippet into your other website, you need to
 BACKEND_CORS_ORIGINS=https://your-domain.com
 ```
 
+List each trusted browser origin, separated by commas. Include the scheme and any non-default port. Both API entrypoints ignore the legacy `BACKEND_CORS_ORIGIN_REGEXP` setting and issue a startup warning when it is set.
+
 * Step 2: Restart your service
 
 ## How to Embed

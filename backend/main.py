@@ -7,9 +7,9 @@ import sentry_sdk
 import uvicorn
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
-from starlette.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 
+from app.security.cors import add_credentialed_cors
 from app.security.generation_body import GenerationBodyLimitMiddleware
 from app.api.main import api_router
 from app.core.config import settings, Environment
@@ -58,18 +58,7 @@ app = FastAPI(
 app.add_middleware(GenerationBodyLimitMiddleware, prefix=settings.API_V1_STR)
 
 
-# Set all CORS enabled origins
-if settings.BACKEND_CORS_ORIGINS:
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=[
-            str(origin).strip("/") for origin in settings.BACKEND_CORS_ORIGINS
-        ],
-        allow_origin_regex=settings.BACKEND_CORS_ORIGIN_REGEXP,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+add_credentialed_cors(app, settings)
 
 
 app.middleware("http")(identify_browser)

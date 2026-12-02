@@ -49,6 +49,26 @@ def test_public_resolution_checks_named_and_default_engines(monkeypatch, name):
     assert exc.value.status_code == 404
 
 
+def test_fallback_diagnostic_is_independent_of_requested_name(monkeypatch, caplog):
+    fallback = engine()
+    monkeypatch.setattr(config.chat_engine_repo, "get_engine_by_name", lambda *_: None)
+    monkeypatch.setattr(
+        config.chat_engine_repo, "get_default_engine", lambda _: fallback
+    )
+    for name in ("missing-first", "missing-second"):
+        assert (
+            ChatEngineConfig.load_from_db(
+                None, name, need_public=True
+            ).get_db_chat_engine()
+            is fallback
+        )
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == config.logger.name
+    ] == ["Chat engine lookup missed, using default engine"] * 2
+
+
 @pytest.mark.parametrize("new", [True, False])
 @pytest.mark.parametrize(
     "visitor,staff_job,allowed",

@@ -178,9 +178,6 @@ class Settings(BaseSettings):
             host=self.TIDB_HOST,
             port=self.TIDB_PORT,
             path=self.TIDB_DATABASE,
-            query="ssl_verify_cert=true&ssl_verify_identity=true"
-            if self.TIDB_SSL
-            else None,
         )
 
     @computed_field  # type: ignore[misc]

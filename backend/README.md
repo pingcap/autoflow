@@ -5,6 +5,8 @@
 
 ### Install dependencies
 
+The backend requires Python 3.11 or later.
+
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/)
 2. Use `uv` to install dependencies
 

@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 import pytest
 from llama_index.core.embeddings import MockEmbedding
 from sqlalchemy import event
@@ -124,3 +126,55 @@ def test_graph_store_relationship_preserves_metadata_and_commit_choice(graph):
             related_id,
         )
         assert link.description == "Linked" and link.meta == {"document_id": 12}
+
+
+@pytest.mark.parametrize("target_type", ["entity", "relationship"])
+@pytest.mark.parametrize("audit_available", [True, False])
+def test_update_and_audit_share_one_transaction(graph, target_type, audit_available):
+    database, editor, entity, edge, related_id = graph
+    chunk_id = uuid4()
+    with Session(database) as session:
+        create_synopsis(editor, session, related_id)
+        link = session.exec(select(edge)).one()
+        link.chunk_id = chunk_id
+        session.add(link)
+        session.commit()
+        link_id = link.id
+
+    model, record_id, update = (
+        (entity, related_id, editor.update_entity)
+        if target_type == "entity"
+        else (edge, link_id, editor.update_relationship)
+    )
+
+    def reject_audit(mapper, connection, record):
+        raise RuntimeError("audit unavailable")
+
+    with Session(database) as session:
+        record = session.get(model, record_id)
+        original = record.description
+        if audit_available:
+            assert update(session, record, {"description": "Revised"}).id == record_id
+        else:
+            event.listen(StaffActionLog, "before_insert", reject_audit)
+            try:
+                with pytest.raises(RuntimeError, match="audit unavailable"):
+                    update(session, record, {"description": "Revised"})
+            finally:
+                event.remove(StaffActionLog, "before_insert", reject_audit)
+
+    with Session(database) as session:
+        record = session.get(model, record_id)
+        assert record.description == ("Revised" if audit_available else original)
+        assert session.get(edge, link_id).chunk_id == chunk_id
+        logs = session.exec(
+            select(StaffActionLog).where(StaffActionLog.action == "update")
+        ).all()
+        if audit_available:
+            assert len(logs) == 1
+            assert (logs[0].target_type, logs[0].target_id) == (target_type, record_id)
+            assert logs[0].before == {} and logs[0].after == {}
+            assert logs[0].knowledge_base_id == 17
+            assert logs[0].changed_fields == ["description"]
+        else:
+            assert logs == []

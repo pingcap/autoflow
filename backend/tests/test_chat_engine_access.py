@@ -53,6 +53,20 @@ def test_public_resolution_checks_named_and_default_engines(monkeypatch, name):
     assert exc.value.status_code == 404
 
 
+def test_unknown_engine_names_stay_out_of_diagnostics(monkeypatch, caplog):
+    monkeypatch.setattr(
+        config.chat_engine_repo, "get_engine_by_name", lambda *args, **kwargs: None
+    )
+    fallback = Mock()
+    monkeypatch.setattr(config.chat_engine_repo, "get_default_engine", fallback)
+    for name in ("missing-first", "missing-second"):
+        with pytest.raises(HTTPException) as exc:
+            ChatEngineConfig.load_from_db(None, name, need_public=True)
+        assert exc.value.status_code == 404
+        assert name not in caplog.text
+    fallback.assert_not_called()
+
+
 @pytest.mark.parametrize("new", [True, False])
 @pytest.mark.parametrize(
     "visitor,staff_job,allowed",

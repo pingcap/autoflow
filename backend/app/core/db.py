@@ -1,4 +1,3 @@
-import ssl
 import contextlib
 from typing import AsyncGenerator, Generator
 
@@ -9,6 +8,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import settings
+from app.core.db_tls import get_ssl_context, require_sync_tls
 from app.security.audit import install_audit_hooks
 
 
@@ -23,15 +23,11 @@ engine = create_engine(
     pool_pre_ping=True,
 )
 
+if settings.TIDB_SSL:
+    require_sync_tls(engine)
+
 # create a scoped session, ensure in multi-threading environment, each thread has its own session
 Scoped_Session = scoped_session(sessionmaker(bind=engine, class_=Session))
-
-
-def get_ssl_context():
-    ssl_context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
-    ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
-    ssl_context.check_hostname = True
-    return ssl_context
 
 
 async_engine = create_async_engine(

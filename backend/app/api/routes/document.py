@@ -11,7 +11,16 @@ from sqlmodel import select
 from app.api.deps import OptionalUserDep, SessionDep
 from app.rag.chat.source_visibility import sources_visible
 from app.file_storage import get_file_storage
-from app.models import Chat, ChatEngine, ChatMessage, ChatVisibility, Document, Upload
+from app.models import (
+    Chat,
+    ChatEngine,
+    ChatMessage,
+    ChatVisibility,
+    DataSource,
+    DataSourceType,
+    Document,
+    Upload,
+)
 
 router = APIRouter()
 
@@ -43,8 +52,17 @@ def download_file(
     query = (
         select(Upload.path, Upload.name, Upload.mime_type)
         .select_from(Document)
-        .join(Upload, Upload.path == Document.source_uri)
-        .where(Document.id == doc_id)
+        .join(DataSource, DataSource.id == Document.data_source_id)
+        .join(
+            Upload,
+            (Upload.path == Document.source_uri)
+            & (Upload.user_id == DataSource.user_id),
+        )
+        .where(
+            Document.id == doc_id,
+            DataSource.data_source_type == DataSourceType.FILE,
+            DataSource.deleted_at.is_(None),
+        )
     )
     verified = user is not None and user.is_active and user.is_verified
     if not (verified and user.is_superuser):

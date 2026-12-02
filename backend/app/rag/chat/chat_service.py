@@ -281,6 +281,8 @@ def get_chat_message_recommend_questions(
     chat_engine_config = ChatEngineConfig.from_engine(
         chat_message.chat.engine, need_public=not can_use_private_engines(user)
     )
+    if not chat_engine_config.further_questions:
+        return []
     if on_authorized:
         on_authorized()
     llm = chat_engine_config.get_llama_llm(db_session)

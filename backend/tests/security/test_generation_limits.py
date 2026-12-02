@@ -459,6 +459,7 @@ def test_recommendation_refresh_preserves_cache_on_failure_and_replaces_atomical
         RecommendQuestion.__table__.create(conn)
     model = Mock()
     config = SimpleNamespace(
+        further_questions=True,
         llm=SimpleNamespace(further_questions_prompt="{{ chat_message_content }}"),
         get_llama_llm=lambda session: model,
     )

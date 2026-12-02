@@ -93,6 +93,7 @@ def test_creator_can_generate_and_refresh_without_losing_previous_result(
     limiter = Mock()
     monkeypatch.setattr(generation, "get_generation_limiter", lambda: limiter)
     config = Mock()
+    config.further_questions = True
     config.llm.further_questions_prompt = "Questions for {{ chat_message_content }}"
     model = config.get_llama_llm.return_value
     model.predict.side_effect = [
@@ -116,6 +117,31 @@ def test_creator_can_generate_and_refresh_without_losing_previous_result(
     assert model.predict.call_count == 4
     assert limiter.acquire.call_count == 3
     assert limiter.acquire.return_value.close.call_count == 3
+
+
+@pytest.mark.parametrize("options", [{}, {"further_questions": False}])
+def test_disabled_engine_skips_generation_and_preserves_saved_questions(
+    db, message, monkeypatch, options
+):
+    limiter = Mock()
+    monkeypatch.setattr(generation, "get_generation_limiter", lambda: limiter)
+    message.chat.engine.engine_options = options
+    message.chat.engine.llm = None
+    message.chat.engine.fast_llm = None
+    message.chat.engine.reranker = None
+    resolve_model = Mock(side_effect=AssertionError("unexpected model lookup"))
+    monkeypatch.setattr(chat_service.ChatEngineConfig, "get_llama_llm", resolve_model)
+    args = (req("h2.fixture-one"), Response(), db, None, 1)
+    assert routes.get_recommended_questions(*args) == []
+    assert routes.refresh_recommended_questions(*args) == []
+    assert chat_service.read_chat_message_recommend_questions(db, 1) is None
+
+    db.add(RecommendQuestion(chat_message_id=1, questions=["Previously saved?"]))
+    db.commit()
+    assert routes.refresh_recommended_questions(*args) == []
+    assert routes.get_recommended_questions(*args) == ["Previously saved?"]
+    resolve_model.assert_not_called()
+    limiter.acquire.assert_not_called()
 
 
 def test_feedback_requires_current_chat_access_and_ownership(message, monkeypatch):

@@ -1,4 +1,3 @@
-import asyncio
 import base64
 import hashlib
 import re
@@ -8,12 +7,13 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import BoundedSemaphore
 from typing import Optional, Tuple
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 from sqlmodel import Session, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from fastapi_pagination import Params, Page
 from fastapi_pagination.ext.sqlmodel import paginate
 
+from app.auth.hash_workers import run_bounded_hash
 from app.models import ApiKey, User
 
 
@@ -62,18 +62,13 @@ def encrypt_api_key(api_key: str) -> str:
 
 
 async def derive_api_key(api_key: str) -> str:
-    if not _hash_slots.acquire(blocking=False):
-        raise HTTPException(
-            503, "API key verification busy", headers={"Retry-After": "1"}
-        )
-    try:
-        future = _hash_workers.submit(encrypt_api_key, api_key)
-    except RuntimeError:
-        _hash_slots.release()
-        raise
-    # Hold the slot until the work ends even when the HTTP request is cancelled.
-    future.add_done_callback(lambda _: _hash_slots.release())
-    return await asyncio.wrap_future(future)
+    return await run_bounded_hash(
+        _hash_workers,
+        _hash_slots,
+        "API key verification busy",
+        encrypt_api_key,
+        api_key,
+    )
 
 
 class ApiKeyManager:

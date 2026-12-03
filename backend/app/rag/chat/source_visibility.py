@@ -21,9 +21,12 @@ def message_for_reader(
     message: ChatMessage, show_sources: bool, *, show_verification: bool = False
 ) -> ChatMessage:
     if not show_sources:
+        public_meta = dict(message.meta) if isinstance(message.meta, dict) else {}
+        public_meta.pop("task_id", None)
         return message.model_copy(
             update={
                 "sources": [],
+                "meta": public_meta,
                 "graph_data": None,
                 "trace_url": None,
                 "post_verification_result_url": None,

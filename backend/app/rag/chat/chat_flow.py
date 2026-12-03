@@ -1,5 +1,4 @@
 from fastapi import HTTPException
-import json
 import logging
 from datetime import datetime, UTC
 from typing import List, Optional, Generator, Tuple, Any
@@ -26,6 +25,7 @@ from app.models import (
     ChatVisibility,
     ChatMessage as DBChatMessage,
 )
+from app.rag.chat.external_stream import external_answer_parts, task_link, task_reference
 from app.rag.chat.config import ChatEngineConfig
 from app.rag.chat.public_options import chat_sources_visible
 from app.rag.chat.source_visibility import can_read_verification
@@ -721,7 +721,7 @@ class ChatFlow:
         )
         if cache_messages and len(cache_messages) > 0:
             stackvm_response_text = cache_messages[0].content
-            task_id = cache_messages[0].meta.get("task_id")
+            task_id = task_reference((cache_messages[0].meta or {}).get("task_id"))
             for chunk in stackvm_response_text.split(". "):
                 if chunk:
                     if not chunk.endswith("."):
@@ -737,48 +737,19 @@ class ChatFlow:
                 "response_format": response_format,
                 "namespace_name": "Default",
             }
-            # External engines currently use the streaming protocol only.
-            stackvm_response_text = ""
+            chunks = []
             task_id = None
-            show_external_annotations = (
-                chat_sources_visible(self.db_chat_obj)
-                and not self.engine_config.hide_sources
-            )
-            with external_engine_session(stream_chat_api_url) as session:
-                with session.post(
-                    stream_chat_api_url, json=chat_params, stream=True
-                ) as res:
-                    res.raise_for_status()
-                    for line in res.iter_lines():
-                        if not line:
-                            continue
-
-                        # Append to final response text.
-                        chunk = line.decode("utf-8")
-                        if chunk.startswith("0:"):
-                            word = json.loads(chunk[2:])
-                            stackvm_response_text += word
-                            yield ChatEvent(
-                                event_type=ChatEventType.TEXT_PART,
-                                payload=word,
-                            )
-                        elif show_external_annotations:
-                            yield line + b"\n"
-
-                        try:
-                            if chunk.startswith("8:") and task_id is None:
-                                states = json.loads(chunk[2:])
-                                if len(states) > 0:
-                                    # accesss task by http://endpoint/?task_id=$task_id
-                                    task_id = states[0].get("task_id")
-                        except Exception as e:
-                            logger.warning(
-                                "External task metadata parsing failed (%s)",
-                                type(e).__name__,
-                            )
+            for part in external_answer_parts(stream_chat_api_url, chat_params):
+                if part.text:
+                    chunks.append(part.text)
+                    yield ChatEvent(
+                        event_type=ChatEventType.TEXT_PART, payload=part.text
+                    )
+                if part.task_id and task_id is None:
+                    task_id = part.task_id
+            stackvm_response_text = "".join(chunks)
 
         response_text = stackvm_response_text
-        base_url = stream_chat_api_url.replace("/api/stream_execute_vm", "")
         try:
             post_verification_result_url = self._post_verification(
                 goal,
@@ -792,11 +763,11 @@ class ChatFlow:
         except Exception as e:
             logger.error("Post verification failed (%s)", type(e).__name__)
 
-        trace_url = f"{base_url}?task_id={task_id}" if task_id else ""
+        trace_url = task_link(stream_chat_api_url, task_id)
         message_meta = {
+            **response_format,
             "task_id": task_id,
             "goal": goal,
-            **response_format,
         }
         if cache_context:
             message_meta["_answer_cache_context"] = cache_context

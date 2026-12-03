@@ -1,4 +1,3 @@
-from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -10,6 +9,7 @@ from sqlmodel import Session, SQLModel, create_engine
 from app.models import Chat, ChatEngine, ChatMessage, ChatVisibility, User
 from app.repositories import chat_repo
 from app.rag.chat.config import ChatEngineConfig
+from app.rag.chat.external_stream import ExternalPart
 from app.security.answer_cache import answer_cache_context, answer_goal_key
 
 
@@ -253,14 +253,10 @@ def test_external_flow_uses_authorized_scope_and_only_marks_first_turn_answers(
     monkeypatch.setattr(
         chat_flow.chat_repo, "find_recent_assistant_messages_by_goal", goal_lookup
     )
-    response = Mock()
-    response.iter_lines.return_value = [b'0:"private-answer-marker"']
     monkeypatch.setattr(
         chat_flow,
-        "external_engine_session",
-        lambda *args: nullcontext(
-            SimpleNamespace(post=lambda *args, **kwargs: nullcontext(response))
-        ),
+        "external_answer_parts",
+        lambda *_: iter([ExternalPart(text="private-answer-marker")]),
     )
 
     with caplog.at_level("DEBUG", logger="app.rag.chat.chat_flow"):

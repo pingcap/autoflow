@@ -9,6 +9,8 @@ authors = [
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "anyio>=4.4,<5",
+    "httpx>=0.28,<1",
     "fastapi>=0.140.13",
     "fastapi-cli>=0.0.5",
     "fastapi-users>=15.0.2",

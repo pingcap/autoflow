@@ -454,13 +454,25 @@ class KnowledgeBaseRepo(BaseRepo):
     def delete_unused_datasources(self, session: Session, ids: list[int]) -> None:
         if not ids:
             return
-        stmt = delete(DataSource).where(DataSource.id.in_(ids))
+        from app.file_storage.retirement import queue_source_uploads
+
+        eligible = [DataSource.id.in_(ids)]
         for model in (KnowledgeBaseDataSource, PendingDataSourceRemoval, Document):
             referenced = select(model.data_source_id).where(
                 model.data_source_id == DataSource.id
             )
-            stmt = stmt.where(~referenced.exists())
-        session.exec(stmt.execution_options(synchronize_session=False))
+            eligible.append(~referenced.exists())
+        sources = session.exec(
+            select(DataSource.user_id, DataSource.config)
+            .where(*eligible, DataSource.data_source_type == "file")
+            .with_for_update()
+        ).all()
+        queue_source_uploads(session, sources)
+        session.exec(
+            delete(DataSource)
+            .where(*eligible)
+            .execution_options(synchronize_session=False)
+        )
 
     def list_linked_chat_engines(
         self, session: Session, kb_id: int, *, current_read: bool = False

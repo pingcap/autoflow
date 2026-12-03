@@ -18,6 +18,11 @@ class FileStorage(ABC):
         raise NotImplementedError
 
     @abstractmethod
+    def check_upload_for_erasure(self, name: str) -> None:
+        """Verify the storage location before committing an upload retirement."""
+        raise NotImplementedError
+
+    @abstractmethod
     def delete(self, name: str) -> None:
         raise NotImplementedError
 

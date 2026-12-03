@@ -53,7 +53,7 @@ class KBDataSourceCreate(KBDataSourceMutable):
             from app.rag.datasource.file import file_config, require_owned_uploads
 
             require_owned_uploads(
-                session, owner_id, file_config.validate_python(self.config)
+                session, owner_id, file_config.validate_python(self.config), lock=True
             )
 
 

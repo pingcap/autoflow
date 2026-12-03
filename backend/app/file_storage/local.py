@@ -4,7 +4,7 @@ from pathlib import Path
 import shutil
 import stat
 import tempfile
-from contextlib import ExitStack
+from contextlib import contextmanager, ExitStack
 from typing import IO
 
 from app.file_storage.base import FileStorage
@@ -22,7 +22,8 @@ class LocalFileStorage(FileStorage):
     def open(self, name: str, mode: str = "rb") -> IO:
         return open(self.path(name), mode)
 
-    def open_upload(self, name: str) -> IO:
+    @contextmanager
+    def _upload_parent(self, name: str):
         parts = name.split("/")
         if (
             len(parts) < 2
@@ -43,15 +44,19 @@ class LocalFileStorage(FileStorage):
                 for component in parts[:-1]:
                     directory = os.open(component, directory_flags, dir_fd=directory)
                     directories.callback(os.close, directory)
-                fd = os.open(
-                    parts[-1],
-                    os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-                    dir_fd=directory,
-                )
+                yield directory, parts[-1]
             except OSError as exc:
                 if exc.errno == errno.ELOOP:
                     raise ValueError("Invalid upload path") from exc
                 raise
+
+    def open_upload(self, name: str) -> IO:
+        with self._upload_parent(name) as (directory, leaf):
+            fd = os.open(
+                leaf,
+                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                dir_fd=directory,
+            )
         with ExitStack() as opened:
             opened.callback(os.close, fd)
             if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -69,8 +74,23 @@ class LocalFileStorage(FileStorage):
                 shutil.copyfileobj(content, destination, length=64 * 1024)
             os.replace(staged, path)
 
+    def _erasable_file(self, directory: int, leaf: str) -> bool:
+        try:
+            metadata = os.stat(leaf, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+            raise ValueError("Invalid upload file")
+        return True
+
+    def check_upload_for_erasure(self, name: str) -> None:
+        with self._upload_parent(name) as (directory, leaf):
+            self._erasable_file(directory, leaf)
+
     def delete(self, name: str) -> None:
-        os.remove(self.path(name))
+        with self._upload_parent(name) as (directory, leaf):
+            if self._erasable_file(directory, leaf):
+                os.unlink(leaf, dir_fd=directory)
 
     def exists(self, name: str) -> bool:
         return os.path.exists(self.path(name))

@@ -104,3 +104,23 @@ upgrade during a successful login preserves the account's credentials.
 Drain authentication traffic before downgrading. The downgrade removes stale
 sessions and deactivates keys from older account versions before removing the
 version columns.
+
+### Erasing retained uploads
+
+Apply the Alembic migration before replacing the workers. Retiring the last
+membership of a file data source queues its owner's upload IDs
+when the source itself is purged. Shared sources stay in use. To inspect the
+queue, run `python purge_uploads.py --queued`. Use `--after-id ID` to read the
+next page. To check a historical upload or an evaluation CSV, pass its upload
+ID directly. A successful evaluation import copies CSV data into the dataset
+and queues the original upload in the same transaction.
+
+For physical erasure, drain all API instances and workers that write or read
+this database and upload volume. Mount the same upload volume in the maintenance
+process. Run `python purge_uploads.py ID` to review references, then run
+`python purge_uploads.py --apply ID` for the selected IDs. An upload referenced
+by a remaining file source or document stays in place. If the operation is
+interrupted, rerun the same command before restarting traffic. The database
+retains unfinished unlink work. Copies in backups follow the deployment's
+backup retention policy. Before a downgrade, export candidate IDs with the
+queued report and finish any committed file unlinks.

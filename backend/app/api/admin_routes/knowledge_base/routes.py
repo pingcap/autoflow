@@ -66,15 +66,17 @@ def create_knowledge_base(
     try:
         for source in create.data_sources:
             source.check_uploads(session, user.id)
+        # The relationship persists sources in the knowledge base transaction
+        # while all of its referenced uploads are still locked.
         data_sources = [
             DataSource(
-                name=data_source.name,
+                name=source.name,
                 description="",
                 user_id=user.id,
-                data_source_type=data_source.data_source_type,
-                config=data_source.config,
+                data_source_type=source.data_source_type,
+                config=source.config,
             )
-            for data_source in create.data_sources
+            for source in create.data_sources
         ]
 
         if not create.llm_id:

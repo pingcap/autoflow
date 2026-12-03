@@ -10,6 +10,7 @@ from sqlmodel import Session, create_engine, select, update
 
 from app.models import Document, DocIndexTaskStatus
 from app.models.knowledge_base import IndexMethod
+from app.models.index_result import IndexFailure
 from app.rag.build_index import IndexService
 from app.rag.indices.knowledge_graph.graph_store.tidb_graph_store import TiDBGraphStore
 from app.repositories.graph import get_kb_graph_repo
@@ -250,7 +251,7 @@ def test_superseded_attempt_and_failed_insert_preserve_previous_index(index):
 
 
 def test_embedding_failure_preserves_old_chunks_and_marks_attempt_failed(
-    index, monkeypatch
+    index, monkeypatch, caplog
 ):
     assert publish(index, "first")
     before = rows(index)
@@ -275,7 +276,62 @@ def test_embedding_failure_preserves_old_chunks_and_marks_attempt_failed(
                 Document.id == 12
             )
         ).one()
-        assert (
-            status == DocIndexTaskStatus.FAILED
-            and "embedding service unavailable" in result
+        assert (status, result) == (DocIndexTaskStatus.FAILED, IndexFailure.UNKNOWN)
+        assert "embedding service unavailable" not in caplog.text
+
+
+def test_graph_failure_writes_and_logs_only_a_safe_category(index, monkeypatch, caplog):
+    assert publish(index, "first")
+    chunk_id = rows(index)[0].id
+
+    def unavailable(*args, **kwargs):
+        raise TimeoutError("private-graph-fixture")
+
+    monkeypatch.setattr(IndexService, "build_kg_index_for_chunk", unavailable)
+    build_index.build_kg_index_for_chunk.run(index.kb.id, chunk_id)
+    chunk = index.graph.chunk_model
+    with Session(index.db) as session:
+        status, result = session.exec(
+            select(chunk.index_status, chunk.index_result).where(chunk.id == chunk_id)
+        ).one()
+        assert status == "failed" and result == IndexFailure.TIMEOUT
+    assert str(chunk_id) in caplog.text and "private-graph-fixture" not in caplog.text
+
+
+@pytest.mark.parametrize("retryable", [True, False])
+def test_model_initialization_hides_provider_values(
+    index, monkeypatch, caplog, retryable
+):
+    from celery.exceptions import Retry
+
+    with Session(index.db) as session:
+        session.exec(
+            update(Document)
+            .where(Document.id == 12)
+            .values(index_status=DocIndexTaskStatus.PENDING)
         )
+        session.commit()
+
+    def unavailable(*args, **kwargs):
+        if retryable:
+            raise ValueError("private-bootstrap-fixture")
+        raise TimeoutError("private-startup-fixture")
+
+    monkeypatch.setattr(build_index, "get_kb_llm", unavailable)
+    monkeypatch.setattr(
+        build_index.build_index_for_document, "retry", Mock(side_effect=Retry())
+    )
+    if retryable:
+        with pytest.raises(Retry) as exc:
+            build_index.build_index_for_document.run(index.kb.id, 12)
+        assert exc.value.__context__ is None
+    else:
+        build_index.build_index_for_document.run(index.kb.id, 12)
+        with Session(index.db) as session:
+            assert (
+                session.exec(
+                    select(Document.index_result).where(Document.id == 12)
+                ).one()
+                == IndexFailure.TIMEOUT
+            )
+    assert "private-" not in caplog.text

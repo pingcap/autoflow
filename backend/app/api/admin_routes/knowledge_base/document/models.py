@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.api.admin_routes.models import DataSourceDescriptor, KnowledgeBaseDescriptor
 from app.models import DocIndexTaskStatus
+from app.models.index_result import PublicIndexResult
 from app.types import MimeTypes
 
 
@@ -53,7 +54,7 @@ class DocumentItem(BaseModel):
     source_uri: str | None
     meta: dict | list | None
     index_status: DocIndexTaskStatus | None
-    index_result: str | None
+    index_result: PublicIndexResult
     data_source: DataSourceDescriptor | None
     knowledge_base: KnowledgeBaseDescriptor | None
     last_modified_at: datetime

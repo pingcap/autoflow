@@ -1,6 +1,7 @@
 import logging
 from copy import copy
 from logging.config import dictConfig
+from socket import gethostname
 
 from app.core.config import settings
 
@@ -84,6 +85,14 @@ _EVENT_LABELS = {
 def _application_message(record: logging.LogRecord) -> str:
     template = record.msg
     if type(template) is str:
+        if record.name == "celery.apps.worker" and template == "%s ready.":
+            args = record.args
+            if type(args) is tuple and len(args) == 1 and type(args[0]) is str:
+                hostname = gethostname()
+                for role in ("worker-default", "worker-evaluation"):
+                    if args[0] == f"{role}@{hostname}":
+                        return f"{role}@<local> ready."
+            return "Worker ready."
         if template in _FIXED_EVENTS:
             return template
         if template in _COUNT_EVENTS:

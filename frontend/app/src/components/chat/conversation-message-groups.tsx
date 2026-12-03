@@ -13,6 +13,7 @@ import { MessageSection } from '@/components/chat/message-section';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { MessageVerify } from '@/experimental/chat-verify-service/message-verify';
+import { useExperimentalFeatures } from '@/experimental/experimental-features-provider';
 import { cn } from '@/lib/utils';
 import { InfoIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -73,6 +74,7 @@ export function ConversationMessageGroups ({ groups, canContinue }: { groups: Ch
 
 function ConversationMessageGroup ({ group, isLastGroup, canContinue }: { group: ChatMessageGroup, isLastGroup: boolean, canContinue: boolean }) {
   const { me } = useAuth();
+  const { enable_message_post_verification } = useExperimentalFeatures();
   const { engine_options } = useChatInfo(useCurrentChatController()) ?? {};
   const enableDebug = !!me?.is_superuser && !isWidgetEnv
     && !!engine_options && !engine_options.hide_sources && !process.env.NEXT_PUBLIC_DISABLE_DEBUG_PANEL;
@@ -125,7 +127,7 @@ function ConversationMessageGroup ({ group, isLastGroup, canContinue }: { group:
 
       {group.assistant && <MessageOperations message={group.assistant} canContinue={canContinue} />}
 
-      <MessageVerify assistant={group.assistant} />
+      {enableDebug && enable_message_post_verification && <MessageVerify assistant={group.assistant} />}
 
       {/* Only show recommend questions if enabled in engine_options */}
       {!params && isLastGroup && group.hasLastAssistantMessage && engine_options?.further_questions !== false && (

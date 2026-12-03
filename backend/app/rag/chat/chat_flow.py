@@ -25,7 +25,7 @@ from app.models import (
     ChatMessage as DBChatMessage,
 )
 from app.rag.chat.config import ChatEngineConfig
-from app.rag.chat.source_visibility import chat_sources_visible
+from app.rag.chat.source_visibility import can_read_verification, chat_sources_visible
 from app.rag.chat.retrieve.retrieve_flow import SourceDocument, RetrieveFlow
 from app.rag.chat.stream_protocol import (
     ChatEvent,
@@ -232,6 +232,24 @@ class ChatFlow:
 
         return response_text, source_documents
 
+    def _message_event(
+        self, user_message: DBChatMessage, assistant_message: DBChatMessage
+    ) -> ChatEvent:
+        show_verification = bool(
+            assistant_message.post_verification_result_url
+            and can_read_verification(self.db_session, self.user)
+        )
+        return ChatEvent(
+            event_type=ChatEventType.DATA_PART,
+            payload=ChatStreamDataPayload(
+                chat=self.db_chat_obj,
+                hide_sources=self.engine_config.hide_sources,
+                show_verification=show_verification,
+                user_message=user_message,
+                assistant_message=assistant_message,
+            ),
+        )
+
     def _chat_start(
         self,
     ) -> Generator[ChatEvent, None, Tuple[DBChatMessage, DBChatMessage]]:
@@ -253,15 +271,7 @@ class ChatFlow:
                 content="",
             ),
         )
-        yield ChatEvent(
-            event_type=ChatEventType.DATA_PART,
-            payload=ChatStreamDataPayload(
-                chat=self.db_chat_obj,
-                hide_sources=self.engine_config.hide_sources,
-                user_message=db_user_message,
-                assistant_message=db_assistant_message,
-            ),
-        )
+        yield self._message_event(db_user_message, db_assistant_message)
         return db_user_message, db_assistant_message
 
     def _search_knowledge_graph(
@@ -544,11 +554,7 @@ class ChatFlow:
                     f"{post_verification_url}/", str(job_id)
                 )
 
-                span.end(
-                    output={
-                        "post_verification_link": post_verification_link,
-                    }
-                )
+                span.end(output={"submitted": True})
 
                 return post_verification_link
         except Exception as exc:
@@ -594,15 +600,7 @@ class ChatFlow:
         self.db_session.add(db_user_message)
         self.db_session.commit()
 
-        yield ChatEvent(
-            event_type=ChatEventType.DATA_PART,
-            payload=ChatStreamDataPayload(
-                chat=self.db_chat_obj,
-                hide_sources=self.engine_config.hide_sources,
-                user_message=db_user_message,
-                assistant_message=db_assistant_message,
-            ),
-        )
+        yield self._message_event(db_user_message, db_assistant_message)
 
     # TODO: Separate _external_chat() method into another ExternalChatFlow class, but at the same time, we need to
     #  share some common methods through ChatMixin or BaseChatFlow.
@@ -753,15 +751,7 @@ class ChatFlow:
         self.db_session.add(db_user_message)
         self.db_session.commit()
 
-        yield ChatEvent(
-            event_type=ChatEventType.DATA_PART,
-            payload=ChatStreamDataPayload(
-                chat=self.db_chat_obj,
-                hide_sources=self.engine_config.hide_sources,
-                user_message=db_user_message,
-                assistant_message=db_assistant_message,
-            ),
-        )
+        yield self._message_event(db_user_message, db_assistant_message)
 
     def _generate_goal(self) -> Generator[ChatEvent, None, Tuple[str, dict]]:
         try:

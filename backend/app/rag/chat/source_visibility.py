@@ -22,21 +22,17 @@ def can_read_verification(
 def message_for_reader(
     message: ChatMessage, show_sources: bool, *, show_verification: bool = False
 ) -> ChatMessage:
+    # Graph details have a dedicated administrator endpoint with its own policy.
+    fields = {}
+    if message.graph_data != {}:
+        fields["graph_data"] = {}
     if not show_sources:
-        public_meta = dict(message.meta) if isinstance(message.meta, dict) else {}
-        public_meta.pop("task_id", None)
-        return message.model_copy(
-            update={
-                "sources": [],
-                "meta": public_meta,
-                "graph_data": None,
-                "trace_url": None,
-                "post_verification_result_url": None,
-            }
-        )
-    if not show_verification and message.post_verification_result_url:
-        return message.model_copy(update={"post_verification_result_url": None})
-    return message
+        fields.update(sources=[], meta={}, trace_url=None)
+    if message.post_verification_result_url and (
+        not show_sources or not show_verification
+    ):
+        fields["post_verification_result_url"] = None
+    return message.model_copy(update=fields) if fields else message
 
 
 def chat_for_reader(chat: Chat) -> Chat:

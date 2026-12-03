@@ -57,7 +57,7 @@ def test_latest_engine_privacy_applies_to_both_messages_in_stream_and_old_chats(
     public = ChatStreamDataPayload(chat, user, assistant).dump()[0]
     for key in ["user_message", "assistant_message"]:
         assert public[key]["sources"] == []
-        assert public[key]["graph_data"] is None
+        assert public[key]["graph_data"] == {}
     assert public["chat"]["engine_options"]["hide_sources"] is True
     assert assistant.sources == [{"id": 7654}]
     assert user.graph_data == {"private": "graph"}

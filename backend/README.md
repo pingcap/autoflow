@@ -27,6 +27,10 @@ Configure independent `SECRET_KEY` and base64 `DATA_ENCRYPTION_KEY` values in th
 private environment file. Existing deployments must follow
 [the security migration instructions](SECURITY_MIGRATION.md) before upgrading.
 
+### Sentry diagnostics
+
+When `SENTRY_DSN` is configured outside local development, error reports preserve exception types and code locations. Transactions preserve registered route templates and timing. Both server entry points omit request bodies, log messages, attachments, local variables and span descriptions from outgoing events. Trace sampling uses `SENTRY_TRACES_SAMPLE_RATE`. Runtime profiling is disabled because profiles use a separate transfer format. Previously collected data follows the Sentry project's access and retention settings.
+
 ### Run migrations
 
 ```bash

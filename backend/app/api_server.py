@@ -1,10 +1,9 @@
 from app.logger import protect_server_logs
-import sentry_sdk
 
 from dotenv import load_dotenv
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from fastapi.routing import APIRoute, iter_route_contexts
+from fastapi.routing import APIRoute
 from app.security.cors import add_credentialed_cors
 from app.security.csrf import CSRFMiddleware
 from app.security.generation import GenerationBodyLimitMiddleware
@@ -13,7 +12,7 @@ from app.api.main import api_router
 from app.core.config import settings
 from app.site_settings import SiteSetting
 from app.auth.browser_session import identify_browser
-from app.security.telemetry import privacy_options
+from app.security.telemetry import configure_sentry
 
 
 load_dotenv()
@@ -55,11 +54,4 @@ add_credentialed_cors(app, settings)
 
 app.add_middleware(AuditMiddleware, prefix=settings.API_V1_STR)
 
-if settings.SENTRY_DSN and settings.ENVIRONMENT != "local":
-    sentry_sdk.init(
-        dsn=str(settings.SENTRY_DSN),
-        environment=settings.ENVIRONMENT.value,
-        enable_tracing=True,
-        traces_sample_rate=settings.SENTRY_TRACES_SAMPLE_RATE,
-        **privacy_options(iter_route_contexts(app.routes)),
-    )
+configure_sentry(app.routes)

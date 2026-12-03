@@ -1,4 +1,4 @@
-"""Sentry diagnostics contain code locations and timing, not application data."""
+"""Limit Sentry diagnostics to approved operational metadata."""
 
 import math
 import re
@@ -96,8 +96,6 @@ def privacy_options(routes=()):
                 safe[key] = value
         if event.get("level") in {"debug", "info", "warning", "error", "fatal"}:
             safe["level"] = event["level"]
-        if _identifier(event.get("logger")):
-            safe["logger"] = event["logger"]
         safe["transaction"] = (
             event.get("transaction")
             if event.get("transaction") in route_names
@@ -128,7 +126,7 @@ def privacy_options(routes=()):
         if exceptions:
             safe["exception"] = {"values": exceptions}
         else:
-            safe["message"] = "Application diagnostic; message content omitted"
+            safe["message"] = "Application diagnostic"
         if isinstance(event.get("stacktrace"), dict):
             safe["stacktrace"] = _stacktrace(event["stacktrace"])
         if event.get("type") == "transaction":
@@ -162,3 +160,20 @@ def privacy_options(routes=()):
         "_experiments": {"enable_logs": False, "enable_metrics": False},
         "spotlight": False,
     }
+
+
+def configure_sentry(routes):
+    import sentry_sdk
+    from fastapi import routing
+    from app.core.config import Environment, settings
+
+    if settings.SENTRY_DSN and settings.ENVIRONMENT != Environment.LOCAL:
+        # Newer FastAPI versions keep included routers as nested route contexts.
+        registered_routes = getattr(routing, "iter_route_contexts", iter)(routes)
+        sentry_sdk.init(
+            dsn=str(settings.SENTRY_DSN),
+            environment=settings.ENVIRONMENT.value,
+            enable_tracing=True,
+            traces_sample_rate=settings.SENTRY_TRACES_SAMPLE_RATE,
+            **privacy_options(registered_routes),
+        )

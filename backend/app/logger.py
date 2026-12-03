@@ -29,6 +29,74 @@ _HTTP_METHODS = {
     "TRACE",
 }
 
+# Messages written by ordinary loggers can already contain rendered user text.
+# Only reviewed events may emit their message or arguments on the console.
+_FIXED_EVENTS = frozenset(
+    {
+        "Deleted orphaned entities successfully.",
+        "Entities or relationships are empty, skip saving to the database",
+        "Evaluation answer unavailable",
+        "Getting settings from the database.",
+        "Getting the last updated_at timestamp from the database.",
+        "Initializing an existing chat",
+        "Looking up a cached question",
+        "Looking up cached responses by goal",
+        "Parsed the response format",
+        "Post verification failed",
+        "Requesting an external chat answer",
+        "Saved evaluation results",
+        "User registration rejected: duplicate account",
+    }
+)
+_COUNT_EVENTS = {
+    "Evaluation attempt %d of %d failed": 2,
+    "Found %d cached messages": 1,
+    "Found %d cached responses": 1,
+    "Found %d results": 1,
+}
+_EVENT_LABELS = {
+    "Chat processing failed (%s)": "Chat processing failed",
+    "Completed evaluation item #%s": "Completed evaluation item",
+    "Crawl failed or was blocked for datasource %s": "Crawl failed or was blocked",
+    "Evaluation failed for item #%s": "Evaluation failed",
+    "Failed to update password for user %s": "Password update failed",
+    "Goal cache lookup failed (%s)": "Goal cache lookup failed",
+    "Goal format parsing failed (%s)": "Goal format parsing failed",
+    "Goal refinement failed (%s)": "Goal refinement failed",
+    "Graph indexing failed for chunk #%s: %s": "Graph indexing failed",
+    "Index configuration failed for document #%s: %s": "Index configuration failed",
+    "Model test failed (%s)": "Model test failed",
+    "Password reset requested for user %s": "Password reset requested",
+    "Post-verification unavailable (%s)": "Post-verification unavailable",
+    "Question cache lookup failed (%s)": "Question cache lookup failed",
+    "Question refinement failed (%s)": "Question refinement failed",
+    "Semantic cache update failed (%s)": "Semantic cache update failed",
+    "Stored chat graph unavailable (%s)": "Stored chat graph unavailable",
+    "Vector indexing failed for document #%s: %s": "Vector indexing failed",
+    "Verification requested for user %s": "Verification requested",
+    "Task %(name)s[%(id)s] received": "Task received",
+    "Task %(name)s[%(id)s] succeeded in %(runtime)ss: %(return_value)s": "Task succeeded",
+    "Task %(name)s[%(id)s] retry: %(exc)s": "Task retry",
+    "Task %(name)s[%(id)s] %(description)s: %(exc)s": "Task failed",
+}
+
+
+def _application_message(record: logging.LogRecord) -> str:
+    template = record.msg
+    if type(template) is str:
+        if template in _FIXED_EVENTS:
+            return template
+        if template in _COUNT_EVENTS:
+            counts = record.args
+            if (
+                type(counts) is tuple
+                and len(counts) == _COUNT_EVENTS[template]
+                and all(type(n) is int and 0 <= n <= 2**31 - 1 for n in counts)
+            ):
+                return template % counts
+        return _EVENT_LABELS.get(template, "Application diagnostic")
+    return "Application diagnostic"
+
 
 class RequestDiagnosticFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
@@ -67,7 +135,7 @@ class RequestDiagnosticFormatter(logging.Formatter):
         ):
             message = "Transport diagnostic"
         else:
-            return super().format(record)
+            message = _application_message(record)
 
         safe = copy(record)
         safe.msg, safe.args = message, ()
@@ -78,12 +146,16 @@ class RequestDiagnosticFormatter(logging.Formatter):
 _FORMAT = "%(asctime)s - %(name)s:%(lineno)d - %(levelname)s - %(message)s"
 
 
+def protect_log_handlers(logger):
+    for handler in logger.handlers:
+        if isinstance(handler, logging.StreamHandler):
+            handler.setFormatter(RequestDiagnosticFormatter(_FORMAT))
+
+
 def protect_server_logs():
     # Uvicorn can replace its own handlers after the application was imported.
     for name in ("uvicorn", "uvicorn.access", "uvicorn.error"):
-        for handler in logging.getLogger(name).handlers:
-            if isinstance(handler, logging.StreamHandler):
-                handler.setFormatter(RequestDiagnosticFormatter(_FORMAT))
+        protect_log_handlers(logging.getLogger(name))
 
 
 def configure_logging(level=None):

@@ -1,10 +1,12 @@
 import json
+import logging
 from types import SimpleNamespace
 
 import pytest
 from sentry_sdk import Client, Scope
 from sentry_sdk.scope import use_scope
 from sentry_sdk.attachments import Attachment
+from sentry_sdk.integrations.logging import LoggingIntegration
 from sentry_sdk.transport import Transport
 
 from app.security.telemetry import privacy_options
@@ -22,11 +24,12 @@ class MemoryTransport(Transport):
         self.envelopes.append(envelope)
 
 
-def client():
+def client(**options):
     return Client(
         dsn="https://public@example.invalid/1",
         transport=MemoryTransport,
         default_integrations=False,
+        **options,
         traces_sample_rate=1.0,
         **privacy_options([SimpleNamespace(path="/api/v1/chats/{chat_id}")]),
     )
@@ -38,6 +41,7 @@ def wire(client):
 
 def private_event(**changes):
     return {
+        "logger": PRIVATE,
         "message": PRIVATE,
         "logentry": {"message": PRIVATE, "params": [PRIVATE]},
         "user": {"id": PRIVATE, "email": PRIVATE, "ip_address": "192.0.2.1"},
@@ -113,6 +117,20 @@ def test_actual_sdk_exception_retains_type_and_code_location_without_message_or_
         sdk.close()
 
 
+def test_logging_integration_sends_an_event_without_the_original_log_record():
+    sdk = client(integrations=[LoggingIntegration(event_level=logging.ERROR)])
+    try:
+        with use_scope(Scope(client=sdk)):
+            logging.getLogger("app.fixture").error(
+                "Provider response: %s", PRIVATE, extra={"diagnostic": PRIVATE}
+            )
+        assert sdk.transport.envelopes
+        assert PRIVATE.encode() not in wire(sdk)
+        assert sdk.transport.envelopes[0].items[0].payload.json["level"] == "error"
+    finally:
+        sdk.close()
+
+
 def test_actual_sdk_transaction_envelope_omits_span_sql_urls_and_unknown_route():
     sdk = client()
     try:
@@ -175,9 +193,13 @@ def test_other_sdk_collection_channels_are_disabled_and_breadcrumbs_are_dropped(
     assert not any(options["_experiments"].values())
 
 
-def test_nested_fastapi_routes_keep_templates_but_never_actual_request_paths():
+def test_nested_fastapi_routes_keep_templates_but_never_actual_request_paths(
+    monkeypatch,
+):
     from fastapi import FastAPI, APIRouter
-    from fastapi.routing import iter_route_contexts
+    from app.core.config import Environment, settings
+    from app.security.telemetry import configure_sentry
+    import sentry_sdk
 
     router = APIRouter()
 
@@ -187,7 +209,12 @@ def test_nested_fastapi_routes_keep_templates_but_never_actual_request_paths():
 
     app = FastAPI()
     app.include_router(router, prefix="/api/v1")
-    scrub = privacy_options(iter_route_contexts(app.routes))["before_send"]
+    monkeypatch.setattr(settings, "ENVIRONMENT", Environment.STAGING)
+    monkeypatch.setattr(settings, "SENTRY_DSN", "https://public@example.invalid/1")
+    captured = {}
+    monkeypatch.setattr(sentry_sdk, "init", lambda **options: captured.update(options))
+    configure_sentry(app.routes)
+    scrub = captured["before_send"]
     assert scrub(private_event(), {})["transaction"] == "/api/v1/chats/{chat_id}"
     assert (
         scrub(private_event(transaction="/api/v1/chats/" + PRIVATE), {})["transaction"]

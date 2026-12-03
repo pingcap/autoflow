@@ -30,14 +30,18 @@ def account(staff=False):
     )
 
 
-@pytest.mark.parametrize("name", ["default", "fixture"])
+@pytest.mark.parametrize("name", ["", "default", "fixture"])
 def test_public_resolution_checks_named_and_default_engines(monkeypatch, name):
     selected = engine()
     monkeypatch.setattr(
-        config.chat_engine_repo, "get_default_engine", lambda _: selected
+        config.chat_engine_repo,
+        "get_default_engine",
+        lambda _, *, need_public: selected,
     )
     monkeypatch.setattr(
-        config.chat_engine_repo, "get_engine_by_name", lambda _, name: selected
+        config.chat_engine_repo,
+        "get_engine_by_name",
+        lambda _, name, *, need_public: selected,
     )
     assert (
         ChatEngineConfig.load_from_db(None, name, need_public=True).get_db_chat_engine()
@@ -49,24 +53,38 @@ def test_public_resolution_checks_named_and_default_engines(monkeypatch, name):
     assert exc.value.status_code == 404
 
 
-def test_fallback_diagnostic_is_independent_of_requested_name(monkeypatch, caplog):
-    fallback = engine()
-    monkeypatch.setattr(config.chat_engine_repo, "get_engine_by_name", lambda *_: None)
+def test_unknown_engine_names_stay_out_of_diagnostics(monkeypatch, caplog):
     monkeypatch.setattr(
-        config.chat_engine_repo, "get_default_engine", lambda _: fallback
+        config.chat_engine_repo, "get_engine_by_name", lambda *args, **kwargs: None
     )
+    fallback = Mock()
+    monkeypatch.setattr(config.chat_engine_repo, "get_default_engine", fallback)
     for name in ("missing-first", "missing-second"):
-        assert (
-            ChatEngineConfig.load_from_db(
-                None, name, need_public=True
-            ).get_db_chat_engine()
-            is fallback
-        )
-    assert [
-        record.getMessage()
-        for record in caplog.records
-        if record.name == config.logger.name
-    ] == ["Chat engine lookup missed, using default engine"] * 2
+        with pytest.raises(HTTPException) as exc:
+            ChatEngineConfig.load_from_db(None, name, need_public=True)
+        assert exc.value.status_code == 404
+        assert name not in caplog.text
+    fallback.assert_not_called()
+
+
+def test_named_and_default_lookups_apply_visibility_in_the_database():
+    from sqlmodel import Session, create_engine
+    from app.models.chat_engine import ChatEngine
+
+    database = create_engine("sqlite://")
+    ChatEngine.__table__.create(database)
+    with Session(database) as session:
+        public = ChatEngine(name="published", is_public=True, engine_options={})
+        private = ChatEngine(name="internal", is_default=True, engine_options={})
+        session.add_all([public, private])
+        session.commit()
+        repo = config.chat_engine_repo
+        assert repo.get_engine_by_name(session, "published", need_public=True) is public
+        for name in ("internal", "absent"):
+            assert repo.get_engine_by_name(session, name, need_public=True) is None
+        assert repo.get_default_engine(session, need_public=True) is None
+        assert repo.get_default_engine(session) is private
+        assert repo.get_engine_by_name(session, "internal") is private
 
 
 @pytest.mark.parametrize("new", [True, False])
@@ -86,7 +104,9 @@ def test_execution_authorizes_before_history_or_creation(
     # The internal worker starts new evaluations. It carries no guest cookie.
     allowed = allowed and (new or not staff_job)
     monkeypatch.setattr(
-        config.chat_engine_repo, "get_engine_by_name", lambda _, name: selected
+        config.chat_engine_repo,
+        "get_engine_by_name",
+        lambda _, name, *, need_public: selected,
     )
     monkeypatch.setattr(
         chat_flow.chat_repo,

@@ -1,5 +1,4 @@
 from fastapi import HTTPException
-import logging
 import dspy
 
 from typing import Optional, List
@@ -34,9 +33,6 @@ from app.rag.default_prompt import (
     DEFAULT_GENERATE_GOAL_PROMPT,
     DEFAULT_CLARIFYING_QUESTION_PROMPT,
 )
-
-
-logger = logging.getLogger(__name__)
 
 
 class LLMOption(BaseModel):
@@ -106,13 +102,13 @@ class ChatEngineConfig(BaseModel):
         cls, session: Session, engine_name: str, *, need_public: bool = False
     ) -> "ChatEngineConfig":
         if not engine_name or engine_name == "default":
-            db_chat_engine = chat_engine_repo.get_default_engine(session)
+            db_chat_engine = chat_engine_repo.get_default_engine(
+                session, need_public=need_public
+            )
         else:
-            db_chat_engine = chat_engine_repo.get_engine_by_name(session, engine_name)
-
-        if not db_chat_engine:
-            logger.warning("Chat engine lookup missed, using default engine")
-            db_chat_engine = chat_engine_repo.get_default_engine(session)
+            db_chat_engine = chat_engine_repo.get_engine_by_name(
+                session, engine_name, need_public=need_public
+            )
 
         return cls.from_engine(db_chat_engine, need_public=need_public)
 

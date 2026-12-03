@@ -111,7 +111,9 @@ def chats(
     user: OptionalUserDep,
     chat_request: ChatRequest,
 ):
-    origin = chat_origin(request.headers.get("Origin") or request.headers.get("Referer"))
+    origin = chat_origin(
+        request.headers.get("Origin") or request.headers.get("Referer")
+    )
     browser_id = request.state.browser_id
 
     try:

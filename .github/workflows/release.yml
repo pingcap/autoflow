@@ -76,10 +76,15 @@ jobs:
               type=pep440,value=${{inputs.tag || github.ref_name}},pattern={{major}}.{{minor}}
               type=pep440,value=${{inputs.tag || github.ref_name}},pattern={{major}}
 
+    test-backend:
+      needs: docker-metadata
+      if: ${{needs.docker-metadata.outputs.should-build-backend == 'true'}}
+      uses: ./.github/workflows/backend-test.yml
+
     build-backend:
       name: Build and Push Backend Image
       runs-on: ubuntu-latest
-      needs: docker-metadata
+      needs: [docker-metadata, test-backend]
       if: ${{needs.docker-metadata.outputs.should-build-backend == 'true'}}
       steps:
         - name: Checkout

@@ -20,7 +20,10 @@ def client(monkeypatch):
     chunks = Mock()
     chunks.return_value.retrieve_chunks.return_value = {"chunks": []}
     graph = Mock()
-    graph.return_value.retrieve_knowledge_graph.return_value = {"entities": [], "relationships": []}
+    graph.return_value.retrieve_knowledge_graph.return_value = {
+        "entities": [],
+        "relationships": [],
+    }
     monkeypatch.setattr(routes, "get_llm_or_default", Mock())
     monkeypatch.setattr(routes, "ChunkFusionRetriever", chunks)
     monkeypatch.setattr(routes, "KnowledgeGraphFusionRetriever", graph)

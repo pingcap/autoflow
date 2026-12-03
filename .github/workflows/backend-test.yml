@@ -1,33 +1,51 @@
 name: Backend Test
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - backend/**
+  workflow_call:
   pull_request:
-    branches:
-      - main
+    branches: [main]
     paths:
-      - backend/**
+      - 'backend/**'
+      - 'docker/start-redis.sh'
+      - '.github/workflows/backend-test.yml'
+      - '.github/workflows/release.yml'
+
+permissions:
+  contents: read
 
 jobs:
   backend-test:
     name: Backend Test
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      redis:
+        image: redis:6.0.16@sha256:e6362d235a4663c2db3b5a6e614ec3b13c9b67ed59d0286feeaa07400ac52153
+        ports: ['6379/tcp']
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 20
     defaults:
       run:
         working-directory: ./backend
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Install Ruff Format
-        uses: astral-sh/ruff-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          # Use the same version as backend/uv.lock for the CI lint checks.
-          version: "0.11.5"
-      - name: Run Ruff Check
-        run: ruff check
-      - name: Run Ruff Format
-        run: ruff format
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: '0.13.6'
+      - run: uv sync --frozen --python 3.11
+      - name: Check lint and formatting
+        run: |
+          uv run --no-sync ruff check
+          uv run --no-sync ruff format --check
+      - name: Test backend policies and isolated Redis services
+        env:
+          TIDB_DATABASE: test
+          LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+          AUTOFLOW_TEST_BROKER_ACL: '1'
+          AUTOFLOW_TEST_LOGIN_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
+        run: |
+          SECRET_KEY="$(uv run --no-sync python -c 'import secrets;print(secrets.token_hex(32))')"
+          export SECRET_KEY
+          # The provider compatibility tests require live models and provider credentials.
+          uv run --no-sync python -m pytest -q -o log_cli=false tests --ignore=tests/test_llms.py

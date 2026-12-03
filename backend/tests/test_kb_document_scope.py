@@ -77,7 +77,7 @@ def test_active_documents_and_duplicates_have_consistent_results(scope, monkeypa
     "route, param",
     [
         (routes.get_kb_document_by_id, "doc_id"),
-        (routes.list_kb_document_chunks, "doc_id"),
+        (routes.document_chunk_source, "doc_id"),
         (routes.remove_kb_document, "document_id"),
     ],
 )

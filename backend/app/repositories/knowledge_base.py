@@ -66,7 +66,8 @@ class KnowledgeBaseRepo(BaseRepo):
     ) -> List[KnowledgeBase]:
         return session.exec(
             select(KnowledgeBase).where(
-                KnowledgeBase.id.in_(knowledge_base_ids), KnowledgeBase.deleted_at.is_(None)
+                KnowledgeBase.id.in_(knowledge_base_ids),
+                KnowledgeBase.deleted_at.is_(None),
             )
         ).all()
 

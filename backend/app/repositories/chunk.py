@@ -1,6 +1,7 @@
 from typing import Type
+from uuid import UUID
 
-from sqlalchemy import func, delete
+from sqlalchemy import func, delete, select as sa_select
 from sqlmodel import Session, select, SQLModel
 from app.repositories.base_repo import BaseRepo
 
@@ -33,10 +34,38 @@ class ChunkRepo(BaseRepo):
         )
         return list(session.exec(stmt).all())
 
-    def get_document_chunks(self, session: Session, document_id: int):
-        return session.exec(
-            select(self.model_cls).where(self.model_cls.document_id == document_id)
-        ).all()
+    def get_document_chunks(
+        self,
+        session: Session,
+        document_id: int,
+        *,
+        limit: int,
+        after: UUID | None = None,
+        chunk_id: UUID | None = None,
+        include_embedding: bool = False,
+    ):
+        chunk = self.model_cls
+        columns = [
+            chunk.id,
+            chunk.document_id,
+            chunk.hash,
+            chunk.text,
+            chunk.meta,
+            chunk.relations,
+            chunk.source_uri,
+            chunk.index_status,
+            chunk.index_result,
+            chunk.created_at,
+            chunk.updated_at,
+        ]
+        if include_embedding:
+            columns.append(chunk.embedding)
+        stmt = sa_select(*columns).where(chunk.document_id == document_id)
+        if after is not None:
+            stmt = stmt.where(chunk.id > after)
+        if chunk_id is not None:
+            stmt = stmt.where(chunk.id == chunk_id)
+        return session.execute(stmt.order_by(chunk.id).limit(limit)).mappings().all()
 
     def fetch_by_document_ids(self, session: Session, document_ids: list[int]):
         return session.exec(

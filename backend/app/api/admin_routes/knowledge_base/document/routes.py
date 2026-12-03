@@ -1,11 +1,12 @@
 import logging
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, HTTPException
 from fastapi_pagination import Params, Page
 from sqlmodel import Session
 
-from app.api.admin_routes.knowledge_base.models import ChunkItem
+from app.api.admin_routes.knowledge_base.models import ChunkItem, DocumentChunkPage
 from app.api.deps import SessionDep, CurrentSuperuserDep
 from app.models import Document
 from app.models.chunk import KgIndexStatus, get_kb_chunk_model
@@ -71,23 +72,57 @@ def get_kb_document_by_id(
         raise InternalServerError()
 
 
+ChunkPageSize = Annotated[int, Query(ge=1, le=20)]
+
+
+def document_chunk_source(
+    session: SessionDep, user: CurrentSuperuserDep, kb_id: int, doc_id: int
+):
+    kb = knowledge_base_repo.must_get(session, kb_id)
+    (document,) = document_repo.require_in_knowledge_base(session, kb.id, [doc_id])
+    return document, ChunkRepo(get_kb_chunk_model(kb))
+
+
+DocumentChunkSource = Annotated[
+    tuple[Document, ChunkRepo], Depends(document_chunk_source)
+]
+
+
 @router.get("/admin/knowledge_bases/{kb_id}/documents/{doc_id}/chunks")
 def list_kb_document_chunks(
     session: SessionDep,
-    user: CurrentSuperuserDep,
-    kb_id: int,
-    doc_id: int,
+    source: DocumentChunkSource,
+    limit: ChunkPageSize = 20,
+    after: UUID | None = None,
+    chunk_id: UUID | None = None,
 ) -> list[ChunkItem]:
-    try:
-        kb = knowledge_base_repo.must_get(session, kb_id)
-        document_repo.require_in_knowledge_base(session, kb.id, [doc_id])
-        chunk_repo = ChunkRepo(get_kb_chunk_model(kb))
-        return chunk_repo.get_document_chunks(session, doc_id)
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.exception(e)
-        raise InternalServerError()
+    """Return a bounded page in the original array format, including vectors."""
+    document, repo = source
+    return repo.get_document_chunks(
+        session,
+        document.id,
+        limit=limit,
+        after=after,
+        chunk_id=chunk_id,
+        include_embedding=True,
+    )
+
+
+@router.get("/admin/knowledge_bases/{kb_id}/documents/{doc_id}/chunks/page")
+def page_kb_document_chunks(
+    session: SessionDep,
+    source: DocumentChunkSource,
+    limit: ChunkPageSize = 20,
+    after: UUID | None = None,
+) -> DocumentChunkPage:
+    """List chunk summaries without loading vectors or the original document body."""
+    document, repo = source
+    rows = repo.get_document_chunks(session, document.id, limit=limit + 1, after=after)
+    return DocumentChunkPage(
+        document_name=document.name,
+        items=rows[:limit],
+        next_cursor=rows[limit - 1]["id"] if len(rows) > limit else None,
+    )
 
 
 @router.delete("/admin/knowledge_bases/{kb_id}/documents/{document_id}")

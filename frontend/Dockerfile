@@ -33,18 +33,14 @@ WORKDIR /tidb.ai
 COPY --from=deps /tidb.ai/frontend/node_modules ./frontend/node_modules
 COPY --from=deps /tidb.ai/frontend/app/node_modules ./frontend/app/node_modules
 COPY --from=deps /tidb.ai/frontend/packages/widget-react/node_modules ./frontend/packages/widget-react/node_modules
-# For symbol link of root README.md
-COPY . .
-
-# This will do the trick, use the corresponding env file for each environment.
-#COPY .env.production.sample .env.production
+COPY README.md ./README.md
+COPY frontend/ ./frontend/
 
 WORKDIR /tidb.ai/frontend
 
 ENV BASE_URL=""
 ENV SITE_URL=""
 
-RUN rm -f app/.env
 RUN echo BASE_URL=${BASE_URL:-'""'} >> app/.env.production
 
 RUN npm install -g corepack@latest

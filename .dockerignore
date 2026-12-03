@@ -1,8 +1,28 @@
-# Frontend
-.github
-e2e
+# The frontend image is the only build that uses the repository root as its context.
+**
+!README.md
+!frontend/
+!frontend/**
+
+# Local configuration, credentials and repository metadata at any depth.
+**/.env
+**/.env.*
+**/.git
+**/.npmrc
+**/.netrc
+**/.ssh
+**/.aws
+**/.vercel
+**/certificates
+**/*.pem
+**/*.key
+
+# Dependencies and generated output come from the container build stages.
+**/node_modules
+**/.next
+**/.swc
+**/.turbo
+**/dist
+**/coverage
+**/storybook-static
 frontend/Dockerfile
-frontend/**/node_modules
-frontend/app/.next
-frontend/app/.swc
-frontend/packages/*/dist

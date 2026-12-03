@@ -207,7 +207,7 @@ async def create_user(
                 )
                 return user
     except UserAlreadyExists:
-        logger.error(f"User {email} already exists")
+        logger.warning("User registration rejected: duplicate account")
         raise
 
 

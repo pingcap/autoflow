@@ -1,3 +1,4 @@
+from uuid import UUID
 from app.security.provider_config import validate_provider_write
 from typing import Optional, Type
 
@@ -20,6 +21,7 @@ from app.exceptions import (
 from app.models import EmbeddingModel
 from app.models.knowledge_base import KnowledgeBase
 from app.repositories.base_repo import BaseRepo
+from app.repositories.provider_connection import update_provider_model
 
 
 class EmbeddingModelRepo(BaseRepo):
@@ -82,20 +84,9 @@ class EmbeddingModelRepo(BaseRepo):
         session: Session,
         embed_model: EmbeddingModel,
         partial_update: EmbeddingModelUpdate,
+        actor_id: UUID,
     ) -> EmbeddingModel:
-        # Bind validation to the latest committed credentials under a row lock.
-        session.refresh(embed_model, with_for_update=True)
-        changes = partial_update.model_dump(exclude_unset=True)
-        validated_config = validate_provider_write("embedding", embed_model, changes)
-        if "config" in changes:
-            changes["config"] = validated_config
-        for field, value in changes.items():
-            setattr(embed_model, field, value)
-            flag_modified(embed_model, field)
-
-        session.commit()
-        session.refresh(embed_model)
-        return embed_model
+        return update_provider_model(session, embed_model, partial_update, actor_id)
 
     def delete(self, session: Session, model: EmbeddingModel):
         model_id = model.id

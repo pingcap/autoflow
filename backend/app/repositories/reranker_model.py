@@ -1,3 +1,4 @@
+from uuid import UUID
 from app.security.provider_config import validate_provider_write
 from typing import Optional
 
@@ -12,6 +13,7 @@ from app.models import RerankerModel
 from app.models.chat_engine import ChatEngine
 from app.models.reranker_model import RerankerModelUpdate
 from app.repositories.base_repo import BaseRepo
+from app.repositories.provider_connection import update_provider_model
 
 
 class RerankerModelRepo(BaseRepo):
@@ -62,20 +64,9 @@ class RerankerModelRepo(BaseRepo):
         session: Session,
         reranker_model: RerankerModel,
         model_update: RerankerModelUpdate,
+        actor_id: UUID,
     ) -> RerankerModel:
-        # Bind validation to the latest committed credentials under a row lock.
-        session.refresh(reranker_model, with_for_update=True)
-        changes = model_update.model_dump(exclude_unset=True)
-        validated_config = validate_provider_write("reranker", reranker_model, changes)
-        if "config" in changes:
-            changes["config"] = validated_config
-        for field, value in changes.items():
-            setattr(reranker_model, field, value)
-            flag_modified(reranker_model, field)
-
-        session.commit()
-        session.refresh(reranker_model)
-        return reranker_model
+        return update_provider_model(session, reranker_model, model_update, actor_id)
 
     def delete(self, db_session: Session, reranker_model: RerankerModel):
         # TODO: Support to specify a new reranker model to replace the current reranker model.

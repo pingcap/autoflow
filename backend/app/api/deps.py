@@ -7,6 +7,7 @@ from app.core.db import get_db_session, get_db_async_session
 from app.models import User
 from app.auth.users import (
     current_user,
+    require_admin_role,
     current_superuser,
     optional_current_user,
     model_operator,
@@ -28,3 +29,5 @@ CurrentSuperuserDep = Annotated[User, Depends(current_superuser)]
 KnowledgeBaseOperatorDep = Annotated[User, Depends(knowledge_base_operator)]
 ModelOperatorDep = Annotated[User, Depends(model_operator)]
 UsageAnalystDep = Annotated[User, Depends(usage_analyst)]
+
+AdminSessionDep = Annotated[User, Depends(require_admin_role())]

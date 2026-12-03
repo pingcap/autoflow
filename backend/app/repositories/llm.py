@@ -1,3 +1,4 @@
+from uuid import UUID
 from app.security.provider_config import validate_provider_write
 from typing import Type, Optional
 
@@ -5,7 +6,6 @@ from fastapi import Depends
 from fastapi_pagination import Params, Page
 from fastapi_pagination.ext.sqlmodel import paginate
 from sqlalchemy import update
-from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import select, Session
 
 from app.exceptions import DefaultLLMNotFound, LLMNotFound
@@ -13,6 +13,7 @@ from app.models import LLM, LLMUpdate
 from app.models.chat_engine import ChatEngine
 from app.models.knowledge_base import KnowledgeBase
 from app.repositories.base_repo import BaseRepo
+from app.repositories.provider_connection import update_provider_model
 
 
 class LLMRepo(BaseRepo):
@@ -54,20 +55,10 @@ class LLMRepo(BaseRepo):
 
         return llm
 
-    def update(self, session: Session, llm: LLM, llm_update: LLMUpdate) -> LLM:
-        # Bind validation to the latest committed credentials under a row lock.
-        session.refresh(llm, with_for_update=True)
-        changes = llm_update.model_dump(exclude_unset=True)
-        validated_config = validate_provider_write("llm", llm, changes)
-        if "config" in changes:
-            changes["config"] = validated_config
-        for field, value in changes.items():
-            setattr(llm, field, value)
-            flag_modified(llm, field)
-
-        session.commit()
-        session.refresh(llm)
-        return llm
+    def update(
+        self, session: Session, llm: LLM, llm_update: LLMUpdate, actor_id: UUID
+    ) -> LLM:
+        return update_provider_model(session, llm, llm_update, actor_id)
 
     # Default model
 

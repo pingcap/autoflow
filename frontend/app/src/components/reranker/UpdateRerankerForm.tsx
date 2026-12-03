@@ -87,7 +87,8 @@ export function UpdateRerankerForm ({ reranker }: { reranker: Reranker }) {
       </GeneralSettingsForm>
       <ModelConnectionForm
         config={reranker.config}
-        credentialType={provider?.credentials_type}
+        key={reranker.id}
+        provider={provider}
         disabled={transitioning}
         onSave={async value => {
           await updateReranker(reranker.id, value);

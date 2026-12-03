@@ -118,7 +118,7 @@ def update_reranker_model(
     model_update: RerankerModelUpdate,
 ) -> AdminRerankerModel:
     reranker_model = reranker_model_repo.must_get(db_session, model_id)
-    return reranker_model_repo.update(db_session, reranker_model, model_update)
+    return reranker_model_repo.update(db_session, reranker_model, model_update, user.id)
 
 
 @router.delete("/admin/reranker-models/{model_id}")

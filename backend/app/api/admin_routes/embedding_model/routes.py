@@ -92,7 +92,7 @@ def update_embedding_model(
     update: EmbeddingModelUpdate,
 ) -> EmbeddingModelDetail:
     embed_model = embedding_model_repo.must_get(db_session, model_id)
-    return embedding_model_repo.update(db_session, embed_model, update)
+    return embedding_model_repo.update(db_session, embed_model, update, user.id)
 
 
 @router.delete("/admin/embedding-models/{model_id}")

@@ -1,5 +1,6 @@
 'use client';
 
+import type { ProviderOption } from '@/api/providers';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -7,9 +8,9 @@ import { getErrorMessage } from '@/lib/errors';
 import { modelConnectionUpdate, type ModelConnectionUpdate } from '@/lib/model-connection-update';
 import { useEffect, useId, useState } from 'react';
 
-export function ModelConnectionForm ({ config, credentialType, disabled = false, onSave }: {
+export function ModelConnectionForm ({ config, provider, disabled = false, onSave }: {
   config: unknown;
-  credentialType?: string;
+  provider?: Pick<ProviderOption, 'credentials_type' | 'credentials_description' | 'config_description'>;
   disabled?: boolean;
   onSave: (value: ModelConnectionUpdate) => Promise<unknown>;
 }) {
@@ -19,16 +20,19 @@ export function ModelConnectionForm ({ config, credentialType, disabled = false,
   const [credential, setCredential] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => { setConfigText(original); }, [original]);
-  const locked = disabled || saving || !credentialType;
+  useEffect(() => { setConfigText(original); setCredential(''); setError(''); }, [original]);
+  const locked = disabled || saving || !provider;
 
   return (
     <form className="space-y-4" onSubmit={async event => {
       event.preventDefault();
+      if (locked || !provider) return;
       setError('');
       setSaving(true);
       try {
-        await onSave(modelConnectionUpdate(configText, credential, credentialType ?? 'str'));
+        const replacingLegacyCredentials = configText === original && Array.isArray(config);
+        const update = modelConnectionUpdate(replacingLegacyCredentials ? undefined : configText, credential, provider.credentials_type);
+        await onSave({ ...update, expected_config: config ?? null });
         setCredential('');
       } catch (error) {
         setError(getErrorMessage(error));
@@ -38,12 +42,14 @@ export function ModelConnectionForm ({ config, credentialType, disabled = false,
     }}>
       <div className="space-y-2">
         <label htmlFor={`${id}-config`} className="text-sm font-medium">Model configuration</label>
+        {provider?.config_description && <p className="text-sm text-muted-foreground">{provider.config_description}</p>}
         <Textarea id={`${id}-config`} value={configText} onChange={event => setConfigText(event.target.value)} rows={8} maxLength={65536} disabled={locked} className="font-mono" />
       </div>
       <div className="space-y-2">
         <label htmlFor={`${id}-credentials`} className="text-sm font-medium">New credentials</label>
-        <p className="text-sm text-muted-foreground">Enter new credentials when changing the endpoint. Leave blank to keep existing credentials for other changes.</p>
-        {credentialType === 'dict'
+        <p className="text-sm text-muted-foreground">Re-enter credentials when changing connection settings. For tuning changes, leave this field blank to keep the current credentials.</p>
+        {provider?.credentials_description && <p className="text-sm text-muted-foreground">{provider.credentials_description}</p>}
+        {provider?.credentials_type === 'dict'
           ? <Textarea id={`${id}-credentials`} value={credential} onChange={event => setCredential(event.target.value)} rows={4} maxLength={65536} disabled={locked} autoComplete="off" spellCheck={false} placeholder="Credentials JSON" />
           : <Input id={`${id}-credentials`} type="password" value={credential} onChange={event => setCredential(event.target.value)} maxLength={65536} disabled={locked} autoComplete="new-password" />}
       </div>

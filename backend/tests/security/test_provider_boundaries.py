@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from types import SimpleNamespace
+from uuid import uuid4
 from unittest.mock import Mock
 
 import pytest
@@ -10,7 +11,7 @@ from fastapi import HTTPException
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.core.config import settings
-from app.models import LLM, LLMUpdate
+from app.models import LLM, LLMUpdate, StaffActionLog
 from app.rag.llms.provider import LLMProvider
 from app.rag.llms.resolver import resolve_llm
 from app.repositories.llm import llm_repo
@@ -189,7 +190,9 @@ def test_config_updates_cannot_reuse_stored_credentials_and_refresh_stale_rows(
         settings, "PROVIDER_ALLOWED_ORIGINS", ["https://gateway.example.test"]
     )
     engine = create_engine("sqlite://")
-    SQLModel.metadata.create_all(engine, tables=[LLM.__table__])
+    SQLModel.metadata.create_all(
+        engine, tables=[LLM.__table__, StaffActionLog.__table__]
+    )
     with Session(engine) as session:
         llm = llm_repo.create(
             session,
@@ -202,17 +205,19 @@ def test_config_updates_cannot_reuse_stored_credentials_and_refresh_stale_rows(
             ),
         )
         model_id = llm.id
+    actor_id = uuid4()
     with Session(engine) as stale, Session(engine) as current:
         stale_llm = stale.get(LLM, model_id)
         current_llm = current.get(LLM, model_id)
         target = {"api_base": "https://gateway.example.test/v1"}
         with pytest.raises(HTTPException, match="fresh credentials"):
-            llm_repo.update(current, current_llm, LLMUpdate(config=target))
+            llm_repo.update(current, current_llm, LLMUpdate(config=target), actor_id)
         current.rollback()
         llm_repo.update(
             current,
             current_llm,
             LLMUpdate(config=target, credentials="new-fixture-key"),
+            actor_id,
         )
         # A stale editor cannot return the new secret to the old endpoint.
         with pytest.raises(HTTPException, match="fresh credentials"):
@@ -222,13 +227,17 @@ def test_config_updates_cannot_reuse_stored_credentials_and_refresh_stale_rows(
                 LLMUpdate(
                     config={"api_base": "https://api.openai.com/v1", "temperature": 0.2}
                 ),
+                actor_id,
             )
         stale.rollback()
         current.refresh(current_llm)
         assert current_llm.config["api_base"] == target["api_base"]
         assert current_llm.credentials == "new-fixture-key"
         updated = llm_repo.update(
-            current, current_llm, LLMUpdate(config={**target, "temperature": 0.2})
+            current,
+            current_llm,
+            LLMUpdate(config={**target, "temperature": 0.2}),
+            actor_id,
         )
         assert updated.credentials == "new-fixture-key"
     engine.dispose()

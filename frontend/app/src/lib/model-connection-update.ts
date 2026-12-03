@@ -1,5 +1,6 @@
 export interface ModelConnectionUpdate {
-  config: Record<string, unknown>;
+  expected_config?: unknown;
+  config?: Record<string, unknown>;
   credentials?: string | Record<string, unknown>;
 }
 
@@ -16,8 +17,9 @@ function parseObject (text: string, label: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-export function modelConnectionUpdate (configText: string, credentialText: string, credentialType: string): ModelConnectionUpdate {
-  const result: ModelConnectionUpdate = { config: parseObject(configText, 'Configuration') };
+export function modelConnectionUpdate (configText: string | undefined, credentialText: string, credentialType: string): ModelConnectionUpdate {
+  const result: ModelConnectionUpdate = {};
+  if (configText !== undefined) result.config = parseObject(configText, 'Configuration');
   if (credentialText.trim()) {
     result.credentials = credentialType === 'dict' ? parseObject(credentialText, 'Credentials') : credentialText;
   }

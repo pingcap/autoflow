@@ -27,6 +27,7 @@ class EmbeddingModelCreate(BaseModel):
 class EmbeddingModelUpdate(BaseModel):
     name: Optional[str] = None
     config: Optional[dict | list] = None
+    expected_config: dict | list | None = None
     credentials: Optional[str | dict] = None
 
 

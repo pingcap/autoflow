@@ -29,4 +29,5 @@ class AdminLLM(BaseLLM):
 class LLMUpdate(BaseModel):
     name: Optional[str] = None
     config: Optional[dict] = None
+    expected_config: dict | list | None = None
     credentials: Optional[str | dict] = None

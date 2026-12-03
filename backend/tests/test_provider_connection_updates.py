@@ -1,0 +1,247 @@
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session, create_engine, select
+
+from app.api.admin_routes.embedding_model.models import EmbeddingModelUpdate
+from app.api.admin_routes.embedding_model.routes import update_embedding_model
+from app.api.admin_routes.llm.routes import update_llm
+from app.api.admin_routes.reranker_model.routes import update_reranker_model
+from app.core.config import settings
+from app.models import EmbeddingModel, LLM, LLMUpdate, RerankerModel, StaffActionLog
+from app.models.reranker_model import RerankerModelUpdate
+
+
+def endpoint_field(row):
+    return "base_url" if isinstance(row, RerankerModel) else "api_base"
+
+
+@pytest.fixture(
+    params=[
+        (LLM, LLMUpdate, update_llm, "openai"),
+        (EmbeddingModel, EmbeddingModelUpdate, update_embedding_model, "openai"),
+        (RerankerModel, RerankerModelUpdate, update_reranker_model, "jina"),
+    ],
+    ids=["llm", "embedding", "reranker"],
+)
+def profile(request, monkeypatch):
+    monkeypatch.setattr(
+        settings,
+        "PROVIDER_ALLOWED_ORIGINS",
+        [
+            "https://primary.example.test",
+            "https://secondary.example.test",
+            "https://secondary.example.test:8443",
+            "http://local.example.test",
+        ],
+    )
+    cls, dto, route, provider = request.param
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        cls.__table__.create(connection)
+        StaffActionLog.__table__.create(connection)
+    actor = SimpleNamespace(id=uuid4())
+    extra = {"vector_dimension": 32} if cls is EmbeddingModel else {}
+    with Session(engine, expire_on_commit=False) as db:
+        row = cls(
+            id=1,
+            name="Example",
+            model="fixture",
+            provider=provider,
+            **extra,
+            config={
+                "base_url"
+                if cls is RerankerModel
+                else "api_base": "https://primary.example.test/v1"
+            },
+            credentials="fixture-primary",
+        )
+        db.add(row)
+        db.commit()
+        yield db, row, actor, lambda **kwargs: route(db, actor, row.id, dto(**kwargs))
+    engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        None,
+        {},
+        {"base_url": "https://secondary.example.test/v1"},
+        {
+            "base_url": "https://primary.example.test/v1",
+            "client_options": {"profile": "other"},
+        },
+    ],
+)
+def test_connection_settings_require_paired_credentials(profile, config):
+    db, row, _, save = profile
+    with pytest.raises(HTTPException) as failure:
+        if config and "base_url" in config:
+            config = dict(config)
+            config[endpoint_field(row)] = config.pop("base_url")
+        save(name="New name", config=config)
+    assert failure.value.status_code == 400
+    db.refresh(row)
+    assert row.name == "Example"
+    assert row.config == {endpoint_field(row): "https://primary.example.test/v1"}
+    assert row.credentials == "fixture-primary"
+    assert db.exec(select(StaffActionLog)).all() == []
+
+
+@pytest.mark.parametrize(
+    "replacement", [None, "", "   ", {}, {"profile": "wrong-type"}]
+)
+def test_empty_or_wrong_type_does_not_confirm_a_move(profile, replacement):
+    _, _, _, save = profile
+    with pytest.raises(HTTPException) as failure:
+        save(config={}, credentials=replacement)
+    assert failure.value.status_code == 400
+
+
+def test_tuning_and_metadata_preserve_existing_credentials(profile):
+    db, row, _, save = profile
+    tuning = (
+        {"temperature": 0.25}
+        if isinstance(row, LLM)
+        else {"num_workers": 2}
+        if isinstance(row, EmbeddingModel)
+        else {}
+    )
+    config = {**row.config, **tuning}
+    assert save(config=config, name="Updated").name == "Updated"
+    assert row.credentials == "fixture-primary"
+    assert config.items() <= row.config.items()
+    assert db.exec(select(StaffActionLog)).all() == []
+
+
+def test_rotate_and_move_are_a_single_audited_change(profile):
+    db, row, actor, save = profile
+    config = {endpoint_field(row): "https://secondary.example.test:8443/private-path"}
+    save(config=config, credentials="fixture-secondary")
+    assert config.items() <= row.config.items()
+    assert row.credentials == "fixture-secondary"
+    event = db.exec(select(StaffActionLog)).one()
+    assert event.target_id == row.id and event.target_type == row.__tablename__
+    assert event.before == {
+        "origins": {endpoint_field(row): "https://primary.example.test"}
+    }
+    assert event.after == {
+        "origins": {endpoint_field(row): "https://secondary.example.test:8443"}
+    }
+    assert event.actor_id == str(actor.id)
+    assert event.changed_fields == ["config", "credentials"]
+
+
+def test_stale_loaded_profile_is_compared_to_committed_connection(profile):
+    db, row, _, save = profile
+    original = row.config
+    with Session(db.get_bind()) as other:
+        latest = other.get(type(row), row.id)
+        latest.config = {endpoint_field(row): "https://secondary.example.test/v1"}
+        latest.credentials = "fixture-secondary"
+        other.commit()
+    with pytest.raises(HTTPException):
+        save(config={**original, "temperature": 0.4})
+    db.refresh(row)
+    assert row.credentials == "fixture-secondary"
+    assert row.config == {endpoint_field(row): "https://secondary.example.test/v1"}
+
+
+def test_audit_failure_rolls_back_profile_update(profile):
+    db, row, _, save = profile
+    db.connection().exec_driver_sql(
+        "CREATE TRIGGER reject_audit BEFORE INSERT ON staff_action_logs "
+        "BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END"
+    )
+    with pytest.raises(IntegrityError):
+        save(config={}, credentials="replacement")
+    db.rollback()
+    assert row.credentials == "fixture-primary"
+    assert row.config == {endpoint_field(row): "https://primary.example.test/v1"}
+
+
+def test_dictionary_provider_replaces_the_entire_credential_object(profile):
+    db, row, _, save = profile
+    row.provider = "bedrock"
+    row.credentials = {"profile": "old", "previous": "old"}
+    db.commit()
+    with pytest.raises(HTTPException):
+        save(config={}, credentials="wrong type")
+    replacement = {
+        "aws_access_key_id": "fixture",
+        "aws_secret_access_key": "fixture-key",
+        "aws_region_name": "us-west-2",
+    }
+    save(config={}, credentials=replacement)
+    assert row.credentials == replacement
+
+
+def test_legacy_configuration_can_be_repaired_with_fresh_credentials(profile):
+    db, row, _, save = profile
+    row.config = []
+    db.commit()
+    with pytest.raises(HTTPException, match="configuration must be an object"):
+        save(credentials="replacement")
+    save(
+        config={endpoint_field(row): "https://primary.example.test/v1"},
+        credentials="replacement",
+        expected_config=[],
+    )
+    assert (
+        row.credentials == "replacement"
+        and row.config[endpoint_field(row)] == "https://primary.example.test/v1"
+    )
+
+
+def test_keyless_models_can_change_connections_without_a_stored_secret(profile):
+    db, row, _, save = profile
+    row.provider = "vllm" if isinstance(row, RerankerModel) else "ollama"
+    row.credentials = None
+    db.commit()
+    save(config={"base_url": "http://local.example.test"})
+    assert row.credentials is None
+
+
+def test_credentialed_models_still_require_explicit_credentials_with_empty_storage(
+    profile,
+):
+    db, row, _, save = profile
+    row.credentials = None
+    db.commit()
+    with pytest.raises(HTTPException):
+        save(config={"base_url": "https://secondary.example.test"})
+
+
+def test_update_routes_share_the_existing_verified_admin_session_requirement():
+    from typing import get_args, get_type_hints
+
+    from app.api.deps import AdminSessionDep, ModelOperatorDep
+    from app.api.routes.api_key import create_api_key
+
+    for route in (
+        update_llm,
+        update_embedding_model,
+        update_reranker_model,
+    ):
+        user = get_type_hints(route, include_extras=True)["user"]
+        assert get_args(user)[1].dependency is get_args(ModelOperatorDep)[1].dependency
+    admin = get_type_hints(create_api_key, include_extras=True)["user"]
+    assert get_args(admin)[1].dependency is get_args(AdminSessionDep)[1].dependency
+
+
+def test_rotation_from_a_stale_settings_screen_leaves_current_profile_intact(profile):
+    db, row, _, save = profile
+    old = row.config
+    current = {endpoint_field(row): "https://secondary.example.test/v1"}
+    save(config=current, credentials="fixture-secondary", expected_config=old)
+    with pytest.raises(HTTPException) as failure:
+        save(config=old, credentials="fixture-retry", expected_config=old)
+    assert failure.value.status_code == 409
+    db.refresh(row)
+    assert current.items() <= row.config.items()
+    assert row.credentials == "fixture-secondary"
+    assert len(db.exec(select(StaffActionLog)).all()) == 1

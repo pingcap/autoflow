@@ -1,18 +1,14 @@
-from typing import Annotated
-
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlmodel import select
 from app.auth.key_policy import ApiKeyGrant
 from fastapi_pagination import Params, Page
 
-from app.api.deps import AsyncSessionDep
+from app.api.deps import AdminSessionDep, AsyncSessionDep
 from app.auth.api_keys import api_key_manager
-from app.auth.users import require_admin_role
-from app.models import ChatEngine, KnowledgeBase, PublicApiKey, User
+from app.models import ChatEngine, KnowledgeBase, PublicApiKey
 
 router = APIRouter()
-AdminSessionDep = Annotated[User, Depends(require_admin_role())]
 
 
 class CreateApiKeyRequest(ApiKeyGrant):

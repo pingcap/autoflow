@@ -47,13 +47,14 @@ test.each([
   const config = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Model configuration' });
   expect(credentials.value).toBe('');
   expect(JSON.parse(config.value)).toEqual(model.config);
+  fireEvent.change(config, { target: { value: '{"region":"secondary"}' } });
   fireEvent.change(credentials, { target: { value: '{"profile":"new"}' } });
   fireEvent.click(await screen.findByRole('button', { name: 'Save model connection' }));
   await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
   const [url, options] = request.mock.calls[0];
   expect(String(url)).toContain('/api/v1/admin/' + resource + '/7');
   expect(options?.method).toBe('PUT');
-  expect(JSON.parse(String(options?.body))).toEqual({ config: model.config, credentials: { profile: 'new' } });
+  expect(JSON.parse(String(options?.body))).toEqual({ expected_config: model.config, config: { region: 'secondary' }, credentials: { profile: 'new' } });
   await waitFor(() => expect(credentials.value).toBe(''));
-  expect(JSON.parse(config.value)).toEqual(model.config);
+  expect(JSON.parse(config.value)).toEqual({ region: 'secondary' });
 });

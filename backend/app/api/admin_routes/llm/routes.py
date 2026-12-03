@@ -106,7 +106,7 @@ def update_llm(
     llm_update: LLMUpdate,
 ) -> AdminLLM:
     llm = llm_repo.must_get(db_session, llm_id)
-    return llm_repo.update(db_session, llm, llm_update)
+    return llm_repo.update(db_session, llm, llm_update, user.id)
 
 
 @router.delete("/admin/llms/{llm_id}")

@@ -41,7 +41,10 @@ def database():
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
+    from app.models import StaffActionLog
+
     SiteSetting.__table__.create(engine)
+    StaffActionLog.__table__.create(engine)
     yield engine
     engine.dispose()
 
@@ -223,13 +226,15 @@ def test_public_site_settings_omit_legacy_and_encrypted_secrets(database, monkey
 @pytest.fixture
 def client(database):
     from app.api.admin_routes.langfuse import router
-    from app.api.deps import current_superuser, get_db_session
+    from typing import get_args
+    from uuid import uuid4
+    from app.api.deps import AdminSessionDep, current_superuser, get_db_session
 
     app = FastAPI()
     app.include_router(router)
-    app.dependency_overrides[current_superuser] = lambda: SimpleNamespace(
-        is_superuser=True
-    )
+    actor = SimpleNamespace(is_superuser=True, id=uuid4())
+    app.dependency_overrides[current_superuser] = lambda: actor
+    app.dependency_overrides[get_args(AdminSessionDep)[1].dependency] = lambda: actor
 
     def db_session():
         with Session(database) as session:
@@ -366,6 +371,7 @@ def test_actual_sdk_clients_route_concurrent_traces_to_their_own_destination(
         return MockLLM(max_tokens=2).complete(value).text
 
     with server() as (first, calls_a), server() as (second, calls_b):
+        monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [first, second])
         monkeypatch.setenv("LANGFUSE_SECRET_KEY", "ambient-must-not-be-used")
 
         def trace(host, key, content):
@@ -445,13 +451,14 @@ def test_disabled_sdk_never_uses_ambient_configuration(monkeypatch):
         assert instrumentor._tokens is None
 
 
-def test_streaming_trace_context_survives_worker_changes_and_disconnect():
+def test_streaming_trace_context_survives_worker_changes_and_disconnect(monkeypatch):
     from contextlib import nullcontext
     from app.security.generation import GenerationIterator
     from app.utils.langfuse_instrumentor import BoundLangfuseInstrumentor
     from app.utils.tracing import LangfuseContextManager
 
     with server() as (host, calls):
+        monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [host])
         instrumentor = BoundLangfuseInstrumentor(
             RuntimeConfiguration(host, "pk", "key", "revision")
         )
@@ -502,6 +509,9 @@ def test_final_flush_cancels_stalled_socket_and_stops_owned_workers(monkeypatch)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Stalled)
     thread = Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
+    monkeypatch.setattr(
+        settings, "LANGFUSE_ALLOWED_ORIGINS", [f"http://127.0.0.1:{httpd.server_port}"]
+    )
     monkeypatch.setattr(trace_lifecycle, "FLUSH_SECONDS", 0.1)
     instrumentor = BoundLangfuseInstrumentor(
         RuntimeConfiguration(
@@ -541,12 +551,13 @@ def test_final_flush_cancels_stalled_socket_and_stops_owned_workers(monkeypatch)
         thread.join(timeout=2)
 
 
-def test_text_data_uri_is_preserved_without_a_separate_media_upload():
+def test_text_data_uri_is_preserved_without_a_separate_media_upload(monkeypatch):
     from app.utils.langfuse_instrumentor import BoundLangfuseInstrumentor
     from app.utils.tracing import LangfuseContextManager
 
     text = "data:image/png;base64,dGV4dC1maXh0dXJl"
     with server() as (host, calls):
+        monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [host])
         instrumentor = BoundLangfuseInstrumentor(
             RuntimeConfiguration(host, "pk", "key", "fixture")
         )
@@ -580,6 +591,7 @@ def test_trickled_headers_cannot_extend_tracing_request_deadline(monkeypatch):
     thread.start()
     monkeypatch.setattr(langfuse_http, "REQUEST_SECONDS", 0.12)
     host = f"http://127.0.0.1:{httpd.server_port}"
+    monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [host])
     try:
         with langfuse_http.langfuse_http_client(host) as client:
             started = time.monotonic()
@@ -593,7 +605,9 @@ def test_trickled_headers_cannot_extend_tracing_request_deadline(monkeypatch):
         thread.join(timeout=2)
 
 
-def test_trace_socket_wrapper_preserves_tls_certificate_and_hostname_checks(tmp_path):
+def test_trace_socket_wrapper_preserves_tls_certificate_and_hostname_checks(
+    tmp_path, monkeypatch
+):
     from datetime import datetime, timedelta, timezone
     import ssl
     import httpx
@@ -646,6 +660,7 @@ def test_trace_socket_wrapper_preserves_tls_certificate_and_hostname_checks(tmp_
     thread.start()
     host = f"https://localhost:{httpd.server_port}"
     wrong = f"https://127.0.0.1:{httpd.server_port}"
+    monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [host, wrong])
     try:
         with langfuse_http_client(host) as client:
             with pytest.raises(httpx.ConnectError):
@@ -666,3 +681,49 @@ def test_trace_socket_wrapper_preserves_tls_certificate_and_hostname_checks(tmp_
         httpd.shutdown()
         httpd.server_close()
         thread.join(timeout=2)
+
+
+def test_revoking_the_registered_origin_disables_tracing_and_informs_the_editor(
+    client, database, monkeypatch
+):
+    from app.models import StaffActionLog
+
+    host = "https://collector.example.test"
+    monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [host])
+    original = client.get("/admin/langfuse").json()
+    saved = client.put(
+        "/admin/langfuse",
+        json={
+            "host": host + "/team",
+            "public_key": "project",
+            "secret_key": CANARY,
+            "revision": original["revision"],
+        },
+    )
+    assert saved.status_code == 200
+    with Session(database) as session:
+        assert read_runtime_configuration(session).enabled
+        audit = session.exec(
+            select(StaffActionLog).where(
+                StaffActionLog.action == "update_tracing_setting"
+            )
+        ).one()
+        assert audit.actor_id and audit.after == {"origin": host, "configured": True}
+        assert CANARY not in str(audit.before) + str(audit.after)
+    monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [])
+    with Session(database) as session:
+        assert not read_runtime_configuration(session).enabled
+        view = read_public_configuration(session)
+        assert not view["registered"] and not view["host"] and view["configured"]
+    cleared = client.put(
+        "/admin/langfuse",
+        json={
+            "host": view["host"],
+            "public_key": view["public_key"],
+            "revision": view["revision"],
+            "clear_secret": True,
+        },
+    )
+    assert cleared.status_code == 200 and not cleared.json()["configured"]
+    with Session(database) as session:
+        assert not read_runtime_configuration(session).enabled

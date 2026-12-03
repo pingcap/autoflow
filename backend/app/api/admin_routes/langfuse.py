@@ -6,8 +6,11 @@ import httpx
 from fastapi import APIRouter, Body, HTTPException
 from pydantic import BaseModel, Field, SecretStr, ValidationError, WrapValidator
 
-from app.api.deps import CurrentSuperuserDep, SessionDep
+from app.api.deps import AdminSessionDep, CurrentSuperuserDep, SessionDep
+from app.security.audit import make_audit_record
+from app.security.provider_config import endpoint_origin
 from app.security.langfuse_settings import (
+    CONFIG_NAME,
     ConfigurationConflict,
     LangfuseConfigurationError,
     LangfuseUpdate,
@@ -78,12 +81,28 @@ def get_langfuse(user: CurrentSuperuserDep, session: SessionDep):
 
 
 @router.put("/admin/langfuse")
-def update_langfuse(
-    user: CurrentSuperuserDep, session: SessionDep, payload: Any = Body()
-):
+def update_langfuse(user: AdminSessionDep, session: SessionDep, payload: Any = Body()):
     request = validated(LangfuseUpdate, payload)
     try:
+        previous = read_public_configuration(session)
         result = save_configuration(session, request)
+        fields = ["host", "public_key"]
+        if request.secret_key is not None or request.clear_secret:
+            fields.append("credentials")
+        record = make_audit_record(
+            "update_tracing_setting", "site_settings", CONFIG_NAME, fields
+        )
+        record.actor_id = str(user.id)
+        record.before = {
+            "origin": endpoint_origin(previous["host"])
+            if previous["registered"]
+            else None
+        }
+        record.after = {
+            "origin": endpoint_origin(result["host"]),
+            "configured": result["configured"],
+        }
+        session.add(record)
         session.commit()
         return result
     except ConfigurationConflict as error:

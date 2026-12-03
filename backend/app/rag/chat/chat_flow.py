@@ -147,7 +147,8 @@ class ChatFlow:
             chat_id = self.db_chat_obj.id
 
         # Init Langfuse for tracing.
-        instrumentor = BoundLangfuseInstrumentor(read_runtime_configuration(db_session))
+        config = read_runtime_configuration(db_session)
+        instrumentor = BoundLangfuseInstrumentor(config) if config.enabled else None
         self._trace_manager = LangfuseContextManager(instrumentor)
 
         # Init LLM.

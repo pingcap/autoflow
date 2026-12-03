@@ -145,9 +145,15 @@ def _values(session, *, lock=False):
 def public_configuration(values):
     record = snapshot(values)
     configured = bool(record.get("secret_ciphertext") or record.get("legacy_secret"))
+    try:
+        validate_host(record["host"])
+        registered = True
+    except LangfuseConfigurationError:
+        registered = False
     return {
-        "host": record["host"],
+        "host": record["host"] if registered else "",
         "public_key": record["public_key"],
+        "registered": registered,
         "configured": configured,
         "revision": record["revision"],
         "migration_required": bool(record["version"] == 0 and configured),
@@ -162,6 +168,10 @@ def read_runtime_configuration(session):
     record = snapshot(_values(session))
     if record["version"] == 0:
         if record["legacy_secret"]:
+            try:
+                validate_host(record["host"])
+            except LangfuseConfigurationError:
+                return RuntimeConfiguration(DEFAULT_HOST, "", "", record["revision"])
             raise LangfuseConfigurationError(
                 "Run the Langfuse credential migration before starting workers"
             )
@@ -169,7 +179,10 @@ def read_runtime_configuration(session):
     else:
         secret = decrypt_secret(record)
     if secret:
-        validate_host(record["host"])
+        try:
+            validate_host(record["host"])
+        except LangfuseConfigurationError:
+            return RuntimeConfiguration(DEFAULT_HOST, "", "", record["revision"])
     return RuntimeConfiguration(
         record["host"], record["public_key"], secret, record["revision"]
     )
@@ -181,7 +194,13 @@ def save_configuration(session: Session, request: LangfuseUpdate, *, key=None):
     current = snapshot(values)
     if not hmac.compare_digest(current["revision"], request.revision):
         raise ConfigurationConflict("Langfuse settings changed; reload before saving")
-    host = validate_host(request.host)
+    # A revoked origin is hidden in the editor. Clearing its credential must
+    # still work, and the replacement default remains disabled without a key.
+    host = (
+        DEFAULT_HOST
+        if request.clear_secret and not request.host
+        else validate_host(request.host)
+    )
     secret = (
         request.secret_key.get_secret_value()
         if request.secret_key is not None

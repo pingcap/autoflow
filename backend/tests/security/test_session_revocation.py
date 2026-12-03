@@ -59,7 +59,13 @@ async def scenario(fail_revoke=False, *, database_url=None, db_timezone=None):
         if db_timezone is not None:
             from sqlalchemy import text
 
+            from fastapi import HTTPException
+            from app.api.admin_routes.site_setting import require_recent_site_login
+            from app.core.config import settings
+
             expired = await strategy.write_token(user)
+            request = SimpleNamespace(cookies={settings.SESSION_COOKIE_NAME: expired})
+            await require_recent_site_login("ga_id", request, user, session)
             await session.execute(
                 text(
                     "UPDATE user_sessions SET created_at = CURRENT_TIMESTAMP - INTERVAL 2 HOUR WHERE token_digest = :digest"
@@ -68,6 +74,9 @@ async def scenario(fail_revoke=False, *, database_url=None, db_timezone=None):
             )
             await session.commit()
             assert await strategy.read_token(expired, manager) is None
+            with pytest.raises(HTTPException) as denied:
+                await require_recent_site_login("ga_id", request, user, session)
+            assert denied.value.status_code == 403
             await strategy.destroy_token(expired, user)
         old_token = await strategy.write_token(user)
         stored = (await session.exec(select(UserSession))).one()

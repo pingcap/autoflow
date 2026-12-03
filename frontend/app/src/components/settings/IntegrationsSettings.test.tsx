@@ -56,3 +56,15 @@ test('a rejected stale edit does not silently retry or report success', async ()
   expect(update).toHaveBeenCalledTimes(1);
   expect(saved).not.toHaveBeenCalled();
 });
+
+test('a withdrawn collector stays hidden and its saved key can be removed', async () => {
+  const withdrawn = { ...original, host: '', registered: false };
+  update.mockResolvedValue({ ...original, configured: false });
+  render(<LangfuseConfigurationForm configuration={withdrawn} onSaved={async () => {}} onReload={async () => {}} />);
+  expect(screen.getByRole('alert').textContent).toContain('Tracing is disabled');
+  expect((screen.getByLabelText('Host') as HTMLInputElement).value).toBe('');
+  fireEvent.click(screen.getByRole('button', { name: 'Remove saved key' }));
+  await waitFor(() => expect(update).toHaveBeenCalledWith({
+    host: '', public_key: original.public_key, revision: original.revision, clear_secret: true,
+  }));
+});

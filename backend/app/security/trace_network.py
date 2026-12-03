@@ -1,7 +1,7 @@
 """Cancelable, deadline-aware sockets owned by one tracing client.
 
 Use httpcore's network interface so slow headers and partial writes cannot reset
-the response deadline. DNS resolution still uses the operating system resolver.
+the response deadline. Cloud collectors use pinned public addresses.
 """
 
 from contextvars import ContextVar
@@ -11,12 +11,15 @@ import time
 
 import httpcore
 
+from app.security.crawl_http import PinnedNetworkBackend
 from app.security.langfuse_settings import LangfuseConfigurationError
 
 
 class TraceNetworkBackend(httpcore.NetworkBackend):
-    def __init__(self):
-        self.delegate = httpcore.SyncBackend()
+    def __init__(self, *, public_only):
+        self.delegate = (
+            PinnedNetworkBackend() if public_only else httpcore.SyncBackend()
+        )
         self.deadline = ContextVar("trace_http_deadline", default=None)
         self.lock = Lock()
         self.streams = set()

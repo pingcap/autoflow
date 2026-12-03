@@ -204,6 +204,7 @@ def check_rag_optional_config(session: Session) -> OptionalConfigStatus:
     config = read_public_configuration(session)
     langfuse = bool(
         config["configured"]
+        and config["registered"]
         and config["public_key"]
         and not config["migration_required"]
     )

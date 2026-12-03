@@ -5,6 +5,7 @@ const configurationSchema = z.object({
   host: z.string(),
   public_key: z.string(),
   configured: z.boolean(),
+  registered: z.boolean().optional(),
   revision: z.string(),
   migration_required: z.boolean(),
 });

@@ -13,6 +13,14 @@ def session_token_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def session_time_ago(session, seconds):
+    # TiDB stores the database connection's CURRENT_TIMESTAMP in a DATETIME.
+    # Compare in that same time zone when checking expiry and recent sign-in.
+    if session.get_bind().dialect.name in {"mysql", "mariadb", "tidb"}:
+        return func.from_unixtime(func.unix_timestamp() - seconds)
+    return datetime.now(UTC) - timedelta(seconds=seconds)
+
+
 class VersionedDatabaseStrategy(DatabaseStrategy):
     def _create_access_token_dict(self, user):
         return {
@@ -38,15 +46,7 @@ class VersionedDatabaseStrategy(DatabaseStrategy):
             return None
         max_age = None
         if self.lifetime_seconds is not None:
-            # TiDB stores the database session's CURRENT_TIMESTAMP in a DATETIME.
-            # Project the cutoff into that same timezone, including for older rows.
-            dialect = self.database.session.get_bind().dialect.name
-            if dialect in {"mysql", "mariadb", "tidb"}:
-                max_age = func.from_unixtime(
-                    func.unix_timestamp() - self.lifetime_seconds
-                )
-            else:
-                max_age = datetime.now(UTC) - timedelta(seconds=self.lifetime_seconds)
+            max_age = session_time_ago(self.database.session, self.lifetime_seconds)
         access_token = await self.database.get_by_token(
             session_token_digest(token), max_age
         )

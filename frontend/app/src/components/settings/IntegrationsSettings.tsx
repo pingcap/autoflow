@@ -68,6 +68,7 @@ export function LangfuseConfigurationForm ({ configuration, disabled, onSaved, o
 
   return <form className="space-y-4" onSubmit={save}>
     <p className="text-sm text-muted-foreground">{configuration.configured ? 'A secret key is configured. Saved secrets are never shown.' : 'No secret key is configured.'}</p>
+    {configuration.registered === false && <p role="alert">Tracing is disabled. Register the collector in LANGFUSE_ALLOWED_ORIGINS or enter a supported Langfuse Cloud host and save replacement credentials.</p>}
     {configuration.migration_required && <p role="alert">The existing key needs encryption. Run the migration before starting workers, or replace the key here.</p>}
     <label className="block space-y-2">Host
       <Input value={host} onChange={event => setHost(event.target.value)} disabled={disabled || saving} maxLength={2048} required />

@@ -24,13 +24,16 @@ class ChatStreamDataPayload(ChatStreamPayload):
     assistant_message: ChatMessage
 
     hide_sources: InitVar[bool] = False
+    show_verification: InitVar[bool] = False
 
-    def __post_init__(self, hide_sources: bool):
+    def __post_init__(self, hide_sources: bool, show_verification: bool):
         show_sources = not hide_sources and chat_sources_visible(self.chat)
         self.chat = chat_for_reader(self.chat)
-        self.user_message = message_for_reader(self.user_message, show_sources)
+        self.user_message = message_for_reader(
+            self.user_message, show_sources, show_verification=show_verification
+        )
         self.assistant_message = message_for_reader(
-            self.assistant_message, show_sources
+            self.assistant_message, show_sources, show_verification=show_verification
         )
 
     def dump(self):

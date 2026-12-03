@@ -32,6 +32,7 @@ from app.api.deps import (
     CurrentSuperuserDep,
 )
 from app.rag.chat.source_visibility import (
+    can_read_verification,
     message_for_reader,
     chat_for_reader,
 )
@@ -219,12 +220,18 @@ def get_chat(
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Access denied")
 
     show_sources = chat_sources_visible(chat)
+    messages = chat_repo.get_messages(session, chat)
+    show_verification = (
+        show_sources
+        and any(m.post_verification_result_url for m in messages)
+        and can_read_verification(session, user, api_key_id=getattr(request.state, "api_key_id", None))
+    )
     return {
         "chat": chat_for_reader(chat),
         "can_continue": can_continue_chat(chat, user, request.state.browser_id),
         "messages": [
-            message_for_reader(m, show_sources)
-            for m in chat_repo.get_messages(session, chat)
+            message_for_reader(m, show_sources, show_verification=show_verification)
+            for m in messages
         ],
     }
 

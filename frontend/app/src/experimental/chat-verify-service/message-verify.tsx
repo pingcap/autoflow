@@ -12,7 +12,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import Highlight from 'highlight.js/lib/core';
 import sql from 'highlight.js/lib/languages/sql';
 import { CheckCircle2Icon, ChevronDownIcon, CircleMinus, Loader2Icon, RefreshCwIcon, TriangleAlertIcon } from 'lucide-react';
-import { type ReactElement, type ReactNode, useEffect, useState } from 'react';
+import { type ReactElement, type ReactNode, useState } from 'react';
 import useSWR from 'swr';
 import '@/components/code-theme.scss';
 
@@ -41,8 +41,6 @@ export function MessageVerify ({ assistant }: { assistant: ChatMessageController
         if (isServerError(err, 404)) {
           setNotFound(true);
         }
-
-        console.log(err);
       },
     },
   );
@@ -51,11 +49,7 @@ export function MessageVerify ({ assistant }: { assistant: ChatMessageController
   const creating = (!result && isLoadingResult);
   const error: unknown = pollError;
 
-  useEffect(() => {
-    console.debug(`[message-verify]`, result);
-  }, [result]);
-
-  if (!messageVerifyUrl || notFound) { // Remove isSuperuser check
+  if (!messageVerifyUrl || notFound) {
     return null;
   }
 

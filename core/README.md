@@ -2,6 +2,10 @@
 
 A unified storage layer for AI agents and RAG applications.
 
+Store namespaces may contain letters, digits, underscores and hyphens. An empty
+namespace uses the original table names. A knowledge base or graph store accepts
+up to 50 characters. A standalone document store accepts up to 54 characters.
+
 ## Isolated SDK compatibility checks
 
 The core SDK now uses the same LiteLLM 1.108.3 release as the backend, including

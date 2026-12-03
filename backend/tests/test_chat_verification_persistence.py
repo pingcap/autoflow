@@ -71,6 +71,8 @@ def test_completed_answer_is_saved_when_verification_is_optional(
     )
 
     flow = chat_flow.ChatFlow.__new__(chat_flow.ChatFlow)
+    flow.api_key_id = None
+    flow.user = None
     flow.internal_evaluation = False
     flow.engine_config = ChatEngineConfig(
         post_verification_url=None if outcome == "disabled" else verifier_url,
@@ -89,6 +91,7 @@ def test_completed_answer_is_saved_when_verification_is_optional(
         assistant = ChatMessage(id=2, role="assistant", chat_id=chat_id, content="")
         events = list(flow._chat_finish(assistant, user, "Completed answer"))
         assert events[-1].payload.assistant_message.content == "Completed answer"
+        assert events[-1].payload.assistant_message.post_verification_result_url is None
 
     with engine.connect() as conn:
         saved = conn.exec_driver_sql(

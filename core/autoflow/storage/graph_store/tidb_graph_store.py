@@ -14,9 +14,10 @@ from pytidb.schema import (
 )
 from pytidb.sql import func, select, or_
 from pytidb.embeddings import EmbeddingFunction
-from sqlalchemy import Index
+from sqlalchemy import Index, case
 
 from autoflow.models.embedding_models import EmbeddingModel
+from autoflow.storage.namespace import namespace_suffix
 from autoflow.orms.base import UUIDBaseModel
 from autoflow.storage.graph_store.base import GraphStore
 from autoflow.storage.graph_store.types import (
@@ -46,7 +47,7 @@ def dynamic_create_models(
         raise ValueError("Either `embedding_model` or `vector_dims` must be specified")
 
     # Determine the table names.
-    suffix = f"_{namespace}" if namespace else ""
+    suffix = namespace_suffix(namespace, "relationships")
     entity_table_name = f"entities{suffix}"
     relationship_table_name = f"relationships{suffix}"
     entity_model_name = f"DBEntity{suffix}"
@@ -132,13 +133,13 @@ def dynamic_create_models(
             },
             "source_entity": SQLRelationship(
                 sa_relationship_kwargs={
-                    "primaryjoin": f"{relationship_model_name}.source_entity_id == {entity_model_name}.id",
+                    "foreign_keys": lambda: [relationship_model.source_entity_id],
                     "lazy": "joined",
                 },
             ),
             "target_entity": SQLRelationship(
                 sa_relationship_kwargs={
-                    "primaryjoin": f"{relationship_model_name}.target_entity_id == {entity_model_name}.id",
+                    "foreign_keys": lambda: [relationship_model.target_entity_id],
                     "lazy": "joined",
                 },
             ),
@@ -338,29 +339,31 @@ class TiDBGraphStore(GraphStore):
     def calc_entities_degrees(
         self, entity_ids: Collection[UUID]
     ) -> Dict[UUID, EntityDegree]:
-        entity_table_name = self._entity_table.table_name
-        relationship_table_name = self._relationship_table.table_name
-        stmt = f"""
-            SELECT
-                e.id as id,
-                COALESCE(SUM(CASE WHEN r.target_entity_id = e.id THEN 1 ELSE 0 END), 0) AS in_degree,
-                COALESCE(SUM(CASE WHEN r.source_entity_id = e.id THEN 1 ELSE 0 END), 0) AS out_degree,
-                COALESCE(COUNT(e.id), 0) AS degree
-            FROM {entity_table_name} e
-            LEFT JOIN {relationship_table_name} r ON e.id = r.source_entity_id OR e.id = r.target_entity_id
-            WHERE e.id IN :entity_ids
-            GROUP BY e.id
-        """
-        results = self._db.query(
-            stmt, {"entity_ids": [entity_id.hex for entity_id in entity_ids]}
-        ).to_list()
+        if not entity_ids:
+            return {}
+        entity = self._entity_db_model
+        relationship = self._relationship_db_model
+        incoming = relationship.target_entity_id == entity.id
+        outgoing = relationship.source_entity_id == entity.id
+        stmt = (
+            select(
+                entity.id,
+                func.sum(case((incoming, 1), else_=0)).label("in_degree"),
+                func.sum(case((outgoing, 1), else_=0)).label("out_degree"),
+                func.count(relationship.id).label("degree"),
+            )
+            .select_from(entity)
+            .outerjoin(relationship, or_(incoming, outgoing))
+            .where(entity.id.in_(list(entity_ids)))
+            .group_by(entity.id)
+        )
         return {
-            UUID(item["id"]): EntityDegree(
+            item["id"]: EntityDegree(
                 in_degree=item["in_degree"],
                 out_degree=item["out_degree"],
                 degrees=item["degree"],
             )
-            for item in results
+            for item in self._db.query(stmt).to_list()
         }
 
     # Relationship Basic Operations

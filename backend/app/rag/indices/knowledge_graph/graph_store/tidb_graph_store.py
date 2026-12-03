@@ -3,6 +3,7 @@ import logging
 import numpy as np
 import tidb_vector
 from deepdiff import DeepDiff
+from uuid import UUID
 from typing import List, Optional, Tuple, Dict, Set, Type, Any
 from collections import defaultdict
 
@@ -16,6 +17,7 @@ from tidb_vector.sqlalchemy import VectorAdaptor
 from sqlalchemy import or_, desc
 
 from app.core.db import engine
+from app.models.relationship import relationship_chunk_key
 from app.rag.indices.knowledge_graph.graph_store.helpers import (
     get_entity_description_embedding,
     build_relationship,
@@ -202,11 +204,25 @@ class TiDBGraphStore(KnowledgeGraphStore):
             )
             return
 
+        # Extraction can finish after a document rebuild has retired this chunk.
+        # Serialize graph publication with removal of its source.
+        chunk = self._chunk_model
         if (
             self._session.exec(
-                select(self._relationship_model).where(
-                    self._relationship_model.meta["chunk_id"] == chunk_id
+                select(chunk.id).where(chunk.id == chunk_id).with_for_update()
+            ).first()
+            is None
+        ):
+            return
+
+        if (
+            self._session.exec(
+                select(self._relationship_model.id)
+                .where(
+                    relationship_chunk_key(self._relationship_model)
+                    == UUID(str(chunk_id)).hex
                 )
+                .with_for_update()
             ).first()
             is not None
         ):

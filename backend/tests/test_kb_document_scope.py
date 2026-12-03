@@ -61,13 +61,15 @@ def test_batch_validates_all_members_before_processing(scope, monkeypatch):
 
 def test_active_documents_and_duplicates_have_consistent_results(scope, monkeypatch):
     monkeypatch.setattr(routes, "get_kb_chunk_model", lambda _: object)
-    monkeypatch.setattr(routes.ChunkRepo, "fetch_by_document_ids", lambda *_: [])
+    fetch = Mock(return_value=[])
+    monkeypatch.setattr(routes.ChunkRepo, "fetch_by_document_ids", fetch)
     queued = Mock()
     monkeypatch.setattr(routes.build_index_for_document, "delay", queued)
     result = routes.rebuild_kb_document_index_by_ids(scope, 1, [11, 11, 13])
     assert result.reindex_document_ids == [11]
     assert result.ignore_document_ids == [13]
     queued.assert_called_once_with(1, 11)
+    fetch.assert_called_once_with(scope, [13])
     scope.commit.assert_called_once()
 
 

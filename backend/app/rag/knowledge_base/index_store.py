@@ -1,3 +1,5 @@
+from typing import TextIO
+
 from sqlalchemy import inspection
 from sqlmodel import Session
 
@@ -10,9 +12,13 @@ from app.rag.indices.knowledge_graph.graph_store import TiDBGraphStore, TiDBGrap
 from app.rag.indices.vector_search.vector_store.tidb_vector_store import TiDBVectorStore
 
 
-def get_kb_tidb_vector_store(session: Session, kb: KnowledgeBase) -> TiDBVectorStore:
+def get_kb_tidb_vector_store(
+    session: Session, kb: KnowledgeBase, *, staged_rows: TextIO | None = None
+) -> TiDBVectorStore:
     chunk_model = get_kb_chunk_model(kb)
-    vector_store = TiDBVectorStore(chunk_model, session=session)
+    vector_store = TiDBVectorStore(
+        chunk_model, session=session, staged_rows=staged_rows
+    )
     return vector_store
 
 

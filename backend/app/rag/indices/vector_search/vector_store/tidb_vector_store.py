@@ -1,8 +1,9 @@
+import json
 import logging
 import tidb_vector
 import sqlalchemy
 
-from typing import Any, List, Optional, Type
+from typing import Any, List, Optional, TextIO, Type
 from llama_index.core.schema import BaseNode, MetadataMode, TextNode
 from llama_index.core.bridge.pydantic import PrivateAttr
 from llama_index.core.vector_stores.types import (
@@ -44,6 +45,7 @@ def node_to_relation_dict(node: BaseNode) -> dict:
 class TiDBVectorStore(BasePydanticVectorStore):
     _session: Session = PrivateAttr()
     _owns_session: bool = PrivateAttr()
+    _staged_rows: Optional[TextIO] = PrivateAttr(default=None)
     _table_name: str = PrivateAttr()
     _vector_dimension: int = PrivateAttr()
 
@@ -55,6 +57,7 @@ class TiDBVectorStore(BasePydanticVectorStore):
         chunk_db_model: Type[SQLModel],
         session: Optional[Session] = None,
         oversampling_factor: int = 1,
+        staged_rows: Optional[TextIO] = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -67,6 +70,7 @@ class TiDBVectorStore(BasePydanticVectorStore):
         if self._session is None:
             self._session = Session(engine)
 
+        self._staged_rows = staged_rows
         self._chunk_db_model = chunk_db_model
         self._oversampling_factor = oversampling_factor
 
@@ -142,8 +146,12 @@ class TiDBVectorStore(BasePydanticVectorStore):
                 }
             )
 
-        self._session.bulk_insert_mappings(self._chunk_db_model, items)
-        self._session.commit()
+        if self._staged_rows is None:
+            self._session.bulk_insert_mappings(self._chunk_db_model, items)
+            self._session.commit()
+        else:
+            for item in items:
+                self._staged_rows.write(json.dumps(item, allow_nan=False) + "\n")
         return [i["id"] for i in items]
 
     def delete(self, ref_doc_id: str, **delete_kwargs: Any) -> None:

@@ -10,6 +10,20 @@ logger = logging.getLogger("api_server")
 
 PASSWORD_LOGIN_EVENT = "password_login status=%s account_ref=%s source_ref=%s"
 _LOGIN_REF = re.compile(r"[0-9a-f]{64}")
+_MODEL_TEST_ERRORS = frozenset(
+    {
+        "AuthenticationError",
+        "PermissionDeniedError",
+        "RateLimitError",
+        "NotFoundError",
+        "BadRequestError",
+        "APIConnectionError",
+        "APITimeoutError",
+        "InternalServerError",
+        "ProviderConfigurationError",
+        "ValidationError",
+    }
+)
 
 _TRANSPORT_LOGGERS = (
     "httpx",
@@ -113,6 +127,17 @@ def _application_message(record: logging.LogRecord) -> str:
                     and _LOGIN_REF.fullmatch(source)
                 ):
                     return PASSWORD_LOGIN_EVENT % args
+        if record.name == "api_server" and template == "Model test failed (%s, %s)":
+            args = record.args
+            if type(args) is tuple and len(args) == 2:
+                stage, error = args
+                if type(stage) is str and stage in {"configuration", "llm", "dspy"}:
+                    kind = (
+                        error
+                        if type(error) is str and error in _MODEL_TEST_ERRORS
+                        else "OtherError"
+                    )
+                    return f"Model test failed ({stage}, {kind})"
         if template in _FIXED_EVENTS:
             return template
         if template in _COUNT_EVENTS:

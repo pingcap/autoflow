@@ -2,6 +2,7 @@ from uuid import UUID
 from typing import Optional
 
 from sqlmodel import (
+    SQLModel,
     Field,
     Column,
     String,
@@ -27,3 +28,12 @@ class Upload(UpdatableBaseModel, table=True):
     )
 
     __tablename__ = "uploads"
+
+
+class UploadErasure(SQLModel, table=True):
+    """A retired source's candidate, or a committed file unlink awaiting retry."""
+
+    __tablename__ = "upload_erasures"
+    upload_id: int = Field(primary_key=True, sa_column_kwargs={"autoincrement": False})
+    owner_id: UUID
+    path: str | None = Field(default=None, max_length=255)

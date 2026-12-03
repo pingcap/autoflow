@@ -17,6 +17,7 @@ from app.api.admin_routes.evaluation.tools import (
 )
 from app.api.deps import SessionDep, CurrentSuperuserDep
 from app.file_storage import default_file_storage
+from app.file_storage.retirement import queue_upload
 from app.models import Upload, EvaluationDataset, EvaluationDatasetItem
 from app.types import MimeTypes
 
@@ -50,7 +51,7 @@ def create_evaluation_dataset(
     evaluation_data_list = []
     if evaluation_dataset.upload_id is not None:
         upload = must_get_and_belong(
-            session, Upload, evaluation_dataset.upload_id, user.id
+            session, Upload, evaluation_dataset.upload_id, user.id, lock=True
         )
 
         if upload.mime_type != MimeTypes.CSV:
@@ -59,7 +60,7 @@ def create_evaluation_dataset(
                 detail="The uploaded file must be a CSV file.",
             )
 
-        with default_file_storage.open(upload.path) as f:
+        with default_file_storage.open_upload(upload.path) as f:
             df = pd.read_csv(f)
 
             # check essential columns
@@ -81,6 +82,8 @@ def create_evaluation_dataset(
                 )
                 for item in eval_list
             ]
+
+        queue_upload(session, evaluation_dataset.upload_id, user.id)
 
     evaluation_dataset = EvaluationDataset(
         name=name,

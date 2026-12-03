@@ -26,7 +26,6 @@ from app.models import (
 from app.repositories import (
     embedding_model_repo,
     llm_repo,
-    data_source_repo,
     knowledge_base_repo,
 )
 from app.tasks import (
@@ -51,18 +50,17 @@ def create_knowledge_base(
     try:
         for source in create.data_sources:
             source.check_uploads(session, user.id)
+        # The relationship persists sources in the knowledge base transaction
+        # while all of its referenced uploads are still locked.
         data_sources = [
-            data_source_repo.create(
-                session,
-                DataSource(
-                    name=data_source.name,
-                    description="",
-                    user_id=user.id,
-                    data_source_type=data_source.data_source_type,
-                    config=data_source.config,
-                ),
+            DataSource(
+                name=source.name,
+                description="",
+                user_id=user.id,
+                data_source_type=source.data_source_type,
+                config=source.config,
             )
-            for data_source in create.data_sources
+            for source in create.data_sources
         ]
 
         if not create.llm_id:

@@ -26,7 +26,7 @@ def test_dataset_import_checks_upload_owner_before_opening(ownership, monkeypatc
     session = Mock()
     session.get.return_value = None if ownership == "missing" else upload
     storage = Mock()
-    storage.open.return_value = BytesIO(b"query,reference\nfixture,reference\n")
+    storage.open_upload.return_value = BytesIO(b"query,reference\nfixture,reference\n")
     monkeypatch.setattr(evaluation_dataset, "default_file_storage", storage)
     args = (
         CreateEvaluationDataset(name="fixture", upload_id=1),
@@ -37,13 +37,13 @@ def test_dataset_import_checks_upload_owner_before_opening(ownership, monkeypatc
         dataset = evaluation_dataset.create_evaluation_dataset(*args)
         assert dataset.user_id == owner
         assert dataset.evaluation_data_list[0].reference == "reference"
-        storage.open.assert_called_once_with("fixture.csv")
+        storage.open_upload.assert_called_once_with("fixture.csv")
         session.commit.assert_called_once()
     else:
         with pytest.raises(HTTPException) as exc:
             evaluation_dataset.create_evaluation_dataset(*args)
         assert exc.value.status_code == (404 if ownership == "missing" else 403)
-        storage.open.assert_not_called()
+        storage.open_upload.assert_not_called()
         session.add.assert_not_called()
 
 

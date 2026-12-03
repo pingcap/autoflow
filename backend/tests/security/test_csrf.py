@@ -102,11 +102,11 @@ def test_legacy_wildcard_cors_regex_cannot_be_enabled():
 
 def test_e2e_browser_origin_can_login_through_container_proxy():
     from pathlib import Path
-    from dotenv import dotenv_values
+    import yaml
 
-    # Read only the public allowlist, not deployment configuration or credentials.
-    fixture = Path(__file__).resolve().parents[3] / "e2e/.env.backend"
-    origins = dotenv_values(fixture)["BACKEND_CORS_ORIGINS"].split(",")
+    compose = Path(__file__).resolve().parents[3] / "e2e/docker-compose.yml"
+    backend = yaml.safe_load(compose.read_text())["services"]["backend"]
+    origins = backend["environment"]["BACKEND_CORS_ORIGINS"].split(",")
     app = FastAPI()
 
     @app.post("/api/v1/auth/login", status_code=204)

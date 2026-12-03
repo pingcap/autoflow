@@ -157,4 +157,6 @@ def upload_files(
         session.add_all(uploads)
         session.commit()
         cleanup.pop_all()
+    for upload in uploads:
+        session.refresh(upload)
     return uploads

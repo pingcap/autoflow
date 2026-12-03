@@ -53,6 +53,12 @@ def test_batch_roundtrip_and_multipart_contract(batch):
         files=[("files", ("a.txt", b"hello")), ("files", ("b.md", b""))],
     )
     assert response.status_code == 200, response.text
+    returned = response.json()
+    assert [(row["name"], row["size"]) for row in returned] == [
+        ("a.txt", 5),
+        ("b.md", 0),
+    ]
+    assert all(row["id"] > 0 and row["path"] and row["user_id"] for row in returned)
     with Session(engine) as session:
         rows = list(session.exec(select(Upload).order_by(Upload.id)))
         assert [

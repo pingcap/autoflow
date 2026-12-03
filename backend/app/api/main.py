@@ -10,6 +10,7 @@ from app.api.routes import (
 )
 from app.api.admin_routes.knowledge_base.routes import (
     router as admin_knowledge_base_router,
+    operator_router as kb_operator_router,
 )
 from app.api.admin_routes.knowledge_base.graph.routes import (
     router as admin_kb_graph_router,
@@ -19,6 +20,7 @@ from app.api.admin_routes.knowledge_base.graph.knowledge.routes import (
 )
 from app.api.admin_routes.knowledge_base.data_source.routes import (
     router as admin_kb_data_source_router,
+    operator_router as kb_operator_source_router,
 )
 from app.api.admin_routes.knowledge_base.document.routes import (
     router as admin_kb_document_router,
@@ -60,6 +62,7 @@ from app.auth.users import (
     fastapi_users,
     current_superuser,
     model_operator,
+    knowledge_base_operator,
     usage_analyst,
 )
 
@@ -78,7 +81,13 @@ admin_router.include_router(admin_chat_engine.router, tags=["admin/chat-engines"
 admin_router.include_router(admin_document_router, tags=["admin/documents"])
 admin_router.include_router(admin_feedback.router)
 admin_router.include_router(admin_site_settings.router, tags=["admin/site_settings"])
-admin_router.include_router(admin_upload.router, tags=["admin/upload"])
+kb_operations = APIRouter(dependencies=[Depends(knowledge_base_operator)])
+kb_operations.include_router(admin_upload.router, tags=["admin/upload"])
+kb_operations.include_router(kb_operator_router, tags=["admin/knowledge_base"])
+kb_operations.include_router(
+    kb_operator_source_router, tags=["admin/knowledge_base/data_source"]
+)
+api_router.include_router(kb_operations)
 admin_router.include_router(admin_knowledge_base_router, tags=["admin/knowledge_base"])
 admin_router.include_router(admin_kb_graph_router, tags=["admin/knowledge_base/graph"])
 admin_router.include_router(

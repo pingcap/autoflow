@@ -32,6 +32,7 @@ class Environment(str, enum.Enum):
 class AdminRole(str, enum.Enum):
     USAGE_ANALYST = "usage_analyst"
     MODEL_OPERATOR = "model_operator"
+    KNOWLEDGE_BASE_OPERATOR = "knowledge_base_operator"
 
 
 class Settings(BaseSettings):

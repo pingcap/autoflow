@@ -3,7 +3,7 @@ import time
 from typing import List
 from fastapi import APIRouter, UploadFile, HTTPException, status
 
-from app.api.deps import SessionDep, CurrentSuperuserDep
+from app.api.deps import SessionDep, KnowledgeBaseOperatorDep
 from app.file_storage import default_file_storage
 from app.utils.uuid6 import uuid7
 from app.models import Upload
@@ -26,7 +26,7 @@ SUPPORTED_FILE_TYPES = {
 
 @router.post("/admin/uploads")
 def upload_files(
-    session: SessionDep, user: CurrentSuperuserDep, files: List[UploadFile]
+    session: SessionDep, user: KnowledgeBaseOperatorDep, files: List[UploadFile]
 ) -> List[Upload]:
     uploads = []
     for file in files:
@@ -65,4 +65,6 @@ def upload_files(
         )
     session.add_all(uploads)
     session.commit()
+    for upload in uploads:
+        session.refresh(upload)
     return uploads

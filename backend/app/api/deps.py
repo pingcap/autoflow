@@ -10,6 +10,7 @@ from app.auth.users import (
     current_superuser,
     optional_current_user,
     model_operator,
+    knowledge_base_operator,
     usage_analyst,
 )
 
@@ -24,5 +25,6 @@ OptionalUserDep = Annotated[User | None, Depends(optional_current_user)]
 CurrentUserDep = Annotated[User, Depends(current_user)]
 CurrentSuperuserDep = Annotated[User, Depends(current_superuser)]
 
+KnowledgeBaseOperatorDep = Annotated[User, Depends(knowledge_base_operator)]
 ModelOperatorDep = Annotated[User, Depends(model_operator)]
 UsageAnalystDep = Annotated[User, Depends(usage_analyst)]

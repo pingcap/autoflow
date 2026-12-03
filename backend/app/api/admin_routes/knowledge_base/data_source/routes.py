@@ -9,7 +9,8 @@ from app.api.admin_routes.knowledge_base.data_source.models import (
 )
 from app.api.admin_routes.knowledge_base.models import KBDataSourceCreate
 from app.rag.datasource.file import FileUploadUnavailable
-from app.api.deps import SessionDep, CurrentSuperuserDep
+from app.api.deps import SessionDep, CurrentSuperuserDep, KnowledgeBaseOperatorDep
+from app.models.data_source import DataSourceType
 from app.exceptions import InternalServerError, KBDataSourceNotFound, KBNotFound
 from app.models import DataSource
 from app.repositories import knowledge_base_repo
@@ -20,18 +21,23 @@ from app.tasks.knowledge_base import (
 
 
 router = APIRouter()
+operator_router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-@router.post("/admin/knowledge_bases/{kb_id}/datasources")
+@operator_router.post("/admin/knowledge_bases/{kb_id}/datasources")
 def create_kb_datasource(
     session: SessionDep,
-    user: CurrentSuperuserDep,
+    user: KnowledgeBaseOperatorDep,
     kb_id: int,
     create: KBDataSourceCreate,
 ) -> KBDataSource:
+    if not user.is_superuser and create.data_source_type != DataSourceType.FILE:
+        raise HTTPException(status_code=403, detail="File uploads required")
     try:
-        kb = knowledge_base_repo.must_get(session, kb_id)
+        kb = knowledge_base_repo.must_get(
+            session, kb_id, created_by=None if user.is_superuser else user.id
+        )
         create.check_uploads(session, user.id)
         new_data_source = DataSource(
             user_id=user.id,

@@ -119,6 +119,7 @@ function NavContent () {
     const items: NavItem[] = [];
     if (hasAdminRole(user, 'usage_analyst')) items.push(dashboard);
     if (hasAdminRole(user, 'model_operator')) items.push(models);
+    if (hasAdminRole(user, 'knowledge_base_operator')) items.push({ href: '/knowledge-base-imports', title: 'Knowledge Base Imports', icon: LibraryIcon });
     if (items.length) groups.push({ title: 'Admin', items });
   }
 

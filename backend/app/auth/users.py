@@ -170,6 +170,7 @@ def require_admin_role(role: AdminRole):
 
 usage_analyst = require_admin_role(AdminRole.USAGE_ANALYST)
 model_operator = require_admin_role(AdminRole.MODEL_OPERATOR)
+knowledge_base_operator = require_admin_role(AdminRole.KNOWLEDGE_BASE_OPERATOR)
 
 
 # Following methods are used to get the current user from the request,

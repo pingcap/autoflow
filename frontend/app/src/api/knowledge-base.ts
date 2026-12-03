@@ -34,7 +34,7 @@ export interface KnowledgeBaseSummary {
   updated_at: Date;
   creator: {
     id: string;
-  };
+  } | null;
 }
 
 export interface KnowledgeBase extends KnowledgeBaseSummary {
@@ -143,7 +143,7 @@ const knowledgeBaseSummarySchema = z.object({
   updated_at: zodJsonDate(),
   creator: z.object({
     id: z.string(),
-  }),
+  }).nullable(),
 }) satisfies ZodType<KnowledgeBaseSummary, any>;
 
 const knowledgeBaseSchema = knowledgeBaseSummarySchema.extend({
@@ -258,15 +258,24 @@ export async function rebuildKBDocumentIndex (kb_id: number, doc_id: number) {
     .then(handleErrors);
 }
 
-export async function createKnowledgeBase (params: CreateKnowledgeBaseParams) {
-  return await fetch(requestUrl('/api/v1/admin/knowledge_bases'), {
+async function postKnowledgeBase (params: CreateKnowledgeBaseParams) {
+  return fetch(requestUrl('/api/v1/admin/knowledge_bases'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       ...await authenticationHeaders(),
     },
     body: JSON.stringify(params),
-  }).then(handleResponse(knowledgeBaseSchema));
+  });
+}
+
+export function createKnowledgeBase (params: CreateKnowledgeBaseParams) {
+  return postKnowledgeBase(params).then(handleResponse(knowledgeBaseSchema));
+}
+
+export function createFileKnowledgeBase (name: string) {
+  return postKnowledgeBase({ name, index_methods: ['vector'], data_sources: [] })
+    .then(handleResponse(knowledgeBaseSummarySchema));
 }
 
 export async function updateKnowledgeBase (id: number, params: UpdateKnowledgeBaseParams) {

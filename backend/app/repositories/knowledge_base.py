@@ -1,5 +1,6 @@
 from typing import List, Optional, Type
 from datetime import datetime, UTC
+from uuid import UUID
 
 from sqlalchemy import delete
 from sqlalchemy.orm.attributes import flag_modified
@@ -34,29 +35,49 @@ class KnowledgeBaseRepo(BaseRepo):
     model_cls = KnowledgeBase
 
     def paginate(
-        self, session: Session, params: Params | None = Params()
+        self,
+        session: Session,
+        params: Params | None = Params(),
+        *,
+        created_by: UUID | None = None,
     ) -> Page[KnowledgeBase]:
         query = (
             select(KnowledgeBase)
             .where(KnowledgeBase.deleted_at == None)
             .order_by(KnowledgeBase.created_at.desc())
         )
+        if created_by is not None:
+            query = query.where(KnowledgeBase.created_by == created_by)
         return paginate(session, query, params)
 
     def get(
-        self, session: Session, knowledge_base_id: int, show_soft_deleted: bool = False
+        self,
+        session: Session,
+        knowledge_base_id: int,
+        show_soft_deleted: bool = False,
+        *,
+        created_by: UUID | None = None,
     ) -> Optional[KnowledgeBase]:
         stmt = select(KnowledgeBase).where(KnowledgeBase.id == knowledge_base_id)
 
+        if created_by is not None:
+            stmt = stmt.where(KnowledgeBase.created_by == created_by)
         if not show_soft_deleted:
             stmt = stmt.where(KnowledgeBase.deleted_at == None)
 
         return session.exec(stmt).first()
 
     def must_get(
-        self, session: Session, knowledge_base_id: int, show_soft_deleted: bool = False
-    ) -> Optional[KnowledgeBase]:
-        kb = self.get(session, knowledge_base_id, show_soft_deleted)
+        self,
+        session: Session,
+        knowledge_base_id: int,
+        show_soft_deleted: bool = False,
+        *,
+        created_by: UUID | None = None,
+    ) -> KnowledgeBase:
+        kb = self.get(
+            session, knowledge_base_id, show_soft_deleted, created_by=created_by
+        )
         if kb is None:
             raise KBNotFound(knowledge_base_id)
         return kb

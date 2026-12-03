@@ -77,17 +77,21 @@ def test_registration_validates_all_uploads_before_persisting(
 ):
     db, owner = files
     app = FastAPI()
-    app.include_router(knowledge_bases.router)
-    app.include_router(sources.router)
+    app.include_router(knowledge_bases.operator_router)
+    app.include_router(sources.operator_router)
 
     def session():
         with Session(db) as s:
             yield s
 
     app.dependency_overrides[deps.get_db_session] = session
-    app.dependency_overrides[deps.current_superuser] = lambda: SimpleNamespace(id=owner)
+    app.dependency_overrides[deps.knowledge_base_operator] = lambda: SimpleNamespace(
+        id=owner, is_superuser=True
+    )
     monkeypatch.setattr(
-        sources.knowledge_base_repo, "must_get", lambda *_: SimpleNamespace(id=8)
+        sources.knowledge_base_repo,
+        "must_get",
+        lambda *args, **kwargs: SimpleNamespace(id=8),
     )
 
     def add(session, kb, item):
@@ -98,7 +102,7 @@ def test_registration_validates_all_uploads_before_persisting(
     save = Mock(side_effect=add)
     monkeypatch.setattr(sources.knowledge_base_repo, "add_kb_datasource", save)
     create = Mock()
-    monkeypatch.setattr(knowledge_bases.data_source_repo, "create", create)
+    monkeypatch.setattr(knowledge_bases.knowledge_base_repo, "create", create)
     queue = Mock()
     monkeypatch.setattr(sources.import_documents_from_kb_datasource, "delay", queue)
 

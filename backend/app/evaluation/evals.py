@@ -1,4 +1,8 @@
 import logging
+from contextlib import contextmanager
+from hashlib import sha256
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 import os
 
 import requests
@@ -39,6 +43,26 @@ DEFAULT_TIDB_AI_CHAT_ENGINE = "default"
 
 class EvaluationConfigurationError(ValueError):
     pass
+
+
+@contextmanager
+def private_report(path):
+    # Stage beside the destination so a failed write preserves the previous report.
+    path = Path(path)
+    with NamedTemporaryFile(
+        mode="w", encoding="utf-8", newline="", dir=path.parent, delete=False
+    ) as temporary:
+        try:
+            yield temporary
+            temporary.close()
+            os.replace(temporary.name, path)
+        except BaseException:
+            Path(temporary.name).unlink(missing_ok=True)
+            raise
+
+
+def query_fingerprint(query):
+    return sha256(str(query).encode("utf-8")).hexdigest()
 
 
 class Evaluation:
@@ -119,53 +143,62 @@ class Evaluation:
                 ragas_list = checkpoint_data["ragas_list"]
 
         # error info
-        error_list = []
         errored_queries = set()
         if os.path.exists(error_file):
             error_df = pd.read_csv(error_file)
-            error_list = error_df.to_dict(orient="records")
-            errored_queries = set(item["query"] for item in error_list)
+            if "query_fingerprint" in error_df and "query" not in error_df:
+                errored_queries.update(error_df["query_fingerprint"])
+            else:
+                # Older reports stored complete failed rows. Preserve resume behavior.
+                errored_queries.update(map(query_fingerprint, error_df["query"]))
 
         for item in tqdm(eval_list):
-            if item["query"] in completed_queries or item["query"] in errored_queries:
+            fingerprint = query_fingerprint(item["query"])
+            if item["query"] in completed_queries or fingerprint in errored_queries:
                 continue  # skip completed or errored queries
 
             messages = [{"role": "user", "content": item["query"]}]
             try:
                 response, _ = self._generate_answer_by_tidb_ai(messages)
-                user_input = json.dumps(messages)
+            except EvaluationConfigurationError:
+                # A missing deployment credential is independent of the dataset rows.
+                raise
+            except Exception:
+                logger.warning("Evaluation answer unavailable")
+                errored_queries.add(fingerprint)
+                with private_report(error_file) as report:
+                    pd.DataFrame({"query_fingerprint": sorted(errored_queries)}).to_csv(
+                        report, index=False
+                    )
+                continue
 
-                ragas_list.append(
-                    {
-                        "user_input": user_input,
-                        "reference": item["reference"],
-                        "response": response,
-                        # TODO: we cannot get retrieved_contexts now, due to the external engine
-                        # "retrieved_contexts": [],
-                        # Add rest fields from raw data
-                        **{
-                            k: v
-                            for k, v in item.items()
-                            if k not in ["query", "reference"]
-                        },
-                    }
-                )
+            user_input = json.dumps(messages)
 
-                # save the checkpoint file
-                completed_queries.add(item["query"])
-                checkpoint_data = {
-                    "completed_queries": list(completed_queries),
-                    "ragas_list": ragas_list,
+            ragas_list.append(
+                {
+                    "user_input": user_input,
+                    "reference": item["reference"],
+                    "response": response,
+                    # TODO: we cannot get retrieved_contexts now, due to the external engine
+                    # "retrieved_contexts": [],
+                    # Add rest fields from raw data
+                    **{
+                        k: v for k, v in item.items() if k not in ["query", "reference"]
+                    },
                 }
-                with open(checkpoint_file, "w") as f:
-                    json.dump(checkpoint_data, f)
-            except Exception as e:
-                print(f"Error processing query: {item['query']}, error: {e}")
-                item["error_message"] = str(e)
-                error_list.append(item)  # Add the item to the error list
+            )
 
-                # Save the errors to the error file
-                pd.DataFrame(error_list).to_csv(error_file, index=False)
+            # save the checkpoint file
+            completed_queries.add(item["query"])
+            checkpoint_data = {
+                "completed_queries": list(completed_queries),
+                "ragas_list": ragas_list,
+            }
+            with private_report(checkpoint_file) as f:
+                json.dump(checkpoint_data, f)
+
+        if not ragas_list:
+            return
 
         ragas_dataset = EvaluationDataset.from_list(ragas_list)
         evaluator_llm = LangchainLLMWrapper(ChatOpenAI(model="gpt-4o"))
@@ -198,9 +231,10 @@ class Evaluation:
             if isinstance(x, str)
             else x
         )
-        df_results_combined.to_csv(f"results_{self.run_name}.csv", index=False)
+        with private_report(f"results_{self.run_name}.csv") as report:
+            df_results_combined.to_csv(report, index=False)
 
-        print(f"Saved results to results_{self.run_name}.csv")
+        logger.info("Saved evaluation results")
 
     def run(self, metrics: list = DEFAULT_METRICS) -> None:
         for item in tqdm(self.dataset.items):

@@ -1,3 +1,4 @@
+import logging
 import time
 from typing import Optional, Sequence, Mapping
 from llama_index.core.evaluation.base import EvaluationResult
@@ -10,6 +11,8 @@ from deepeval.metrics import (
     AnswerRelevancyMetric,
     FaithfulnessMetric,
 )
+
+logger = logging.getLogger(__name__)
 
 max_retries = 3
 retry_delay = 2
@@ -65,10 +68,13 @@ class E2ERagEvaluator:
                     print_results=False,
                     show_indicator=False,
                 )
-            except ValueError as e:
-                print(f"Caught ValueError: {e}")
-                print(f"Retrying {attempt + 1}/{max_retries}...")
-                time.sleep(retry_delay)
+                break
+            except ValueError:
+                logger.warning(
+                    "Evaluation attempt %d of %d failed", attempt + 1, max_retries
+                )
+                if attempt + 1 < max_retries:
+                    time.sleep(retry_delay)
 
         if len(evalution_results) == 0:
             return {}

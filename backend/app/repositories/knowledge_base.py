@@ -237,7 +237,12 @@ class KnowledgeBaseRepo(BaseRepo):
     ) -> list[int]:
         chunk_model = get_kb_chunk_model(kb)
         stmt = select(chunk_model.id).where(
-            chunk_model.document.has(Document.knowledge_base_id == kb.id),
+            chunk_model.document.has(
+                (Document.knowledge_base_id == kb.id)
+                & Document.index_status.not_in(
+                    [DocIndexTaskStatus.PENDING, DocIndexTaskStatus.RUNNING]
+                )
+            ),
             chunk_model.index_status == KgIndexStatus.FAILED,
         )
         chunk_ids = session.exec(stmt).all()

@@ -1,4 +1,6 @@
+import json
 import logging
+from tempfile import SpooledTemporaryFile
 from typing import List, Optional, Type
 
 from llama_index.core import VectorStoreIndex
@@ -6,8 +8,9 @@ from llama_index.core.embeddings.utils import EmbedType
 from llama_index.core.llms.llm import LLM
 from llama_index.core.node_parser import SentenceSplitter
 from llama_index.core.schema import TransformComponent
+from llama_index.core.utils import iter_batch
 
-from sqlmodel import SQLModel, Session
+from sqlmodel import SQLModel, Session, select, update
 from app.models.knowledge_base import (
     ChunkSplitter,
     ChunkingMode,
@@ -23,7 +26,10 @@ from app.rag.knowledge_base.index_store import (
     get_kb_tidb_graph_store,
 )
 from app.rag.indices.knowledge_graph import KnowledgeGraphIndex
-from app.models import Document
+from app.models import Document, DocIndexTaskStatus
+from app.repositories import knowledge_base_repo
+from app.repositories.chunk import ChunkRepo
+from app.repositories.graph import get_kb_graph_repo
 from app.rag.node_parser.file.markdown import MarkdownNodeParser
 from app.types import MimeTypes
 from app.rag.llms.dspy import get_dspy_lm_by_llama_llm
@@ -49,32 +55,60 @@ class IndexService:
 
     # TODO: move to ./indices/vector_search
     def build_vector_index_for_document(
-        self, session: Session, db_document: Type[Document]
-    ):
-        """
-        Build vector index and graph index from document.
+        self, session: Session, db_document: Document, attempt: str
+    ) -> bool:
+        """Prepare replacement chunks and publish them if this attempt still owns the document."""
+        # Keep provider calls outside the write transaction. Large documents spill
+        # to a private temporary file, which is closed on success or failure.
+        kb = self._knowledge_base
+        with SpooledTemporaryFile(
+            max_size=4 * 1024 * 1024, mode="w+t", encoding="utf-8"
+        ) as staged:
+            vector_store = get_kb_tidb_vector_store(session, kb, staged_rows=staged)
+            vector_index = VectorStoreIndex.from_vector_store(
+                vector_store,
+                embed_model=self._embed_model,
+                transformations=self._get_transformations(db_document),
+            )
+            vector_index.insert(
+                db_document.to_llama_document(), source_uri=db_document.source_uri
+            )
+            staged.seek(0)
 
-        Build vector index will do the following:
-        1. Parse document into nodes.
-        2. Extract metadata from nodes by applying transformations.
-        3. embedding text nodes.
-        4. Insert nodes into `chunks` table.
-        """
-        vector_store = get_kb_tidb_vector_store(session, self._knowledge_base)
-        transformations = self._get_transformations(db_document)
-        vector_index = VectorStoreIndex.from_vector_store(
-            vector_store,
-            embed_model=self._embed_model,
-            transformations=transformations,
-        )
+            knowledge_base_repo.lock_active_ids(session, [kb.id])
+            # A force-retry can take ownership while this worker is embedding.
+            # Publish the chunks and the completion record in one transaction.
+            claimed = session.exec(
+                update(Document)
+                .where(
+                    Document.id == db_document.id,
+                    Document.knowledge_base_id == kb.id,
+                    Document.index_status == DocIndexTaskStatus.RUNNING,
+                    Document.index_result == attempt,
+                )
+                .values(index_status=DocIndexTaskStatus.COMPLETED, index_result=None)
+            )
+            if claimed.rowcount != 1:
+                return False
 
-        llama_document = db_document.to_llama_document()
-        logger.info(f"Start building vector index for document #{db_document.id}.")
-        vector_index.insert(llama_document, source_uri=db_document.source_uri)
-        logger.info(f"Finish building vector index for document #{db_document.id}.")
-        vector_store.close_session()
+            graph = get_kb_graph_repo(kb)
+            chunk = graph.chunk_model
+            # Graph writers take the same chunk locks before creating relationships.
+            old_ids = session.exec(
+                select(chunk.id)
+                .where(chunk.document_id == db_document.id)
+                .with_for_update()
+            ).all()
+            if old_ids:
+                graph.delete_document_relationships(session, db_document.id)
+                ChunkRepo(chunk).delete_by_document(session, db_document.id)
 
-        return
+            for batch in iter_batch(map(json.loads, staged), 128):
+                if any(str(row["document_id"]) != str(db_document.id) for row in batch):
+                    raise ValueError("Chunk belongs to a different document")
+                session.bulk_insert_mappings(chunk, batch)
+            session.commit()
+            return True
 
     def _get_transformations(
         self, db_document: Type[Document]

@@ -6,7 +6,7 @@ from app.models.document import Document
 from app.models.knowledge_base import KnowledgeBase
 from app.models.chunk import get_kb_chunk_model
 from app.models.entity import get_kb_entity_model
-from app.models.relationship import get_kb_relationship_model
+from app.models.relationship import get_kb_relationship_model, relationship_chunk_key
 
 
 class GraphRepo:
@@ -62,7 +62,7 @@ class GraphRepo:
             self.chunk_model.document_id == document_id
         )
         stmt = delete(self.relationship_model).where(
-            self.relationship_model.chunk_id.in_(chunk_ids_subquery)
+            relationship_chunk_key(self.relationship_model).in_(chunk_ids_subquery)
         )
         session.exec(stmt)
 

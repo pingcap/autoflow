@@ -4,7 +4,7 @@ from typing import Optional, Type
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import Column, Text, JSON, DateTime
+from sqlalchemy import Column, Text, JSON, DateTime, String, func, type_coerce
 from sqlmodel import (
     SQLModel,
     Field,
@@ -28,6 +28,15 @@ class RelationshipPublic(BaseModel):
     last_modified_at: Optional[datetime] = Field(default=None)
     document_id: Optional[int] = Field(default=None)
     chunk_id: Optional[UUID] = Field(default=None)
+
+
+def relationship_chunk_key(model):
+    # Older edges only stored the UUID in JSON. SQLModel's TiDB GUID column
+    # stores new keys as 32 hex digits, even when callers use dashed UUIDs.
+    return func.coalesce(
+        type_coerce(model.chunk_id, String),
+        func.replace(model.meta["chunk_id"].as_string(), "-", ""),
+    )
 
 
 def get_kb_relationship_model(kb: KnowledgeBase) -> Type[SQLModel]:

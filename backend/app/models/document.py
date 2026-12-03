@@ -16,6 +16,7 @@ from sqlmodel import (
 )
 
 from .base import UpdatableBaseModel
+from .index_result import PublicIndexResult
 from app.types import MimeTypes
 
 
@@ -48,7 +49,7 @@ class Document(UpdatableBaseModel, table=True):
 
     # TODO: rename to vector_index_status, vector_index_result.
     index_status: DocIndexTaskStatus = DocIndexTaskStatus.NOT_STARTED
-    index_result: str = Field(sa_column=Column(Text, nullable=True))
+    index_result: PublicIndexResult = Field(sa_column=Column(Text, nullable=True))
 
     # TODO: add kg_index_status, kg_index_result column, unify the index status.
 

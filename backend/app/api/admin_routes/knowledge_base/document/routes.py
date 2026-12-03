@@ -99,7 +99,9 @@ def remove_kb_document(
 ) -> RebuildIndexResult:
     try:
         kb = knowledge_base_repo.must_get(session, kb_id)
-        (doc,) = document_repo.require_in_knowledge_base(session, kb.id, [document_id])
+        (doc,) = document_repo.require_in_knowledge_base(
+            session, kb.id, [document_id], for_update=True
+        )
 
         chunk_model = get_kb_chunk_model(kb)
         entity_model = get_kb_entity_model(kb)
@@ -185,11 +187,17 @@ def rebuild_kb_document_index_by_ids(
     # Retry failed vector index tasks.
     reindex_document_ids = []
     ignore_document_ids = []
+    graph_only_ids = []
 
     for doc in documents:
         # TODO: check NOT_STARTED, PENDING, RUNNING
         if doc.index_status != DocIndexTaskStatus.FAILED and not reindex_completed_task:
             ignore_document_ids.append(doc.id)
+            if doc.index_status not in (
+                DocIndexTaskStatus.PENDING,
+                DocIndexTaskStatus.RUNNING,
+            ):
+                graph_only_ids.append(doc.id)
             continue
         reindex_document_ids.append(doc.id)
 
@@ -200,7 +208,8 @@ def rebuild_kb_document_index_by_ids(
         build_index_for_document.delay(kb.id, doc.id)
 
     # Retry failed kg index tasks.
-    chunks = kb_chunk_repo.fetch_by_document_ids(db_session, document_ids)
+    # The vector worker enqueues the replacement chunks after committing them.
+    chunks = kb_chunk_repo.fetch_by_document_ids(db_session, graph_only_ids)
     reindex_chunk_ids = []
     ignore_chunk_ids = []
     for chunk in chunks:

@@ -74,6 +74,7 @@ class DocumentRepo(BaseRepo):
         document_ids: list[int],
         *,
         include_content: bool = False,
+        for_update: bool = False,
     ) -> list[Document]:
         if not document_ids:
             return []
@@ -82,6 +83,8 @@ class DocumentRepo(BaseRepo):
         )
         if not include_content:
             stmt = stmt.options(defer(Document.content), lazyload("*"))
+        if for_update:
+            stmt = stmt.with_for_update()
         documents = session.exec(stmt).all()
         found_ids = {doc.id for doc in documents}
         for doc_id in document_ids:

@@ -3,6 +3,7 @@ import logging
 import numpy as np
 import tidb_vector
 from deepdiff import DeepDiff
+from uuid import UUID
 from typing import List, Optional, Tuple, Dict, Set, Type, Any
 from collections import defaultdict
 
@@ -16,6 +17,8 @@ from tidb_vector.sqlalchemy import VectorAdaptor
 from sqlalchemy import or_, desc
 
 from app.core.db import engine
+from app.models.relationship import relationship_chunk_key
+from app.models.index_result import index_failure
 from app.rag.indices.knowledge_graph.graph_store.helpers import (
     get_entity_description_embedding,
     build_relationship,
@@ -202,11 +205,25 @@ class TiDBGraphStore(KnowledgeGraphStore):
             )
             return
 
+        # Extraction can finish after a document rebuild has retired this chunk.
+        # Serialize graph publication with removal of its source.
+        chunk = self._chunk_model
         if (
             self._session.exec(
-                select(self._relationship_model).where(
-                    self._relationship_model.meta["chunk_id"] == chunk_id
+                select(chunk.id).where(chunk.id == chunk_id).with_for_update()
+            ).first()
+            is None
+        ):
+            return
+
+        if (
+            self._session.exec(
+                select(self._relationship_model.id)
+                .where(
+                    relationship_chunk_key(self._relationship_model)
+                    == UUID(str(chunk_id)).hex
                 )
+                .with_for_update()
             ).first()
             is not None
         ):
@@ -250,12 +267,6 @@ class TiDBGraphStore(KnowledgeGraphStore):
 
         try:
             for _, row in relationships_df.iterrows():
-                logger.info(
-                    "save entities for relationship %s -> %s -> %s",
-                    row["source_entity"],
-                    row["relationship_desc"],
-                    row["target_entity"],
-                )
                 source_entity = _find_or_create_entity_for_relation(
                     row["source_entity"], row["source_entity_description"]
                 )
@@ -276,10 +287,9 @@ class TiDBGraphStore(KnowledgeGraphStore):
                 )
 
             self._session.commit()
-        except Exception as e:
-            logger.error(e, exc_info=True)
+        except Exception:
             self._session.rollback()
-            raise e
+            raise
 
     def create_relationship(
         self,
@@ -458,13 +468,12 @@ class TiDBGraphStore(KnowledgeGraphStore):
         return db_obj
 
     def _try_merge_entities(self, entities: List[Entity]) -> Entity:
-        logger.info(f"Trying to merge entities: {entities[0].name}")
         try:
             with dspy.settings.context(lm=self._dspy_lm):
                 pred = self.merge_entities_prog(entities=entities)
                 return pred.merged_entity
         except Exception as e:
-            logger.error(f"Failed to merge entities: {e}", exc_info=True)
+            logger.warning("Graph entity merge failed: %s", index_failure(e).value)
             return None
 
     def retrieve_with_weight(

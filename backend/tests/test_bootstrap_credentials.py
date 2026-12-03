@@ -1,11 +1,13 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from click.testing import CliRunner
+from dotenv import dotenv_values
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 from sqlmodel import select
@@ -14,6 +16,12 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 import bootstrap
 from app.auth import users
 from app.models import ApiKey, User, UserSession
+
+
+def test_e2e_environment_file_has_no_shared_application_key():
+    fixture = Path(__file__).resolve().parents[2] / "e2e" / ".env.backend"
+    has_shared_key = bool(dotenv_values(fixture, interpolate=False).get("SECRET_KEY"))
+    assert not has_shared_key
 
 
 def test_create_and_reset_keep_password_out_of_output(monkeypatch, capsys):

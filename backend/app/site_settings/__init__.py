@@ -172,30 +172,31 @@ class SiteSettingProxy:
                 name=name, value=value, data_type=_default_setting.data_type
             )
             session.add(db_setting_obj)
-        if name in TRACING_SETTINGS:
-            session.flush()
-            before, after = (
-                {},
-                {"actor_id": str(actor_id) if actor_id else None, "setting": name},
-            )
-            if name == "langfuse_host":
-                # Only registered origins may enter the operator audit trail.
-                for info, host in ((before, old), (after, value)):
-                    try:
-                        info["origin"] = origin(checked_url(validate_host(host)))
-                    except LangfuseConfigurationError:
-                        info["origin"] = None
-            else:
-                after["configured"] = bool(value)
-            create_staff_action_log(
-                session,
-                "update_tracing_setting",
-                "site_settings",
-                db_setting_obj.id,
-                before,
-                after,
-                commit=False,
-            )
+        session.flush()
+        before = {}
+        after = {"actor_id": str(actor_id) if actor_id else None, "setting": name}
+        if name == "langfuse_host":
+            # Only registered origins may enter the operator audit trail.
+            for info, host in ((before, old), (after, value)):
+                try:
+                    info["origin"] = origin(checked_url(validate_host(host)))
+                except LangfuseConfigurationError:
+                    info["origin"] = None
+        elif name in TRACING_SETTINGS:
+            after["configured"] = bool(value)
+        create_staff_action_log(
+            session,
+            (
+                "update_tracing_setting"
+                if name in TRACING_SETTINGS
+                else "update_site_setting"
+            ),
+            "site_settings",
+            db_setting_obj.id,
+            before,
+            after,
+            commit=False,
+        )
         session.commit()
 
         self.update_db_cache(force_check=True)

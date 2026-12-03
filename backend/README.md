@@ -51,3 +51,13 @@ Use a directly reachable engine URL that returns an uncompressed stream. The
 client allows 10 seconds to connect, 15 seconds of network inactivity, and 120
 seconds total. The request is limited to 2 MiB and the response to 4 MiB, with
 at most 16,384 frames of up to 64 KiB each. Redirects are rejected.
+
+
+### Local CSV evaluations
+
+Run each dataset evaluation in its own working directory. The CLI writes the
+checkpoint, failure index and results with owner-only permissions. A checkpoint
+and completed result contain the dataset and model answers. The failure index
+stores query fingerprints for resuming a run. Existing failure files with a
+query column are accepted and are converted the next time a failure is saved.
+Apply the dataset's access and retention policy to earlier files and backups.

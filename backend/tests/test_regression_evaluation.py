@@ -1,5 +1,6 @@
+from stat import S_IMODE
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from pydantic import SecretStr
@@ -93,6 +94,9 @@ def test_csv_evaluation_keeps_metric_and_input_columns(
 
     runner.runeval_dataset(str(source))
 
+    for name in ("results_fixture.csv", "checkpoint.json"):
+        assert S_IMODE((tmp_path / name).stat().st_mode) == 0o600
+
     result = evals.pd.read_csv(tmp_path / "results_fixture.csv")
     assert result[["factual_correctness", "semantic_similarity", "topic"]].to_dict(
         "records"
@@ -103,6 +107,90 @@ def test_csv_evaluation_keeps_metric_and_input_columns(
             "topic": "documentation",
         }
     ]
+
+
+def test_csv_failures_resume_without_writing_query_or_provider_text(
+    tmp_path, monkeypatch, caplog, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "questions.csv"
+    source.write_text("query,reference\nold fixture,example\nnew fixture,example\n")
+    errors = tmp_path / "eval_error.csv"
+    errors.write_text("query,error_message\nold fixture,old detail\n")
+    errors.chmod(0o644)
+    runner = evals.Evaluation.__new__(evals.Evaluation)
+    answer = Mock(side_effect=RuntimeError("provider detail"))
+    monkeypatch.setattr(runner, "_generate_answer_by_tidb_ai", answer)
+
+    runner.runeval_dataset(str(source))
+    runner.runeval_dataset(str(source))
+
+    answer.assert_called_once_with([{"role": "user", "content": "new fixture"}])
+    assert S_IMODE(errors.stat().st_mode) == 0o600
+    table = evals.pd.read_csv(errors)
+    assert list(table.columns) == ["query_fingerprint"]
+    assert len(set(table["query_fingerprint"])) == 2
+    captured = capsys.readouterr()
+    for value in ("old fixture", "new fixture", "old detail", "provider detail"):
+        assert (
+            value not in captured.out + captured.err + caplog.text + errors.read_text()
+        )
+    assert "Evaluation answer unavailable" in caplog.text
+
+
+def test_interrupted_report_preserves_previous_contents(tmp_path):
+    target = tmp_path / "checkpoint.json"
+    with evals.private_report(target) as report:
+        report.write("complete")
+    with pytest.raises(OSError):
+        with evals.private_report(target) as report:
+            assert S_IMODE(evals.os.fstat(report.fileno()).st_mode) == 0o600
+            report.write("partial")
+            raise OSError("interrupted")
+    assert target.read_text() == "complete"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.asyncio
+async def test_language_evaluation_omits_query_and_answer_from_debug_logs(caplog):
+    from app.evaluation.evaluators import LanguageEvaluator
+
+    llm = Mock()
+    llm.apredict = AsyncMock(return_value='{"passing": true}')
+    scorer = LanguageEvaluator(llm=llm)
+    with caplog.at_level("DEBUG"):
+        result = await scorer.aevaluate(
+            query="private question", response="private answer"
+        )
+    assert result.passing
+    assert result.query == "private question" and result.response == "private answer"
+    assert "private question" not in caplog.text and "private answer" not in caplog.text
+
+
+def test_rag_evaluator_retries_without_printing_provider_details(
+    monkeypatch, caplog, capsys
+):
+    from app.evaluation.evaluators import e2e_rag_evaluator as rag
+
+    runner = rag.E2ERagEvaluator.__new__(rag.E2ERagEvaluator)
+    for metric in (
+        "_contextual_precision",
+        "_contextual_recall",
+        "_contextual_relevancy",
+        "_answer_relevancy",
+        "_faithfulness",
+    ):
+        setattr(runner, metric, Mock())
+    score = Mock(side_effect=[ValueError("private provider detail"), []])
+    monkeypatch.setattr(rag, "evaluate", score)
+    monkeypatch.setattr(rag.time, "sleep", Mock())
+    assert (
+        runner.evaluate(query="question", response="answer", contexts=["context"]) == {}
+    )
+    assert score.call_count == 2
+    captured = capsys.readouterr()
+    assert "Evaluation attempt 1 of 3 failed" in caplog.text
+    assert "private provider detail" not in captured.out + captured.err + caplog.text
 
 
 @pytest.mark.parametrize("provider", ["openai", "gemini"])

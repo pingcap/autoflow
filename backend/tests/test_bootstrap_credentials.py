@@ -156,3 +156,17 @@ def test_account_notification_logs_omit_tokens(caplog, capsys):
     assert len(caplog.records) == 2
     captured = capsys.readouterr()
     assert token not in caplog.text + captured.out + captured.err
+
+
+def test_duplicate_account_log_omits_email(monkeypatch, caplog):
+    manager = AsyncMock()
+    manager.create.side_effect = users.UserAlreadyExists()
+    monkeypatch.setattr(users, "get_user_db_context", MagicMock())
+    manager_context = MagicMock()
+    manager_context.return_value.__aenter__.return_value = manager
+    monkeypatch.setattr(users, "get_user_manager_context", manager_context)
+    email = "private-registration@example.org"
+    with pytest.raises(users.UserAlreadyExists):
+        asyncio.run(users.create_user(AsyncMock(), email, "fixture-password"))
+    assert "duplicate account" in caplog.text
+    assert email not in caplog.text

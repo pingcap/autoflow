@@ -1,5 +1,4 @@
 import asyncio
-import logging
 from typing import Any, Optional, Sequence, Union, cast
 
 from llama_index.core import ServiceContext
@@ -10,9 +9,6 @@ from llama_index.core.output_parsers import PydanticOutputParser
 from llama_index.core.prompts import BasePromptTemplate, PromptTemplate
 from llama_index.core.prompts.mixin import PromptDictType
 from llama_index.core.settings import Settings
-
-logger = logging.getLogger(__name__)
-
 
 DEFAULT_EVAL_TEMPLATE = PromptTemplate(
     "Are the query and response language the same?\n"
@@ -89,10 +85,6 @@ class LanguageEvaluator(BaseEvaluator):
         del kwargs  # Unused
         if query is None or response is None:
             raise ValueError("query and response must be provided")
-
-        logger.debug("prompt: %s", self._eval_template)
-        logger.debug("query: %s", query)
-        logger.debug("response: %s", response)
 
         await asyncio.sleep(sleep_time_in_seconds)
 

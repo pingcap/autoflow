@@ -14,6 +14,7 @@ from app.api.admin_routes.models import (
 )
 from app.exceptions import KBNoVectorIndexConfigured
 from app.models import KgIndexStatus
+from app.models.index_result import PublicIndexResult
 from app.models.knowledge_base import IndexMethod, GeneralChunkingConfig, ChunkingConfig
 
 
@@ -93,7 +94,7 @@ class VectorIndexError(BaseModel):
     document_id: int
     document_name: str
     source_uri: str
-    error: str | None = None
+    error: PublicIndexResult = None
 
 
 class KGIndexError(BaseModel):
@@ -101,7 +102,7 @@ class KGIndexError(BaseModel):
     document_name: str
     source_uri: str
     chunk_id: UUID
-    error: str | None = None
+    error: PublicIndexResult = None
 
 
 class ChunkItem(BaseModel):
@@ -114,7 +115,7 @@ class ChunkItem(BaseModel):
     relations: Optional[dict | list]
     source_uri: Optional[str]
     index_status: Optional[KgIndexStatus]
-    index_result: Optional[str]
+    index_result: PublicIndexResult
     created_at: Optional[datetime]
     updated_at: Optional[datetime]
 

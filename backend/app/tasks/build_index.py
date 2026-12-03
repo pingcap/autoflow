@@ -1,4 +1,3 @@
-import traceback
 from uuid import UUID, uuid4
 from sqlalchemy.orm import lazyload
 from sqlmodel import Session, select, update
@@ -12,6 +11,7 @@ from app.models import (
     KgIndexStatus,
 )
 from app.models.chunk import get_kb_chunk_model
+from app.models.index_result import index_failure
 from app.models.knowledge_base import IndexMethod
 from app.rag.build_index import IndexService
 from app.rag.knowledge_base.config import get_kb_llm, get_kb_embed_model
@@ -51,11 +51,35 @@ def build_index_for_document(self, knowledge_base_id: int, document_id: int):
             llm = get_kb_llm(session, kb)
             embed_model = get_kb_embed_model(session, kb)
             index_service = IndexService(llm, embed_model, kb)
-        except ValueError as e:
+        except ValueError:
             # LLM may not be available yet(eg. bootstrapping), retry after specified time
             logger.warning(
-                f"Failed to init index service for document #{document_id} (retry task after 1 minute): {e}"
+                "Index configuration unavailable for document #%s. Retrying in one minute.",
+                document_id,
             )
+            index_service = None
+        except Exception as exc:
+            result = index_failure(exc).value
+            logger.error(
+                "Index configuration failed for document #%s: %s", document_id, result
+            )
+            session.rollback()
+            session.exec(
+                update(DBDocument)
+                .where(
+                    DBDocument.id == document_id,
+                    DBDocument.knowledge_base_id == knowledge_base_id,
+                    DBDocument.index_status.in_(
+                        [DocIndexTaskStatus.PENDING, DocIndexTaskStatus.NOT_STARTED]
+                    ),
+                )
+                .values(index_status=DocIndexTaskStatus.FAILED, index_result=result)
+            )
+            session.commit()
+            return
+
+        if index_service is None:
+            # Retry outside the provider's exception context.
             raise self.retry(countdown=60)
 
         # The running result identifies this attempt even across a forced retry.
@@ -73,12 +97,12 @@ def build_index_for_document(self, knowledge_base_id: int, document_id: int):
             ):
                 return
         logger.info(f"Built vector index for document #{document_id} successfully.")
-    except Exception:
+    except Exception as exc:
+        error_msg = index_failure(exc).value
+        logger.error(
+            "Vector indexing failed for document #%s: %s", document_id, error_msg
+        )
         with Session(engine) as session:
-            error_msg = traceback.format_exc()
-            logger.error(
-                f"Failed to build vector index for document {document_id}: {error_msg}"
-            )
             session.exec(
                 update(DBDocument)
                 .where(
@@ -127,17 +151,15 @@ def build_kg_index_for_chunk(knowledge_base_id: int, chunk_id: UUID):
             logger.info(f"Chunk #{chunk_id} is not in pending state")
             return
 
-        # Init knowledge base index service。
-        llm = get_kb_llm(session, kb)
-        embed_model = get_kb_embed_model(session, kb)
-        index_service = IndexService(llm, embed_model, kb)
-
         db_chunk.index_status = KgIndexStatus.RUNNING
         session.add(db_chunk)
         session.commit()
 
     try:
         with Session(engine) as index_session:
+            llm = get_kb_llm(index_session, kb)
+            embed_model = get_kb_embed_model(index_session, kb)
+            index_service = IndexService(llm, embed_model, kb)
             index_service.build_kg_index_for_chunk(index_session, db_chunk)
 
         with Session(engine) as session:
@@ -153,13 +175,10 @@ def build_kg_index_for_chunk(knowledge_base_id: int, chunk_id: UUID):
             logger.info(
                 f"Built knowledge graph index for chunk #{chunk_id} successfully."
             )
-    except Exception:
+    except Exception as exc:
+        error_msg = index_failure(exc).value
+        logger.error("Graph indexing failed for chunk #%s: %s", chunk_id, error_msg)
         with Session(engine) as session:
-            error_msg = traceback.format_exc()
-            logger.error(
-                f"Failed to build knowledge graph index for chunk #{chunk_id}",
-                exc_info=True,
-            )
             session.exec(
                 update(chunk_model)
                 .where(

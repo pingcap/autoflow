@@ -14,6 +14,7 @@ from tidb_vector.sqlalchemy import VectorType
 from llama_index.core.schema import TextNode
 
 from app.models.document import Document
+from app.models.index_result import PublicIndexResult
 from app.models.knowledge_base import KnowledgeBase
 from app.models.knowledge_base_scoped.table_naming import get_kb_vector_dims
 from app.utils.namespace import format_namespace
@@ -63,7 +64,7 @@ def get_dynamic_chunk_model(
 
         # TODO: Rename to kg_index_status, kg_index_result column.
         index_status: KgIndexStatus = KgIndexStatus.NOT_STARTED
-        index_result: str = Field(sa_column=Column(Text, nullable=True))
+        index_result: PublicIndexResult = Field(sa_column=Column(Text, nullable=True))
 
         def to_llama_text_node(self) -> TextNode:
             return TextNode(

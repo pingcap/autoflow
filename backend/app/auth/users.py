@@ -29,6 +29,7 @@ from app.models import User, UserSession
 from app.auth.db import get_user_db, get_user_session_db
 from app.auth.api_keys import api_key_manager
 from app.auth.hash_workers import run_bounded_hash
+from app.auth.session_strategy import VersionedDatabaseStrategy
 from app.auth.passwords import PASSWORD_REQUIREMENT, valid_new_password
 from app.auth.schemas import UserCreate, UserUpdate
 
@@ -110,7 +111,7 @@ def get_database_strategy(
         get_user_session_db
     ),
 ) -> DatabaseStrategy:
-    return DatabaseStrategy(
+    return VersionedDatabaseStrategy(
         user_session_db, lifetime_seconds=settings.SESSION_COOKIE_MAX_AGE
     )
 

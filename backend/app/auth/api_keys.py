@@ -81,6 +81,7 @@ class ApiKeyManager:
             hashed_secret=hashed_api_key,
             api_key_display=display_api_key(api_key),
             user_id=user.id,
+            auth_version=user.auth_version,
             description=description,
         )
         session.add(api_key_obj)
@@ -97,6 +98,7 @@ class ApiKeyManager:
             hashed_secret=hashed_api_key,
             api_key_display=display_api_key(api_key),
             user_id=user.id,
+            auth_version=user.auth_version,
             description=description,
         )
         session.add(api_key_obj)
@@ -123,19 +125,18 @@ class ApiKeyManager:
             return None
         hashed_api_key = await derive_api_key(api_key)
         results = await session.exec(
-            select(ApiKey).where(
-                ApiKey.is_active == True,
+            select(User)
+            .join(ApiKey, ApiKey.user_id == User.id)
+            .where(
+                ApiKey.is_active.is_(True),
                 ApiKey.hashed_secret == hashed_api_key,
+                ApiKey.auth_version == User.auth_version,
+                User.is_active.is_(True),
+                User.is_verified.is_(True),
             )
+            .execution_options(populate_existing=True)
         )
-        api_key_obj = results.first()
-        if not api_key_obj:
-            return None
-
-        user = await session.get(User, api_key_obj.user_id)
-        if not user or not (user.is_active and user.is_verified):
-            return None
-        return user
+        return results.first()
 
     async def get_active_user_from_request(
         self, session: AsyncSession, request: Request
@@ -149,7 +150,11 @@ class ApiKeyManager:
         api_keys = await paginate(
             session,
             select(ApiKey)
-            .where(ApiKey.user == user, ApiKey.is_active == True)
+            .where(
+                ApiKey.user_id == user.id,
+                ApiKey.is_active.is_(True),
+                ApiKey.auth_version == user.auth_version,
+            )
             .order_by(ApiKey.created_at.desc()),
             params,
         )

@@ -56,6 +56,33 @@ def test_exception_and_cached_traceback_omit_values_but_preserve_error_category(
     )
 
 
+def test_ordinary_records_do_not_render_private_messages_or_unknown_arguments():
+    class Unrenderable:
+        def __str__(self):
+            raise AssertionError("an unreviewed value was rendered")
+
+    for msg, args in (
+        ("question and answer from fixture@example.org", ()),
+        ("provider response: %s", (Unrenderable(),)),
+        ("%(feedback)s", ({"feedback": "private fixture"},)),
+        (Unrenderable(), ()),
+        ("Found %d results", ("private fixture",)),
+        ("Found %d results", (True,)),
+    ):
+        assert formatted("app.example", msg, args) == (
+            "WARNING app.example Application diagnostic"
+        )
+    assert formatted("app.example", "Model test failed (%s)", (Unrenderable(),)) == (
+        "WARNING app.example Model test failed"
+    )
+    assert formatted("app.example", "Evaluation attempt %d of %d failed", (1, 3)) == (
+        "WARNING app.example Evaluation attempt 1 of 3 failed"
+    )
+    assert formatted("app.example", "Saved evaluation results") == (
+        "WARNING app.example Saved evaluation results"
+    )
+
+
 @pytest.mark.parametrize(
     ("module", "resolver", "method"),
     [

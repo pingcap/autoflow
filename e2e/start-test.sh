@@ -10,7 +10,8 @@ export E2E_PROVIDER_ALLOWED_ORIGINS
 # Use separate, ephemeral signing and encryption keys for each isolated run.
 E2E_BACKEND_SECRET_KEY=$(openssl rand -hex 32)
 E2E_DATA_ENCRYPTION_KEY=$(openssl rand -base64 32)
-export E2E_BACKEND_SECRET_KEY E2E_DATA_ENCRYPTION_KEY
+E2E_TIDB_PASSWORD=$(openssl rand -hex 32)
+export E2E_BACKEND_SECRET_KEY E2E_DATA_ENCRYPTION_KEY E2E_TIDB_PASSWORD
 
 # Formats
 NO_FORMAT="\033[0m"
@@ -37,27 +38,29 @@ echo -e "$TAG Starting TiDB"
 CLUSTER_TAG=e2e_$(xxd -l4 -ps /dev/urandom)
 
 TIDB_PID=
+tidb_config_dir=
 
 # Cleanups
 function clean_up {
   ARG=$?
   echo -e "$TAG Cleaning up..."
+  if [ -n "$tidb_config_dir" ]; then
+    rm -rf -- "$tidb_config_dir"
+  fi
 
   # Stop dockers
   echo -e "$TAG Shutdown dockers..."
-  docker compose down frontend background backend redis static-web-server
+  docker compose down frontend background backend redis static-web-server || ARG=1
   docker volume rm "$E2E_STORAGE_VOLUME" >/dev/null 2>&1 || true
 
   # Stop tiup playground and cleanup data
   echo -e "$TAG Stopping tiup playground cluster..."
   echo -e "$TAG Wait until TiDB down..."
-  kill $TIDB_PID 2>/dev/null || true
-  while ! tiup playground display ${CLUSTER_TAG} >/dev/null 2>/dev/null
-  do
-    sleep 1
-  done
-  echo -e "$TAG Cleaning tiup playground data..."
-  tiup clean ${CLUSTER_TAG}
+  if [ -n "$TIDB_PID" ]; then
+    kill "$TIDB_PID" 2>/dev/null || true
+    wait "$TIDB_PID" || true
+    tiup clean "$CLUSTER_TAG" || ARG=1
+  fi
 
   rm -f .credentials bootstrap.stdout
 
@@ -70,14 +73,18 @@ function clean_up {
 
 trap clean_up EXIT
 
+tidb_config_dir=$(mktemp -d "${TMPDIR:-/tmp}/autoflow-tidb.XXXXXXXX")
+python3 configure-tidb.py "$tidb_config_dir"
+
 echo -e "$TAG Create tiup playground cluster..."
 tiup playground ${TIDB_VERSION} --tag ${CLUSTER_TAG} --without-monitor \
   --db 1 --pd 1 --tiflash 1 --kv 1 \
-  --db.host 0.0.0.0 --pd.host 0.0.0.0 &
+  --db.config "$tidb_config_dir/tidb.toml" --db.host 0.0.0.0 --pd.host 127.0.0.1 &
 TIDB_PID=$!
 echo -e "$TAG Wait until TiDB ready..."
 while ! tiup playground display ${CLUSTER_TAG} >/dev/null 2>/dev/null
 do
+  kill -0 "$TIDB_PID" 2>/dev/null || { echo "TiUP exited during startup" >&2; exit 1; }
   sleep 1
 done
 

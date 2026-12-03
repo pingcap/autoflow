@@ -34,3 +34,16 @@ make migrate
 ```bash
 uv run python main.py runserver
 ```
+
+### External chat streams
+
+An external engine supplies answer text and an optional StackVM task UUID. Autoflow
+encodes the answer with its own chat protocol and creates the chat, message,
+source and completion records itself. Raw tool arguments, results and VM debug
+annotations stay with the external engine. The existing task link is available
+under the chat's source visibility policy.
+
+Use a directly reachable engine URL that returns an uncompressed stream. The
+client allows 10 seconds to connect, 15 seconds of network inactivity, and 120
+seconds total. The request is limited to 2 MiB and the response to 4 MiB, with
+at most 16,384 frames of up to 64 KiB each. Redirects are rejected.

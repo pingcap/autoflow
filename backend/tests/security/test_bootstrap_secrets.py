@@ -19,12 +19,12 @@ def test_bootstrap_and_reset_never_print_the_supplied_password(monkeypatch, caps
     monkeypatch.setattr(users, "create_user", create)
     asyncio.run(bootstrap.ensure_admin_user(session, password=password))
     assert create.call_args.kwargs["password"] == password
-    user = User(email="admin@example.test", hashed_password="hash")
-    session.exec = AsyncMock(return_value=Mock(first=lambda: user))
+    user = User(id=7, email="admin@example.test", hashed_password="hash")
+    session.exec = AsyncMock(return_value=Mock(all=lambda: [user.id]))
     update = AsyncMock(return_value=user)
     monkeypatch.setattr(users, "update_user_password", update)
     asyncio.run(bootstrap.reset_admin_password(session, password))
-    assert update.call_args.kwargs["new_password"] == password
+    update.assert_awaited_once_with(session, user_id=7, new_password=password)
     assert password not in capsys.readouterr().out
 
 

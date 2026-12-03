@@ -74,18 +74,18 @@ Each API worker runs one password derivation at a time and allows one additional
       python bootstrap.py --email new-admin@example.com --password-file /run/secrets/admin-password
     ```
 
-    Password files mounted into the container must be readable by UID 10001 with mode 600; passwords must contain 16–1024 characters.
-    Passwords are never printed in container logs. To reset the administrator's
-    password and revoke previous sessions and API keys:
+    Container UID 10001 must be able to read the mounted password file. Set its mode to 600 and use a password of 16–1024 characters. Container logs omit passwords.
+
+    To reset an existing administrator's password and revoke their sessions and API keys, supply the account email. You can omit `--email` when exactly one administrator exists. If the target is missing or ambiguous, the command exits before changing any account.
 
     ```bash
-    docker compose run --rm backend python bootstrap.py --reset-password
+    docker compose run --rm backend python bootstrap.py --reset-password --email admin@example.com
     ```
 
-    Automation can also read the password from standard input:
+    For automated resets, read the password from your secret store on standard input.
 
     ```bash
-    docker compose run --rm -T backend python bootstrap.py --password-stdin < /path/to/private/password-file
+    docker compose run --rm -T backend python bootstrap.py --reset-password --email admin@example.com --password-stdin < /path/to/private/password-file
     ```
 
     Existing deployments must follow the backend `SECURITY_MIGRATION.md` before

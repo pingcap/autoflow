@@ -60,21 +60,26 @@ async def ensure_admin_user(
 
 
 async def reset_admin_password(
-    session: AsyncSession, new_password: str | None = None
+    session: AsyncSession, new_password: str | None = None, *, email: str | None = None
 ) -> None:
-    result = await session.exec(select(User).where(User.is_superuser == True))
-    user = result.first()
-    if not user:
-        print(Fore.YELLOW + "Admin user does not exist, skipping reset password...")
-    else:
-        from app.auth.users import update_user_password
+    from app.auth.users import update_user_password
 
-        await update_user_password(
-            session,
-            user_id=user.id,
-            new_password=require_password(new_password),
+    # Read the password before taking a database lock at an interactive prompt.
+    password = require_password(new_password)
+    query = select(User.id).where(User.is_superuser.is_(True))
+    if email is not None:
+        query = query.where(func.lower(User.email) == email.strip().lower())
+    ids = (await session.exec(query.order_by(User.id).limit(2).with_for_update())).all()
+    if not ids:
+        raise click.ClickException(
+            "No administrator matches the password reset target."
         )
-        click.echo("Admin user password reset.")
+    if len(ids) != 1:
+        raise click.ClickException(
+            "Multiple administrators match. Specify a unique --email."
+        )
+    await update_user_password(session, user_id=ids[0], new_password=password)
+    click.echo("Admin user password reset.")
 
 
 async def ensure_default_chat_engine(session: AsyncSession) -> None:
@@ -98,15 +103,16 @@ async def bootstrap(
     email: str | None = None, password: str | None = None, reset_password: bool = False
 ) -> None:
     async with get_db_async_session_context() as session:
-        created = await ensure_admin_user(session, email, password)
+        if reset_password:
+            await reset_admin_password(session, password, email=email)
+        else:
+            await ensure_admin_user(session, email, password)
         await ensure_default_chat_engine(session)
-        if reset_password and not created:
-            await reset_admin_password(session, password)
 
 
 @click.command()
 @click.option(
-    "--email", default=None, help="Admin user email, default=admin@example.com"
+    "--email", default=None, help="Administrator email for creation or password reset."
 )
 @click.option(
     "--password-file",

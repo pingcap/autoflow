@@ -7,6 +7,39 @@ from pydantic import SecretStr
 from app.evaluation import evals
 
 
+@pytest.mark.parametrize("phase", ["answer", "score"])
+def test_worker_records_only_a_fixed_failure_message(monkeypatch, caplog, phase):
+    from app.models.evaluation_task import EVALUATION_FAILURE
+    from app.tasks import evaluate as worker
+
+    marker = "private evaluation fixture"
+    item = SimpleNamespace(
+        id=41,
+        status=worker.EvaluationStatus.NOT_START,
+        query=marker,
+        reference=marker,
+        response=None if phase == "answer" else marker,
+        chat_engine="default",
+    )
+    session = MagicMock()
+    session.return_value.__enter__.return_value.get.return_value = item
+    monkeypatch.setattr(worker, "Session", session)
+    monkeypatch.setattr(worker.settings, "EVALUATION_OPENAI_API_KEY", "test-only")
+    failing = Mock(side_effect=RuntimeError(marker))
+    monkeypatch.setattr(
+        worker,
+        "generate_answer_by_autoflow" if phase == "answer" else "evaluate",
+        failing,
+    )
+    with caplog.at_level("DEBUG", logger=worker.logger.name):
+        worker.add_evaluation_task_item.run(item.id)
+    failing.assert_called_once()
+    assert item.status == worker.EvaluationStatus.ERROR
+    assert item.error_msg == EVALUATION_FAILURE
+    assert marker not in caplog.text
+    session.return_value.__enter__.return_value.merge.assert_called_once_with(item)
+
+
 @pytest.fixture
 def offline_scores(monkeypatch):
     async def factual_score(self, sample, callbacks):

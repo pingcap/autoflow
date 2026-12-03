@@ -5,9 +5,12 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from fastapi import Request, Response
+from fastapi import FastAPI, Request, Response
+from fastapi.testclient import TestClient
 
 from app.api.routes import chat as chat_routes
+from app.auth.users import optional_current_user
+from app.core.db import get_db_session
 from sqlalchemy import text
 from sqlmodel import Session, create_engine
 
@@ -41,17 +44,34 @@ def test_citations_follow_saved_and_current_visibility(
         content="Answer",
         chat_id=chat.id,
         sources=[citation.model_dump()],
+        graph_data={"knowledge_base_ids": [3], "query": "Saved question"},
+        meta={
+            "task_id": "fixture",
+            "goal": "Index notes",
+            "future_field": {"source": "notes"},
+        },
         trace_url="https://trace.example.test/1",
     )
     monkeypatch.setattr(chat_routes.chat_repo, "must_get", lambda *_: chat)
     monkeypatch.setattr(chat_routes.chat_repo, "get_messages", lambda *_: [msg])
-    request = Request({"type": "http"})
-    request.state.browser_id = None
-    history = chat_routes.get_chat(request, Response(), None, None, chat.id)[
-        "messages"
-    ][0]
-    assert bool(history.sources) is visible
-    assert bool(history.trace_url) is visible
+    app = FastAPI()
+    app.include_router(chat_routes.router)
+    app.dependency_overrides[get_db_session] = lambda: None
+    app.dependency_overrides[optional_current_user] = lambda: None
+
+    @app.middleware("http")
+    async def browser(request, call_next):
+        request.state.browser_id = None
+        return await call_next(request)
+
+    with TestClient(app) as client:
+        response = client.get(f"/chats/{chat.id}")
+        assert response.status_code == 200, response.text
+        history = response.json()["messages"][0]
+    assert bool(history["sources"]) is visible
+    assert bool(history["trace_url"]) is visible
+    assert history["graph_data"] == {}
+    assert history["meta"] == (msg.meta if visible else {})
 
     flow = object.__new__(chat_flow.ChatFlow)
     flow.db_chat_obj = chat
@@ -79,6 +99,10 @@ def test_citations_follow_saved_and_current_visibility(
 
     chunk = ChatStreamDataPayload(chat, msg, msg)
     assert bool(chunk.dump()[0]["assistant_message"]["sources"]) is visible
+    for role in ("user_message", "assistant_message"):
+        wire = chunk.dump()[0][role]
+        assert wire["graph_data"] == {}
+        assert wire["meta"] == (msg.meta if visible else {})
     result = get_final_chat_result(
         iter([*events, ChatEvent(ChatEventType.DATA_PART, chunk)])
     )
@@ -90,6 +114,8 @@ def test_citations_follow_saved_and_current_visibility(
         assert hidden_engine_chunk.assistant_message.sources == []
     assert msg.sources == [citation.model_dump()]
     assert msg.trace_url == "https://trace.example.test/1"
+    assert msg.graph_data["knowledge_base_ids"] == [3]
+    assert msg.meta["future_field"] == {"source": "notes"}
 
 
 @pytest.mark.parametrize(

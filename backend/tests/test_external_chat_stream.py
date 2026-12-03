@@ -256,6 +256,7 @@ def test_hidden_source_policy_omits_stored_task_references_without_changing_the_
         trace_url="https://engine.example.test/task",
     )
     reader = message_for_reader(message, False)
-    assert reader.meta == {"Lang": "English"}
+    assert reader.meta == {}
+    assert message.meta["Lang"] == "English"
     assert reader.trace_url is None
     assert message_for_reader(message, True).meta["task_id"] == reference

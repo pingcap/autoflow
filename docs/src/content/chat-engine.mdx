@@ -31,4 +31,4 @@ After logging in with an admin account, you can configure the Chat Engine in the
 
 The web client sends the conversation ID when a reader opens saved follow-up questions from a public sharing link. Custom clients can send the UUID from that link in the `X-Chat-Id` request header when calling `GET /api/v1/chat-messages/{message_id}/recommended-questions`. A participant using their own account or guest session can omit the header. Refreshing the questions requires permission to continue the conversation.
 
-Administrators can inspect a stored message graph when both the saved conversation and the current engine allow sources. A missing graph returns HTTP 404. The embedded widget omits graph diagnostics.
+Administrators can inspect a stored message graph through the message subgraph endpoint when both the saved conversation and the current engine allow sources. A missing graph returns HTTP 404. Message history and live message responses return an empty `graph_data` object. When sources are hidden, both also return an empty `meta` object and omit trace links.

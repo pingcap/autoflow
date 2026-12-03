@@ -25,7 +25,7 @@ def create_chat_engine(
     user: CurrentSuperuserDep,
     chat_engine: ChatEngine,
 ) -> ChatEngine:
-    return chat_engine_repo.create(db_session, chat_engine)
+    return chat_engine_repo.create(db_session, chat_engine, actor_id=user.id)
 
 
 @router.get("/admin/chat-engines/{chat_engine_id}")
@@ -45,7 +45,7 @@ def update_chat_engine(
     update: ChatEngineUpdate,
 ) -> ChatEngine:
     chat_engine = chat_engine_repo.must_get(db_session, chat_engine_id)
-    return chat_engine_repo.update(db_session, chat_engine, update)
+    return chat_engine_repo.update(db_session, chat_engine, update, actor_id=user.id)
 
 
 @router.delete("/admin/chat-engines/{chat_engine_id}")
@@ -57,7 +57,7 @@ def delete_chat_engine(
     chat_engine = chat_engine_repo.must_get(db_session, chat_engine_id)
     if chat_engine.is_default:
         raise DefaultChatEngineCannotBeDeleted(chat_engine_id)
-    return chat_engine_repo.delete(db_session, chat_engine)
+    return chat_engine_repo.delete(db_session, chat_engine, actor_id=user.id)
 
 
 @router.get("/admin/chat-engines-default-config")

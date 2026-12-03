@@ -15,6 +15,7 @@ from redis.exceptions import RedisError
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.logger import PASSWORD_LOGIN_EVENT
 
 
 logger = logging.getLogger(__name__)
@@ -114,7 +115,7 @@ async def admit_password_login(request: Request) -> AsyncIterator[None]:
         source_ref = login_ref("ip", ip_bucket(peer))
         logger.log(
             logging.WARNING if status >= 500 else logging.INFO,
-            "password_login status=%s account_ref=%s source_ref=%s",
+            PASSWORD_LOGIN_EVENT,
             status,
             account_ref,
             source_ref,

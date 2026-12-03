@@ -26,7 +26,15 @@ def configured_options(monkeypatch):
     return {
         "hide_sources": True,
         "further_questions": True,
-        "knowledge_graph": {"enabled": True},
+        "knowledge_base": {"linked_knowledge_bases": [{"id": 3}]},
+        "knowledge_graph": {
+            "enabled": True,
+            "metadata_filter": {"filters": {"group": "sample group"}},
+        },
+        "vector_search": {
+            "top_k": 4,
+            "metadata_filter": {"filters": {"group": "sample group"}},
+        },
         "llm": {"text_qa_prompt": "operator-template"},
         "external_engine_config": {
             "stream_chat_api_url": "https://stream.example.test"
@@ -40,7 +48,9 @@ def assert_reader_options(options):
     assert options["is_external_engine"] is True
     assert options["hide_sources"] is True
     assert options["further_questions"] is True
-    assert options["knowledge_graph"]["enabled"] is False
+    assert options["knowledge_graph"] == {"enabled": False}
+    assert "knowledge_base" not in options
+    assert "vector_search" not in options
     assert options["llm"] == {}
     assert (
         not {
@@ -122,3 +132,12 @@ def test_unreadable_saved_options_have_private_defaults():
         "hide_sources": True,
         "is_external_engine": False,
     }
+
+
+def test_visible_sources_only_expose_graph_enablement(configured_options):
+    raw = dict(configured_options, hide_sources=False)
+    public = public_engine_options(raw)
+    assert public["knowledge_graph"] == {"enabled": True}
+    assert "knowledge_base" not in public
+    assert "vector_search" not in public
+    assert public_engine_options(public) == public

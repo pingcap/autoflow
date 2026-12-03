@@ -140,6 +140,11 @@ def test_timeout_finishes_the_child_before_reporting_the_error(monkeypatch):
 def test_public_address_classification_uses_routable_unicast():
     from app.security.crawl_http import public_address
 
+    import ipaddress
+
+    site_local = ipaddress.IPv6Network("fec0::/10")
+    assert not public_address(str(site_local.network_address))
+    assert not public_address(str(site_local.broadcast_address))
     assert public_address("8.8.8.8")
     assert public_address("2001:4860:4860::8888")
     for reserved in ["127.0.0.1", "::1", "192.0.2.1", "2001:db8::1", "224.0.0.1"]:

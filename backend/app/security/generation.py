@@ -11,7 +11,9 @@ from fastapi import HTTPException
 from redis import Redis
 from starlette.responses import StreamingResponse
 
-from app.security.generation_body import GenerationBodyLimitMiddleware as GenerationBodyLimitMiddleware
+from app.security.generation_body import (
+    GenerationBodyLimitMiddleware as GenerationBodyLimitMiddleware,
+)
 
 from app.security.generation_limits import (
     GenerationLimiter,

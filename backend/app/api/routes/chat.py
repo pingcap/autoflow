@@ -90,7 +90,10 @@ class ClientChatMessage(BaseModel):
             and isinstance(block.get("text"), str)
             for block in blocks
         ):
-            return {**{key: v for key, v in value.items() if key != "blocks"}, "content": "\n".join(block["text"] for block in blocks)}
+            return {
+                **{key: v for key, v in value.items() if key != "blocks"},
+                "content": "\n".join(block["text"] for block in blocks),
+            }
         return value
 
     @field_validator("content")
@@ -134,7 +137,9 @@ def chats(
     user: OptionalUserDep,
     chat_request: ChatRequest,
 ):
-    origin = chat_origin(request.headers.get("Origin") or request.headers.get("Referer"))
+    origin = chat_origin(
+        request.headers.get("Origin") or request.headers.get("Referer")
+    )
     browser_id = request.state.browser_id
     generation = GenerationScope(
         request, user, f"chat:{chat_request.chat_id}" if chat_request.chat_id else None
@@ -224,7 +229,9 @@ def get_chat(
     show_verification = (
         show_sources
         and any(m.post_verification_result_url for m in messages)
-        and can_read_verification(session, user, api_key_id=getattr(request.state, "api_key_id", None))
+        and can_read_verification(
+            session, user, api_key_id=getattr(request.state, "api_key_id", None)
+        )
     )
     return {
         "chat": chat_for_reader(chat),

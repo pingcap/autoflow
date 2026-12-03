@@ -121,6 +121,7 @@ def test_legacy_array_and_individual_vector_are_bounded_and_scoped(chunk_client)
     assert len(client.get(url, params=params).raise_for_status().json()) == 1
     assert client.get(f"{base}/2/chunks", params=params).raise_for_status().json() == []
     assert client.get(f"{base}/3/chunks/page").status_code == 404
+    assert client.get(f"{base}/3/chunks").status_code == 404
     for route in (url, f"{url}/page"):
         for invalid in ({"limit": 0}, {"limit": 21}, {"after": "invalid"}):
             assert client.get(route, params=invalid).status_code == 422

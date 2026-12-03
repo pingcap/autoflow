@@ -7,7 +7,9 @@ from app.rag.chat.public_options import chat_sources_visible, public_engine_opti
 from app.site_settings import allow_post_verification
 
 
-def can_read_verification(session: Session, user: User | None, *, api_key_id: int | None) -> bool:
+def can_read_verification(
+    session: Session, user: User | None, *, api_key_id: int | None
+) -> bool:
     if api_key_id is not None or not can_use_private_engines(user):
         return False
     try:

@@ -25,7 +25,11 @@ from app.models import (
     ChatVisibility,
     ChatMessage as DBChatMessage,
 )
-from app.rag.chat.external_stream import external_answer_parts, task_link, task_reference
+from app.rag.chat.external_stream import (
+    external_answer_parts,
+    task_link,
+    task_reference,
+)
 from app.rag.chat.config import ChatEngineConfig
 from app.rag.chat.public_options import chat_sources_visible
 from app.rag.chat.source_visibility import can_read_verification
@@ -263,7 +267,9 @@ class ChatFlow:
     ) -> ChatEvent:
         show_verification = bool(
             assistant_message.post_verification_result_url
-            and can_read_verification(self.db_session, self.user, api_key_id=self.api_key_id)
+            and can_read_verification(
+                self.db_session, self.user, api_key_id=self.api_key_id
+            )
         )
         return ChatEvent(
             event_type=ChatEventType.DATA_PART,

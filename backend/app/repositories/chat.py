@@ -351,7 +351,9 @@ class ChatRepo(BaseRepo):
         for row in result:
             # Evaluation jobs have their own internal label. Historical browser
             # referrers may contain paths and must share the new origin's bucket.
-            origin = "evaluation" if row.origin == "evaluation" else chat_origin(row.origin)
+            origin = (
+                "evaluation" if row.origin == "evaluation" else chat_origin(row.origin)
+            )
             date_origin_counts[row.date][origin] += row.count
             origins.add(origin)
 

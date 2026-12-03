@@ -58,7 +58,9 @@ def test_empty_origin_list_leaves_cross_origin_access_disabled():
 def test_entrypoint_credentialed_origins(monkeypatch):
     settings = Settings(_env_file=None, BACKEND_CORS_ORIGINS=["https://widget.example"])
     monkeypatch.setattr("app.core.config.settings", settings)
-    app = run_path(str(Path(__file__).resolve().parents[1] / "app/api_server.py"))["app"]
+    app = run_path(str(Path(__file__).resolve().parents[1] / "app/api_server.py"))[
+        "app"
+    ]
     client = TestClient(app)  # Lifespan requires a database; CORS does not.
     for origin, allowed in [
         ("https://widget.example", True),

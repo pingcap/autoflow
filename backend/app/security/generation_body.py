@@ -18,11 +18,7 @@ class GenerationBodyLimitMiddleware:
             path.startswith(self.prefix + "/chat-messages/")
             and path.endswith("/recommended-questions")
         )
-        if (
-            scope["type"] != "http"
-            or scope.get("method") != "POST"
-            or not limited
-        ):
+        if scope["type"] != "http" or scope.get("method") != "POST" or not limited:
             return await self.app(scope, receive, send)
 
         body = bytearray()

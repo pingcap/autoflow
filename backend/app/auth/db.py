@@ -10,7 +10,9 @@ from app.security.audit import audit_context
 
 
 class RevokingUserDatabase(SQLModelUserDatabaseAsync):
-    async def upgrade_verified_password_hash(self, user: User, replacement: str) -> bool:
+    async def upgrade_verified_password_hash(
+        self, user: User, replacement: str
+    ) -> bool:
         """Update only the credential which this login has already verified."""
         try:
             result = await self.session.exec(

@@ -20,6 +20,13 @@ class DefaultSettings:
                 self.load_default_from_yaml()
                 self.__loaded = True
 
+    def find_setting(self, name: str) -> SettingValue | None:
+        for group in self.setting_groups.values():
+            for setting in group:
+                if setting.name == name:
+                    return setting
+        return None
+
     def load_default_from_yaml(self):
         with open(DEFAULT_YAML_FILE, "r") as f:
             data = yaml.safe_load(f)

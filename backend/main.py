@@ -85,7 +85,28 @@ def runserver(host, port, workers):
     )
 
 
+def show_evaluation_destination(ctx, param, allow_remote):
+    from app.evaluation.evals import evaluation_chat_endpoint
+    from app.security.chat_origin import chat_origin
+
+    try:
+        endpoint = evaluation_chat_endpoint(allow_remote)
+    except ValueError as error:
+        raise click.UsageError(str(error)) from None
+    click.echo(f"Evaluation chat destination: {chat_origin(endpoint)}", err=True)
+    return allow_remote
+
+
+evaluation_destination_option = click.option(
+    "--allow-remote-endpoint",
+    is_flag=True,
+    callback=show_evaluation_destination,
+    help="Send evaluation inputs and the configured chat credential to the configured HTTPS service.",
+)
+
+
 @cli.command()
+@evaluation_destination_option
 @click.option(
     "--dataset", default="regression", help="Dataset name, default=regression"
 )
@@ -100,10 +121,13 @@ def runserver(host, port, workers):
     default="default",
     help="TiDB AI chat engine, default=default",
 )
-def runeval(dataset, llm_provider, run_name, tidb_ai_chat_engine):
+def runeval(
+    dataset, llm_provider, run_name, tidb_ai_chat_engine, allow_remote_endpoint
+):
     from app.evaluation.evals import Evaluation
 
     eval = Evaluation(
+        allow_remote_endpoint=allow_remote_endpoint,
         dataset_name=dataset,
         llm_provider=llm_provider,
         run_name=run_name,
@@ -113,6 +137,7 @@ def runeval(dataset, llm_provider, run_name, tidb_ai_chat_engine):
 
 
 @cli.command()
+@evaluation_destination_option
 @click.option(
     "--csv",
     default="autoflow_dataset.csv",
@@ -130,10 +155,13 @@ def runeval(dataset, llm_provider, run_name, tidb_ai_chat_engine):
     help="TiDB AI chat engine, default=default",
 )
 @click.option("--run-size", default=30, help="Run size, default=30")
-def runeval_dataset(csv, llm_provider, run_name, tidb_ai_chat_engine, run_size):
+def runeval_dataset(
+    csv, llm_provider, run_name, tidb_ai_chat_engine, run_size, allow_remote_endpoint
+):
     from app.evaluation.evals import Evaluation
 
     evaluation = Evaluation(
+        allow_remote_endpoint=allow_remote_endpoint,
         dataset_name="customize",
         llm_provider=llm_provider,
         run_name=run_name,
@@ -143,11 +171,13 @@ def runeval_dataset(csv, llm_provider, run_name, tidb_ai_chat_engine, run_size):
 
 
 @cli.command()
+@evaluation_destination_option
 @click.option("--query", default=None, help="query")
-def generate_answer_by_tidb_ai(query: str):
+def generate_answer_by_tidb_ai(query: str, allow_remote_endpoint: bool):
     from app.evaluation.evals import Evaluation
 
     evaluation = Evaluation(
+        allow_remote_endpoint=allow_remote_endpoint,
         dataset_name="customize",
         llm_provider="openai",
         run_name=None,

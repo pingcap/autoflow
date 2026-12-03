@@ -57,6 +57,7 @@ def reset_database(tmp_path):
 
 def test_cli_reset_requires_one_existing_administrator(reset_database, monkeypatch):
     engine = reset_database
+
     @asynccontextmanager
     async def session():
         async with AsyncSession(engine, expire_on_commit=False) as db:

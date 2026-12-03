@@ -18,6 +18,9 @@ class BaseApiKey(UpdatableBaseModel):
 
 class ApiKey(BaseApiKey, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
+    auth_version: int = Field(
+        default=0, nullable=False, sa_column_kwargs={"server_default": "0"}
+    )
     hashed_secret: str = Field(max_length=255, unique=True)
     user: "User" = SQLRelationship(  # noqa:F821
         sa_relationship_kwargs={

@@ -15,6 +15,9 @@ from app.models.base import UpdatableBaseModel, UUIDBaseModel
 
 
 class User(UUIDBaseModel, UpdatableBaseModel, table=True):
+    auth_version: int = Field(
+        default=0, nullable=False, sa_column_kwargs={"server_default": "0"}
+    )
     email: EmailStr = Field(index=True, unique=True, nullable=False)
     hashed_password: str
     is_active: bool = Field(True, nullable=False)
@@ -25,6 +28,9 @@ class User(UUIDBaseModel, UpdatableBaseModel, table=True):
 
 
 class UserSession(SQLModel, table=True):
+    auth_version: int = Field(
+        default=0, nullable=False, sa_column_kwargs={"server_default": "0"}
+    )
     token: str = Field(max_length=43, primary_key=True)
     created_at: Optional[datetime] = Field(
         default=None,

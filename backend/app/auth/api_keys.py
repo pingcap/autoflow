@@ -105,14 +105,23 @@ class ApiKeyManager:
             return None
         hashed_api_key = hash_api_key(api_key)
         results = await session.exec(
-            select(ApiKey).where(
-                ApiKey.is_active == True,
+            select(ApiKey, User)
+            .join(User, ApiKey.user_id == User.id)
+            .where(
+                ApiKey.is_active.is_(True),
                 ApiKey.hashed_secret == hashed_api_key,
                 ApiKey.expires_at > datetime.now(UTC),
+                ApiKey.auth_version == User.auth_version,
+                User.is_active.is_(True),
+                User.is_verified.is_(True),
             )
+            .execution_options(populate_existing=True)
         )
-        key = results.first()
-        if not key or not key.expires_at:
+        match = results.first()
+        if match is None:
+            return None
+        key, user = match
+        if key.expires_at is None:
             return None
         expiry = (
             key.expires_at.replace(tzinfo=UTC)
@@ -128,13 +137,6 @@ class ApiKeyManager:
                 chat_engine_ids=key.chat_engine_ids or [],
             )
         except ValidationError:
-            return None
-        user = await session.get(User, key.user_id)
-        if (
-            not user
-            or key.auth_version != user.auth_version
-            or not (user.is_active and user.is_verified)
-        ):
             return None
         return key, user
 
@@ -269,7 +271,11 @@ class ApiKeyManager:
         api_keys = await apaginate(
             session,
             select(ApiKey)
-            .where(ApiKey.user == user, ApiKey.is_active == True)
+            .where(
+                ApiKey.user_id == user.id,
+                ApiKey.is_active.is_(True),
+                ApiKey.auth_version == user.auth_version,
+            )
             .order_by(ApiKey.created_at.desc()),
             params,
         )

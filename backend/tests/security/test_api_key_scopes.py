@@ -122,7 +122,8 @@ def test_key_creation_cannot_request_wildcard_scope_or_unbounded_lifetime(overri
 def test_legacy_or_expired_key_is_rejected(expiry):
     key = SimpleNamespace(expires_at=expiry)
     session = SimpleNamespace(
-        exec=AsyncMock(return_value=Mock(first=lambda: key)), get=AsyncMock()
+        exec=AsyncMock(return_value=Mock(first=lambda: (key, object()))),
+        get=AsyncMock(),
     )
     assert (
         asyncio.run(

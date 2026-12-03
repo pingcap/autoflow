@@ -1,6 +1,7 @@
 from fastapi import Depends
 from fastapi_users_db_sqlmodel import SQLModelUserDatabaseAsync
 from fastapi_users_db_sqlmodel.access_token import SQLModelAccessTokenDatabaseAsync
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models import User, UserSession, ApiKey
@@ -10,6 +11,9 @@ from app.security.audit import audit_context
 
 
 class RevokingUserDatabase(SQLModelUserDatabaseAsync):
+    async def get(self, id):
+        return await self.session.get(self.user_model, id, populate_existing=True)
+
     async def upgrade_verified_password_hash(
         self, user: User, replacement: str
     ) -> bool:
@@ -26,7 +30,11 @@ class RevokingUserDatabase(SQLModelUserDatabaseAsync):
                 .execution_options(synchronize_session=False)
             )
             await self.session.commit()
-            return result.rowcount == 1
+            if result.rowcount == 1:
+                # Keep the credential version that this login verified.
+                set_committed_value(user, "hashed_password", replacement)
+                return True
+            return False
         except Exception:
             await self.session.rollback()
             raise

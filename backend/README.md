@@ -87,3 +87,20 @@ If the broker redelivers a claimed job after losing its acknowledgement, the
 worker marks that interrupted item as failed. Starting a new evaluation is an
 explicit decision to make another provider call. Drain workers before rolling
 back the schema as well.
+
+### Account credential changes
+
+For deployment, upgrade the database with Alembic, then replace all API
+instances. Wait for the new instances to serve all authentication traffic
+before relying on password resets to sign people out. The version columns preserve existing credentials. The separate scoped-key
+migration deactivates legacy API keys. See SECURITY_MIGRATION.md for the full rollout.
+
+Resetting a password through the bootstrap command or the user manager signs
+that account out and deactivates its API keys. Updating its email, verification
+status, active status or administrator flag also retires its credentials.
+Issue replacement API keys after signing in again. A routine password hash
+upgrade during a successful login preserves the account's credentials.
+
+Drain authentication traffic before downgrading. The downgrade removes stale
+sessions and deactivates keys from older account versions before removing the
+version columns.

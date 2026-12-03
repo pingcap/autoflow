@@ -29,6 +29,9 @@ from app.rag.knowledge_base.index_store import (
     get_kb_tidb_graph_editor,
     get_kb_tidb_graph_store,
 )
+from app.rag.indices.knowledge_graph.graph_store.tidb_graph_store import (
+    GRAPH_STREAM_PAGE_ROWS,
+)
 from app.rag.retrievers.knowledge_graph.simple_retriever import (
     KnowledgeGraphSimpleRetriever,
 )
@@ -276,7 +279,9 @@ def stream_entire_knowledge_graph(session: SessionDep, kb_id: int):
         graph_store = get_kb_tidb_graph_store(session, kb)
 
         def generate():
-            for chunk in graph_store.stream_entire_knowledge_graph(chunk_size=5000):
+            for chunk in graph_store.stream_entire_knowledge_graph(
+                chunk_size=GRAPH_STREAM_PAGE_ROWS
+            ):
                 yield f"data: {json.dumps(jsonable_encoder(chunk))}\n\n"
             yield f"data: {json.dumps({'type': 'complete'})}\n\n"
 

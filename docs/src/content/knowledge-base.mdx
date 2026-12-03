@@ -100,3 +100,7 @@ Scroll horizontally to the end of the documents table, click the `...` button an
   Deleting documents will trigger an **asynchronous** deletion process for related **chunks of vector index**
   and **entities and relationships of knowledge graph index**.
 </Callout>
+
+### Read a knowledge graph
+
+Site administrators can request `POST /api/v1/admin/knowledge_bases/{kb_id}/graph/entire_graph` for a complete JSON snapshot. It supports up to 1,000 entities and relationships combined and up to 1 MiB of stored names, descriptions and metadata. A larger graph returns HTTP 413. To read the full graph in batches, use `GET /api/v1/admin/knowledge_bases/{kb_id}/graph/entire_graph/stream` and consume events through the final `complete` event. Both routes omit embeddings.

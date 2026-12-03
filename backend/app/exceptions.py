@@ -119,6 +119,18 @@ class KBException(HTTPException):
     pass
 
 
+class GraphSnapshotTooLarge(KBException):
+    def __init__(self):
+        super().__init__(
+            413, "The graph exceeds the snapshot limit. Use the graph stream."
+        )
+
+
+class GraphSnapshotChanged(KBException):
+    def __init__(self):
+        super().__init__(409, "The graph changed during retrieval. Retry the request.")
+
+
 class KBNotFound(KBException):
     status_code = 404
 

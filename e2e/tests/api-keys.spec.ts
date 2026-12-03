@@ -37,13 +37,17 @@ test('API Keys Operations', async ({ page, baseURL }) => {
     return apiKey;
   });
 
-  await test.step('Scoped API key cannot manage credentials', async () => {
+  await test.step('Key management requires a login session', async () => {
     const response = await fetch(`${baseURL}/api/v1/api-keys`, {
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-      },
+      headers: { Authorization: `Bearer ${apiKey}` },
     });
+    expect(response.status).toBe(401);
+  });
 
+  await test.step('The retrieval key stays restricted to its scope', async () => {
+    const response = await fetch(`${baseURL}/api/v1/users/me`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
     expect(response.status).toBe(403);
   });
 
@@ -61,8 +65,8 @@ test('API Keys Operations', async ({ page, baseURL }) => {
     await row.waitFor({ state: 'detached' });
   });
 
-  await test.step(`Try fetch with API Key (expect 401 Unauthorized)`, async () => {
-    const response = await fetch(`${baseURL}/api/v1/api-keys`, {
+  await test.step('Verify that the revoked key no longer authenticates', async () => {
+    const response = await fetch(`${baseURL}/api/v1/users/me`, {
       headers: {
         Authorization: `Bearer ${apiKey}`,
       },

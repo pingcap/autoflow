@@ -39,6 +39,10 @@ make migrate
 uv run python main.py runserver
 ```
 
+### API key management
+
+Sign in with an active, verified administrator account to create, list or revoke your API keys at `/api/v1/api-keys`. These operations require the login session cookie. The creation response returns the new key once.
+
 ### External chat streams
 
 An external engine supplies answer text and an optional StackVM task UUID. Autoflow

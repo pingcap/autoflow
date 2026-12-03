@@ -1,15 +1,18 @@
-from fastapi import APIRouter, Depends, HTTPException
-from sqlmodel import select
-from app.models import KnowledgeBase, ChatEngine
-from app.auth.key_policy import ApiKeyGrant
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
+from sqlmodel import select
+from app.auth.key_policy import ApiKeyGrant
 from fastapi_pagination import Params, Page
 
-from app.api.deps import AsyncSessionDep, CurrentSuperuserDep
+from app.api.deps import AsyncSessionDep
 from app.auth.api_keys import api_key_manager
-from app.models import PublicApiKey
+from app.auth.users import require_admin_role
+from app.models import ChatEngine, KnowledgeBase, PublicApiKey, User
 
 router = APIRouter()
+AdminSessionDep = Annotated[User, Depends(require_admin_role())]
 
 
 class CreateApiKeyRequest(ApiKeyGrant):
@@ -22,7 +25,10 @@ class CreateApiKeyResponse(BaseModel):
 
 @router.post("/api-keys")
 async def create_api_key(
-    session: AsyncSessionDep, user: CurrentSuperuserDep, request: CreateApiKeyRequest
+    session: AsyncSessionDep,
+    user: AdminSessionDep,
+    request: CreateApiKeyRequest,
+    response: Response,
 ) -> CreateApiKeyResponse:
     result = await session.exec(
         select(KnowledgeBase.id).where(
@@ -43,20 +49,23 @@ async def create_api_key(
     _, raw_api_key = await api_key_manager.acreate_api_key(
         session, user, request.description, grant
     )
+    response.headers["Cache-Control"] = "private, no-store"
     return CreateApiKeyResponse(api_key=raw_api_key)
 
 
 @router.get("/api-keys")
 async def list_api_keys(
     session: AsyncSessionDep,
-    user: CurrentSuperuserDep,
+    user: AdminSessionDep,
+    response: Response,
     params: Params = Depends(),
 ) -> Page[PublicApiKey]:
+    response.headers["Cache-Control"] = "private, no-store"
     return await api_key_manager.list_api_keys(session, user, params)
 
 
 @router.delete("/api-keys/{api_key_id}")
 async def delete_api_key(
-    session: AsyncSessionDep, user: CurrentSuperuserDep, api_key_id: int
+    session: AsyncSessionDep, user: AdminSessionDep, api_key_id: int
 ):
     return await api_key_manager.delete_api_key(session, user, api_key_id)

@@ -107,6 +107,23 @@ when upgrading it. This does not erase historical traces or revoke old keys.
 
 ## Sessions, API keys, and historical guest chats
 
+Before scheduling the upgrade, count the active keys per owner on the current
+database using a read-only connection. This query also works on the legacy schema.
+
+```sql
+SELECT user_id, COUNT(*) AS active_keys
+FROM api_keys
+WHERE is_active = TRUE
+GROUP BY user_id
+ORDER BY user_id;
+```
+
+Each owner can use the API Keys page to match their entries to integrations.
+For each consumer, record the operations and knowledge bases or chat engines it
+needs, who can update its credentials, and a normal request to verify afterward.
+The count includes idle keys. Confirm usage with the owner before estimating
+downtime. The migration disables every legacy key even if only one is in use.
+
 1. Back up the database and record the deployed revision. Stop/drain the old API
    workers before running migrations; do not issue credentials with old and new
    authentication implementations serving traffic simultaneously.

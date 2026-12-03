@@ -102,6 +102,7 @@ def test_authorized_graph_stream_retains_role_check_and_has_no_wildcard_cors(
         (["usage_analyst"], 200, 403),
         (["model_operator"], 403, 200),
         (["usage_analyst", "model_operator"], 200, 200),
+        (["usage_analyst", "model_operator", "knowledge_base_operator"], 200, 200),
     ],
 )
 def test_delegated_browser_roles_are_limited_to_their_areas(
@@ -140,6 +141,9 @@ def test_delegated_browser_roles_are_limited_to_their_areas(
     options = client.get("/api/v1/admin/embedding-models/providers/options")
     assert options.status_code == model_status
     assert client.get("/api/v1/admin/users/search").status_code == 403
+    assert client.get("/api/v1/api-keys").status_code == 403
+    assert client.post("/api/v1/api-keys", json={}).status_code == 403
+    assert client.delete("/api/v1/api-keys/1").status_code == 403
 
 
 def test_delegated_model_actor_is_attributed_as_privileged(monkeypatch):

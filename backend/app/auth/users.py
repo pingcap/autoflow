@@ -151,14 +151,16 @@ def admin_roles(user: User) -> frozenset[AdminRole]:
     return settings.ADMIN_ROLE_GRANTS.get(user.id, frozenset())
 
 
-def require_admin_role(role: AdminRole):
+def require_admin_role(role: AdminRole | None = None):
+    """Require a verified administrator session or the specified delegated role."""
+
     async def authorize(
         request: Request, user: User | None = Depends(verified_browser_user)
     ) -> User:
         if user is None:
             raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED)
         bind_actor(user, request)
-        if not user.is_superuser and role not in admin_roles(user):
+        if not user.is_superuser and (role is None or role not in admin_roles(user)):
             raise HTTPException(status_code=HTTPStatus.FORBIDDEN)
         context = audit_context.get()
         if context:

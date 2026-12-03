@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'backend/Dockerfile'
+      - 'backend/app/celery.py'
+      - 'backend/app/logger.py'
       - 'backend/pyproject.toml'
       - 'backend/uv.lock'
       - 'backend/supervisord.conf'

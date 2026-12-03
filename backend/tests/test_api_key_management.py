@@ -1,0 +1,107 @@
+import asyncio
+
+from fastapi import FastAPI
+from fastapi_users.password import PasswordHelper
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlmodel import SQLModel
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from app.api.routes import api_key, user
+from app.auth.users import auth_backend, fastapi_users
+from app.core.db import get_db_async_session
+from app.models import ApiKey, User, UserSession
+
+
+def test_key_management_requires_an_administrator_session():
+    async def run():
+        db = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with db.begin() as conn:
+                await conn.run_sync(
+                    SQLModel.metadata.create_all,
+                    tables=[User.__table__, UserSession.__table__, ApiKey.__table__],
+                )
+            password = "local-test-password"
+            hashed = PasswordHelper().hash(password)
+            async with AsyncSession(db) as session:
+                for name, admin in [("owner", True), ("peer", True), ("member", False)]:
+                    session.add(
+                        User(
+                            email=f"{name}@example.org",
+                            hashed_password=hashed,
+                            is_verified=True,
+                            is_superuser=admin,
+                        )
+                    )
+                await session.commit()
+
+            async def session_dep():
+                async with AsyncSession(db, expire_on_commit=False) as session:
+                    yield session
+
+            app = FastAPI()
+            app.include_router(
+                fastapi_users.get_auth_router(auth_backend), prefix="/auth"
+            )
+            app.include_router(api_key.router)
+            app.include_router(user.router)
+            app.dependency_overrides[get_db_async_session] = session_dep
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="https://test.local"
+            ) as client:
+
+                async def login(name):
+                    client.cookies.clear()
+                    response = await client.post(
+                        "/auth/login",
+                        data={
+                            "username": f"{name}@example.org",
+                            "password": password,
+                        },
+                    )
+                    assert response.is_success
+
+                await login("owner")
+                issued = await client.post(
+                    "/api-keys", json={"description": "test integration"}
+                )
+                assert issued.status_code == 200
+                assert issued.headers["cache-control"] == "private, no-store"
+                bearer = {"Authorization": "Bearer " + issued.json()["api_key"]}
+                listing = await client.get("/api-keys")
+                assert listing.headers["cache-control"] == "private, no-store"
+                (key,) = listing.json()["items"]
+                assert key["description"] == "test integration"
+                assert "hashed_secret" not in key
+                item = f"/api-keys/{key['id']}"
+
+                client.cookies.clear()
+                assert (
+                    await client.get("/users/me", headers=bearer)
+                ).status_code == 200
+                for method, path, body in [
+                    ("GET", "/api-keys", None),
+                    ("POST", "/api-keys", {"description": "another integration"}),
+                    ("DELETE", item, None),
+                ]:
+                    response = await client.request(
+                        method, path, json=body, headers=bearer
+                    )
+                    assert response.status_code == 401
+                await login("member")
+                assert (await client.get("/api-keys")).status_code == 403
+                await login("peer")
+                assert (await client.get("/api-keys")).json()["items"] == []
+                assert (await client.delete(item)).is_success
+                await login("owner")
+                assert (await client.get("/api-keys")).json()["total"] == 1
+                assert (await client.delete(item)).is_success
+                client.cookies.clear()
+                assert (
+                    await client.get("/users/me", headers=bearer)
+                ).status_code == 401
+        finally:
+            await db.dispose()
+
+    asyncio.run(run())

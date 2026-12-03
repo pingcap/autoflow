@@ -92,13 +92,12 @@ class SiteSettingProxy:
         return self.get_setting(name)
 
     def get_setting(self, name: str) -> SettingType:
-        if hasattr(default_settings, name):
-            default_setting = getattr(default_settings, name)
-            self.update_db_cache()
-            db_value = self.__db_cache.get(name)
-            return db_value if db_value is not None else default_setting.default
-        else:
+        default_setting = default_settings.find_setting(name)
+        if default_setting is None:
             raise AttributeError(f"Setting {name} does not exist.")
+        self.update_db_cache()
+        db_value = self.__db_cache.get(name)
+        return db_value if db_value is not None else default_setting.default
 
     def get_all_settings(
         self, force_check_db_cache: bool = False
@@ -127,13 +126,13 @@ class SiteSettingProxy:
         return {k: s.value for k, s in settings.items() if s.client}
 
     def setting_exists(self, name: str) -> bool:
-        return hasattr(default_settings, name)
+        return default_settings.find_setting(name) is not None
 
     def update_setting(self, session: Session, name: str, value: SettingType):
-        if not self.setting_exists(name):
+        _default_setting = default_settings.find_setting(name)
+        if _default_setting is None:
             raise AttributeError(f"Setting {name} does not exist.")
 
-        _default_setting: SettingValue = getattr(default_settings, name)
         if not isinstance(value, type_mapping[_default_setting.data_type]):
             raise ValueError(f"{name} must be of type `{_default_setting.data_type}`.")
 

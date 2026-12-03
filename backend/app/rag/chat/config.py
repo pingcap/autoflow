@@ -3,7 +3,6 @@ from app.security.external_engine import validate_external_endpoint
 from pydantic import field_validator
 
 from fastapi import HTTPException
-import logging
 import dspy
 
 from typing import Optional, List
@@ -38,9 +37,6 @@ from app.rag.default_prompt import (
     DEFAULT_GENERATE_GOAL_PROMPT,
     DEFAULT_CLARIFYING_QUESTION_PROMPT,
 )
-
-
-logger = logging.getLogger(__name__)
 
 
 class LLMOption(BaseModel):
@@ -130,8 +126,6 @@ class ChatEngineConfig(BaseModel):
             db_chat_engine = chat_engine_repo.get_engine_by_name(
                 session, engine_name, need_public=need_public
             )
-        if not db_chat_engine:
-            raise HTTPException(status_code=404, detail="Chat engine not found")
 
         return cls.from_engine(db_chat_engine, need_public=need_public)
 

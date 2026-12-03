@@ -30,7 +30,7 @@ def account(staff=False):
     )
 
 
-@pytest.mark.parametrize("name", ["default", "fixture"])
+@pytest.mark.parametrize("name", ["", "default", "fixture"])
 def test_public_resolution_checks_named_and_default_engines(monkeypatch, name):
     selected = engine()
     monkeypatch.setattr(
@@ -65,6 +65,26 @@ def test_unknown_engine_names_stay_out_of_diagnostics(monkeypatch, caplog):
         assert exc.value.status_code == 404
         assert name not in caplog.text
     fallback.assert_not_called()
+
+
+def test_named_and_default_lookups_apply_visibility_in_the_database():
+    from sqlmodel import Session, create_engine
+    from app.models.chat_engine import ChatEngine
+
+    database = create_engine("sqlite://")
+    ChatEngine.__table__.create(database)
+    with Session(database) as session:
+        public = ChatEngine(name="published", is_public=True, engine_options={})
+        private = ChatEngine(name="internal", is_default=True, engine_options={})
+        session.add_all([public, private])
+        session.commit()
+        repo = config.chat_engine_repo
+        assert repo.get_engine_by_name(session, "published", need_public=True) is public
+        for name in ("internal", "absent"):
+            assert repo.get_engine_by_name(session, name, need_public=True) is None
+        assert repo.get_default_engine(session, need_public=True) is None
+        assert repo.get_default_engine(session) is private
+        assert repo.get_engine_by_name(session, "internal") is private
 
 
 @pytest.mark.parametrize("new", [True, False])

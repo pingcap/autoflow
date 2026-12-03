@@ -13,6 +13,7 @@ from sqlalchemy.dialects.mysql import LONGTEXT
 
 from autoflow.data_types import DataType
 from autoflow.models.embedding_models import EmbeddingModel
+from autoflow.storage.namespace import namespace_suffix
 from autoflow.orms.base import UUIDBaseModel
 from autoflow.storage.doc_store.types import (
     Document,
@@ -37,7 +38,7 @@ def dynamic_create_models(
         raise ValueError("Either `embedding_model` or `vector_dims` must be specified")
 
     # Determine the table names.
-    suffix = f"_{namespace}" if namespace else ""
+    suffix = namespace_suffix(namespace, "documents")
     document_table_name = f"documents{suffix}"
     document_model_name = f"DBDocument{suffix}"
     chunk_table_name = f"chunks{suffix}"

@@ -1,5 +1,4 @@
 import logging
-import traceback
 
 from llama_index.core.base.llms.types import ChatMessage
 
@@ -21,6 +20,7 @@ from app.models import (
     EvaluationStatus,
     EvaluationTaskItem,
 )
+from app.models.evaluation_task import EVALUATION_FAILURE
 from dotenv import load_dotenv
 
 from app.rag.chat.chat_flow import ChatFlow
@@ -89,9 +89,6 @@ def add_evaluation_task_item(evaluation_task_item_id: int):
             if response is None or response == "":
                 raise Exception("Autoflow response is empty")
 
-            logger.info(
-                f"Got response from autoflow for evaluation item #{evaluation_task_item_id}, {response}"
-            )
             evaluation_task_item.response = response
             logger.info(f"Successfully get response item #{evaluation_task_item_id}")
 
@@ -101,14 +98,17 @@ def add_evaluation_task_item(evaluation_task_item_id: int):
 
         evaluate_task(evaluation_task_item)
 
-    except Exception as e:
-        logger.error(f"Failed to evaluate item #{evaluation_task_item_id}, error: {e}")
-        evaluation_task_item.error_msg = traceback.format_exc()
-        evaluation_task_item.status = EvaluationStatus.ERROR
+    except Exception:
+        record_evaluation_failure(evaluation_task_item)
 
-        with Session(engine, expire_on_commit=False) as session:
-            session.merge(evaluation_task_item)
-            session.commit()
+
+def record_evaluation_failure(item: EvaluationTaskItem) -> None:
+    logger.error("Evaluation failed for item #%s", item.id)
+    item.error_msg = EVALUATION_FAILURE
+    item.status = EvaluationStatus.ERROR
+    with Session(engine, expire_on_commit=False) as session:
+        session.merge(item)
+        session.commit()
 
 
 def evaluate_task(evaluation_task_item: EvaluationTaskItem):
@@ -120,10 +120,8 @@ def evaluate_task(evaluation_task_item: EvaluationTaskItem):
             "response": evaluation_task_item.response,
         }
     ]
-    logger.debug(f"Response data {evaluation_task_item.response}")
 
     ragas_dataset = EvaluationDataset.from_list(ragas_list)
-    logger.debug(f"Dataset {ragas_dataset.to_pandas().head()}")
 
     evaluator_llm = LlamaIndexLLMWrapper(
         OpenAI(
@@ -153,17 +151,13 @@ def evaluate_task(evaluation_task_item: EvaluationTaskItem):
             show_progress=False,
         )
 
-        logger.debug("eval_result to_pandas")
         result_list = eval_result.to_pandas().to_dict(orient="records")
-        logger.debug(f"result list {result_list}")
         if len(result_list) != 1:
             raise Exception(
                 f"Item {evaluation_task_item.id} cannot get evaluation from ragas"
             )
 
-        logger.debug(f"result {result_list[0]}")
-        # ragas appends the mode to the result column of mode-based metrics,
-        # e.g. "factual_correctness(mode=f1)".
+        # Ragas includes the mode in the result column for this metric.
         evaluation_task_item.factual_correctness = result_list[0][
             f"{factual_correctness.name}(mode={factual_correctness.mode})"
         ]
@@ -172,18 +166,13 @@ def evaluate_task(evaluation_task_item: EvaluationTaskItem):
         ]
         evaluation_task_item.status = EvaluationStatus.DONE
 
-        logger.info(f"Result evaluation item #{evaluation_task_item}")
+        evaluation_task_item.error_msg = None
+        logger.info("Completed evaluation item #%s", evaluation_task_item.id)
         with Session(engine, expire_on_commit=False) as session:
             session.merge(evaluation_task_item)
             session.commit()
-    except Exception as e:
-        logger.error(f"Failed to evaluate item #{evaluation_task_item.id}, error: {e}")
-        evaluation_task_item.error_msg = traceback.format_exc()
-        evaluation_task_item.status = EvaluationStatus.ERROR
-
-        with Session(engine, expire_on_commit=False) as session:
-            session.merge(evaluation_task_item)
-            session.commit()
+    except Exception:
+        record_evaluation_failure(evaluation_task_item)
 
 
 @retry(stop=stop_after_attempt(2), wait=wait_fixed(5))

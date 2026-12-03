@@ -1,9 +1,15 @@
 import os
 import time
-from typing import List
-from fastapi import APIRouter, UploadFile, HTTPException, status
+from contextlib import ExitStack
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from python_multipart.exceptions import MultipartParseError
+from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
 
 from app.api.deps import SessionDep, CurrentSuperuserDep
+from app.core.config import settings
 from app.file_storage import default_file_storage
 from app.utils.uuid6 import uuid7
 from app.models import Upload
@@ -11,7 +17,6 @@ from app.types import MimeTypes
 from app.site_settings import SiteSetting
 
 router = APIRouter()
-
 
 SUPPORTED_FILE_TYPES = {
     ".txt": MimeTypes.PLAIN_TXT,
@@ -24,45 +29,134 @@ SUPPORTED_FILE_TYPES = {
 }
 
 
-@router.post("/admin/uploads")
+class UploadTooLarge(MultiPartException):
+    pass
+
+
+class UploadParser(MultiPartParser):
+    complete = False
+
+    def on_end(self):
+        self.complete = True
+
+
+async def upload_parts(request: Request):
+    limit = settings.UPLOAD_MAX_REQUEST_BYTES
+    if (
+        request.headers.get("content-type", "").partition(";")[0].strip().lower()
+        != "multipart/form-data"
+    ):
+        raise HTTPException(422, "Expected multipart file uploads")
+    length = request.headers.get("content-length")
+    if length is not None:
+        if not length.isascii() or not length.isdecimal() or len(length) > 20:
+            raise HTTPException(400, "Invalid Content-Length")
+        if int(length) > limit:
+            raise HTTPException(413, "Upload request exceeds the size limit")
+
+    async def bounded_stream():
+        total = 0
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > limit:
+                raise UploadTooLarge("Upload request exceeds the size limit")
+            yield chunk
+
+    parser = UploadParser(
+        request.headers,
+        bounded_stream(),
+        max_files=settings.UPLOAD_MAX_FILES,
+        max_fields=0,
+    )
+    form = None
+    try:
+        try:
+            form = await parser.parse()
+        except UploadTooLarge as exc:
+            raise HTTPException(413, exc.message) from exc
+        except (MultiPartException, MultipartParseError) as exc:
+            raise HTTPException(
+                400, "Invalid multipart upload or too many parts"
+            ) from exc
+        if not parser.complete:
+            raise HTTPException(400, "Incomplete multipart upload")
+        files = form.getlist("files")
+        if not files or any(
+            name != "files" or not isinstance(value, UploadFile)
+            for name, value in form.multi_items()
+        ):
+            raise HTTPException(422, "Expected file parts named files")
+        yield files
+    finally:
+        if form is not None:
+            await form.close()
+        # Older Starlette versions only clean up on MultiPartException. A
+        # disconnect or incomplete final part can leave a spool outside FormData.
+        for spool in parser._files_to_close_on_error:
+            if not spool.closed:
+                spool.close()
+
+
+@router.post(
+    "/admin/uploads",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["files"],
+                        "properties": {
+                            "files": {
+                                "type": "array",
+                                "items": {"type": "string", "format": "binary"},
+                            }
+                        },
+                    }
+                }
+            },
+        }
+    },
+)
 def upload_files(
-    session: SessionDep, user: CurrentSuperuserDep, files: List[UploadFile]
-) -> List[Upload]:
+    session: SessionDep,
+    user: CurrentSuperuserDep,
+    files: Annotated[list[UploadFile], Depends(upload_parts)],
+) -> list[Upload]:
     uploads = []
+    max_size = SiteSetting.max_upload_file_size
     for file in files:
         if not file.filename:
+            raise HTTPException(400, "File name cannot be empty")
+        if file.size is None or file.size > max_size:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="File name cannot be empty",
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                "File exceeds the configured upload size limit",
             )
-        sys_max_upload_file_size = SiteSetting.max_upload_file_size
-        if file.size > sys_max_upload_file_size:
-            upload_file_size_in_mb = file.size / 1024 / 1024
-            max_upload_file_size_in_mb = sys_max_upload_file_size / 1024 / 1024
+        ext = os.path.splitext(file.filename)[1].lower()
+        if ext not in SUPPORTED_FILE_TYPES:
             raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail="The upload file size ({:.2f} MiB) exceeds maximum allowed size ({:.2f} MiB)".format(
-                    upload_file_size_in_mb, max_upload_file_size_in_mb
-                ),
+                400,
+                f"File type {ext} not supported. Supported types: {SUPPORTED_FILE_TYPES.keys()}",
             )
-
-        file_ext = os.path.splitext(file.filename)[1].lower()
-        if file_ext not in SUPPORTED_FILE_TYPES:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"File type {file_ext} not supported. Supported types: {SUPPORTED_FILE_TYPES.keys()}",
-            )
-        file_path = f"uploads/{user.id.hex}/{int(time.time())}-{uuid7().hex}{file_ext}"
-        default_file_storage.save(file_path, file.file)
         uploads.append(
             Upload(
                 name=file.filename,
-                size=default_file_storage.size(file_path),
-                path=file_path,
-                mime_type=SUPPORTED_FILE_TYPES[file_ext],
+                size=file.size,
+                mime_type=SUPPORTED_FILE_TYPES[ext],
                 user_id=user.id,
+                path=f"uploads/{user.id.hex}/{int(time.time())}-{uuid7().hex}{ext}",
             )
         )
-    session.add_all(uploads)
-    session.commit()
+
+    with ExitStack() as cleanup:
+        for upload, file in zip(uploads, files):
+            default_file_storage.save(upload.path, file.file)
+            cleanup.callback(default_file_storage.delete, upload.path)
+        session.add_all(uploads)
+        session.commit()
+        cleanup.pop_all()
+    for upload in uploads:
+        session.refresh(upload)
     return uploads

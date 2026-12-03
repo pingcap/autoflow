@@ -23,6 +23,10 @@ cp .env.example .env
 Edit `.env` to set environment variables. For local HTTP development, set `ENVIRONMENT=local`. To serve Swagger UI, ReDoc, and the OpenAPI schema, set `ENABLE_API_DOCS=true` and restart the backend. Anyone who can reach the backend can read those pages while enabled.
 
 
+### Administrator file uploads
+
+The upload endpoint accepts up to 16 files and 50 MiB of multipart data per request, including the multipart headers and delimiters. Set `UPLOAD_MAX_FILES` and `UPLOAD_MAX_REQUEST_BYTES` on the backend to adjust these limits. The existing `max_upload_file_size` site setting still applies to each file. Send larger batches in separate requests.
+
 ### Sentry diagnostics
 
 When `SENTRY_DSN` is configured outside local development, error reports preserve exception types and code locations. Transactions preserve registered route templates and timing. Both server entry points omit request bodies, log messages, attachments, local variables and span descriptions from outgoing events. Trace sampling uses `SENTRY_TRACES_SAMPLE_RATE`. Runtime profiling is disabled because profiles use a separate transfer format. Previously collected data follows the Sentry project's access and retention settings.

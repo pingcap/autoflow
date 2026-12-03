@@ -84,6 +84,12 @@ You can manage documents in the **Documents** tab.
 
 ![Documents Page](https://github.com/user-attachments/assets/878d2809-97a6-4a87-8d3a-3481f8bb863b)
 
+#### View document chunks
+
+Open a document’s chunks from the Documents table. Use **Next** and **Previous** to browse up to 20 chunks at a time. Select **Show embedding** on a chunk to load its vector.
+
+API clients can request `GET /api/v1/admin/knowledge_bases/{kb_id}/documents/{doc_id}/chunks/page` for summaries. Pass the returned `next_cursor` as `after` to read the next page. A null cursor marks the last page. The original `/chunks` endpoint still returns an array including embeddings. It accepts `limit` from 1 to 20, defaults to 20, and supports `after` using the last returned chunk ID. To request one chunk, pass its `chunk_id`.
+
 #### Delete Documents
 
 Scroll horizontally to the end of the documents table, click the `...` button and click the `Delete` item on the dropdown menu.

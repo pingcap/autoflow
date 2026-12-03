@@ -105,19 +105,28 @@ class KGIndexError(BaseModel):
     error: PublicIndexResult = None
 
 
-class ChunkItem(BaseModel):
+class ChunkSummary(BaseModel):
     id: UUID
     document_id: int
     hash: str
     text: str
     meta: Optional[dict | list]
-    embedding: Optional[list[float]]
     relations: Optional[dict | list]
     source_uri: Optional[str]
     index_status: Optional[KgIndexStatus]
     index_result: PublicIndexResult
     created_at: Optional[datetime]
     updated_at: Optional[datetime]
+
+
+class ChunkItem(ChunkSummary):
+    embedding: Optional[list[float]]
+
+
+class DocumentChunkPage(BaseModel):
+    document_name: str
+    items: list[ChunkSummary]
+    next_cursor: UUID | None
 
 
 class RetrievalRequest(BaseModel):

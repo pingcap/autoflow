@@ -1,20 +1,14 @@
-import { getKnowledgeBaseDocumentChunks, type KnowledgeGraphDocumentChunk } from '@/api/knowledge-base';
+import { type KnowledgeGraphDocumentChunk } from '@/api/knowledge-base';
 import { DataTable } from '@/components/data-table';
 import type { ColumnDef } from '@tanstack/react-table';
 import { createColumnHelper } from '@tanstack/table-core';
-import useSWR from 'swr';
+import { DocumentChunkPages } from '@/components/knowledge-base/document-chunk-pages';
 
 export function DocumentChunksTable ({ knowledgeBaseId, documentId }: { knowledgeBaseId: number, documentId: number }) {
-  const { data = [], isLoading } = useSWR(`api.knowledge-bases.${knowledgeBaseId}.document.${documentId}.chunks`, () => getKnowledgeBaseDocumentChunks(knowledgeBaseId, documentId), {
-    revalidateOnFocus: false,
-  });
-
   return (
-    <DataTable
-      columns={columns}
-      data={data}
-      loading={isLoading}
-    />
+    <DocumentChunkPages key={`${knowledgeBaseId}/${documentId}`} kbId={knowledgeBaseId} documentId={documentId}>
+      {(page, loading) => <DataTable columns={columns} data={page?.items ?? []} loading={loading} />}
+    </DocumentChunkPages>
   );
 }
 

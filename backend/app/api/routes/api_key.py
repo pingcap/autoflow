@@ -1,19 +1,12 @@
-from typing import Annotated
-
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 from fastapi_pagination import Params, Page
 
-from app.api.deps import AsyncSessionDep
+from app.api.deps import AdminSessionDep, AsyncSessionDep
 from app.auth.api_keys import api_key_manager
-from app.auth.users import fastapi_users
-from app.models import PublicApiKey, User
+from app.models import PublicApiKey
 
 router = APIRouter()
-AdminSessionDep = Annotated[
-    User,
-    Depends(fastapi_users.current_user(active=True, verified=True, superuser=True)),
-]
 
 
 class CreateApiKeyRequest(BaseModel):

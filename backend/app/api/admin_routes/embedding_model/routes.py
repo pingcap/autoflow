@@ -10,7 +10,7 @@ from app.api.admin_routes.embedding_model.models import (
     EmbeddingModelTestResult,
     EmbeddingModelCreate,
 )
-from app.api.deps import CurrentSuperuserDep, SessionDep
+from app.api.deps import AdminSessionDep, CurrentSuperuserDep, SessionDep
 from app.repositories.embedding_model import embedding_model_repo
 from app.rag.embeddings.provider import (
     EmbeddingProviderOption,
@@ -82,12 +82,12 @@ def get_embedding_model_detail(
 @router.put("/admin/embedding-models/{model_id}")
 def update_embedding_model(
     db_session: SessionDep,
-    user: CurrentSuperuserDep,
+    user: AdminSessionDep,
     model_id: int,
     update: EmbeddingModelUpdate,
 ) -> EmbeddingModelDetail:
     embed_model = embedding_model_repo.must_get(db_session, model_id)
-    return embedding_model_repo.update(db_session, embed_model, update)
+    return embedding_model_repo.update(db_session, embed_model, update, user.id)
 
 
 @router.delete("/admin/embedding-models/{model_id}")

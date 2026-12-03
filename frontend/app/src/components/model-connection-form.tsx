@@ -1,0 +1,60 @@
+'use client';
+
+import type { ProviderOption } from '@/api/providers';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { getErrorMessage } from '@/lib/errors';
+import { modelConnectionUpdate, type ModelConnectionUpdate } from '@/lib/model-connection-update';
+import { useEffect, useId, useState } from 'react';
+
+export function ModelConnectionForm ({ config, provider, disabled = false, onSave }: {
+  config: unknown;
+  provider?: Pick<ProviderOption, 'credentials_type' | 'credentials_description' | 'config_description'>;
+  disabled?: boolean;
+  onSave: (value: ModelConnectionUpdate) => Promise<unknown>;
+}) {
+  const id = useId();
+  const original = JSON.stringify(config ?? {}, undefined, 2);
+  const [configText, setConfigText] = useState(original);
+  const [credential, setCredential] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { setConfigText(original); setCredential(''); setError(''); }, [original]);
+  const locked = disabled || saving || !provider;
+
+  return (
+    <form className="space-y-4" onSubmit={async event => {
+      event.preventDefault();
+      if (locked || !provider) return;
+      setError('');
+      setSaving(true);
+      try {
+        const replacingLegacyCredentials = configText === original && Array.isArray(config);
+        const update = modelConnectionUpdate(replacingLegacyCredentials ? undefined : configText, credential, provider.credentials_type);
+        await onSave({ ...update, expected_config: config ?? null });
+        setCredential('');
+      } catch (error) {
+        setError(getErrorMessage(error));
+      } finally {
+        setSaving(false);
+      }
+    }}>
+      <div className="space-y-2">
+        <label htmlFor={`${id}-config`} className="text-sm font-medium">Model configuration</label>
+        {provider?.config_description && <p className="text-sm text-muted-foreground">{provider.config_description}</p>}
+        <Textarea id={`${id}-config`} value={configText} onChange={event => setConfigText(event.target.value)} rows={8} disabled={locked} className="font-mono" />
+      </div>
+      <div className="space-y-2">
+        <label htmlFor={`${id}-credentials`} className="text-sm font-medium">New credentials</label>
+        <p className="text-sm text-muted-foreground">Re-enter credentials when changing connection settings. For tuning changes, leave this field blank to keep the current credentials.</p>
+        {provider?.credentials_description && <p className="text-sm text-muted-foreground">{provider.credentials_description}</p>}
+        {provider?.credentials_type === 'dict'
+          ? <Textarea id={`${id}-credentials`} value={credential} onChange={event => setCredential(event.target.value)} rows={4} disabled={locked} autoComplete="off" spellCheck={false} placeholder="Credentials JSON" />
+          : <Input id={`${id}-credentials`} type="password" value={credential} onChange={event => setCredential(event.target.value)} disabled={locked} autoComplete="new-password" />}
+      </div>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <Button type="submit" disabled={locked || (configText === original && !credential)}>{saving ? 'Saving' : 'Save model connection'}</Button>
+    </form>
+  );
+}

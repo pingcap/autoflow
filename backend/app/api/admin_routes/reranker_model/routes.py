@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from llama_index.core.schema import NodeWithScore, TextNode
 
 from app.api.admin_routes.llm.routes import LLMTestResult
-from app.api.deps import CurrentSuperuserDep, SessionDep
+from app.api.deps import AdminSessionDep, CurrentSuperuserDep, SessionDep
 from app.models import RerankerModel, AdminRerankerModel
 from app.models.reranker_model import RerankerModelUpdate
 from app.repositories.reranker_model import reranker_model_repo
@@ -108,12 +108,12 @@ def get_reranker_model(
 @router.put("/admin/reranker-models/{model_id}")
 def update_reranker_model(
     db_session: SessionDep,
-    user: CurrentSuperuserDep,
+    user: AdminSessionDep,
     model_id: int,
     model_update: RerankerModelUpdate,
 ) -> AdminRerankerModel:
     reranker_model = reranker_model_repo.must_get(db_session, model_id)
-    return reranker_model_repo.update(db_session, reranker_model, model_update)
+    return reranker_model_repo.update(db_session, reranker_model, model_update, user.id)
 
 
 @router.delete("/admin/reranker-models/{model_id}")

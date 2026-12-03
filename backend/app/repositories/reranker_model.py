@@ -1,3 +1,4 @@
+from uuid import UUID
 from typing import Optional
 
 from fastapi_pagination import Params, Page
@@ -11,6 +12,7 @@ from app.models import RerankerModel
 from app.models.chat_engine import ChatEngine
 from app.models.reranker_model import RerankerModelUpdate
 from app.repositories.base_repo import BaseRepo
+from app.repositories.provider_connection import update_provider_model
 
 
 class RerankerModelRepo(BaseRepo):
@@ -60,14 +62,9 @@ class RerankerModelRepo(BaseRepo):
         session: Session,
         reranker_model: RerankerModel,
         model_update: RerankerModelUpdate,
+        actor_id: UUID,
     ) -> RerankerModel:
-        for field, value in model_update.model_dump(exclude_unset=True).items():
-            setattr(reranker_model, field, value)
-            flag_modified(reranker_model, field)
-
-        session.commit()
-        session.refresh(reranker_model)
-        return reranker_model
+        return update_provider_model(session, reranker_model, model_update, actor_id)
 
     def delete(self, db_session: Session, reranker_model: RerankerModel):
         # TODO: Support to specify a new reranker model to replace the current reranker model.

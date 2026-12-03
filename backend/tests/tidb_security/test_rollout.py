@@ -1,5 +1,6 @@
 """Upgrade populated tables from the observed production schema, using fake data."""
 
+import base64
 import json
 import os
 import subprocess
@@ -13,8 +14,6 @@ from sqlmodel import Session
 from app.models.base import get_aes_key
 from app.security.langfuse_settings import read_runtime_configuration
 from app.utils.aes import AESCipher, MAGIC
-from migrate_langfuse_credentials import migrate_session
-from migrate_provider_credentials import migrate_connection
 from tests.security.test_credential_encryption import legacy_encrypt
 
 
@@ -27,8 +26,34 @@ def migrate(database, direction, revision):
     )
 
 
+def migrate_credentials(database, *args, data_key, expected_exit=0):
+    result = subprocess.run(
+        [
+            sys.executable,
+            "migrate_provider_credentials.py",
+            "--include-langfuse",
+            *args,
+        ],
+        env=dict(
+            os.environ,
+            TIDB_DATABASE=database.url.database,
+            DATA_ENCRYPTION_KEY=base64.b64encode(data_key).decode(),
+        ),
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == expected_exit, result.stdout
+    if expected_exit:
+        assert "migration did not complete" in result.stdout
+    else:
+        return json.loads(result.stdout)
+
+
 @pytest.mark.parametrize("database", ["04947f9684ab", "14daa70dce43"], indirect=True)
-def test_populated_production_revision_upgrade_and_safe_schema_rollback(database):
+def test_populated_production_revision_upgrade_and_safe_schema_rollback(
+    database, tmp_path
+):
     metadata = MetaData()
     tables = {
         name: Table(name, metadata, autoload_with=database)
@@ -46,7 +71,12 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(database
         )
     }
     owner, guest_chat, own_chat = (uuid4().hex for _ in range(3))
-    legacy_key = os.urandom(48)
+    legacy_key = os.urandom(32).hex().encode()
+    legacy_file = tmp_path / "legacy-signing-key"
+    legacy_file.touch(mode=0o600)
+    legacy_file.write_bytes(legacy_key)
+    legacy_args = ("--legacy-signing-key-file", str(legacy_file))
+    previous_key = os.urandom(32)
     current_key = get_aes_key()
     providers = ("llms", "embedding_models", "reranker_models")
     original = {}
@@ -130,7 +160,7 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(database
             )
         for name, value in [
             ("langfuse_host", "https://cloud.langfuse.com"),
-            ("langfuse_public_key", "pk-fixture"),
+            ("langfuse_public_key", ""),
             ("langfuse_secret_key", "legacy-fixture"),
         ]:
             connection.execute(
@@ -155,31 +185,56 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(database
             )
         )
 
-    # Follow the documented order: migrate provider ciphertext before schema
-    # changes, with all writers assumed stopped. Dry-run must leave bytes intact.
+    # Langfuse has a secret but no public key. Failure in this second store must
+    # roll back even the first provider row and leave the legacy settings intact.
+    migrate_credentials(
+        database, *legacy_args, "--apply", data_key=previous_key, expected_exit=1
+    )
+    site = tables["site_settings"]
     with database.begin() as connection:
-        assert migrate_connection(
-            connection, current_key, legacy_secret=legacy_key
-        ) == {
-            "checked": 3,
-            "needs_migration": 3,
-            "migrated": 0,
-        }
         for name in providers:
             assert (
                 connection.execute(text(f"SELECT credentials FROM {name}")).scalar_one()
                 == original[name]
             )
         assert (
-            migrate_connection(
-                connection, current_key, legacy_secret=legacy_key, apply=True
-            )["migrated"]
-            == 3
+            connection.execute(
+                site.select().where(site.c.name == "langfuse_secret_key")
+            )
+            .one()
+            .value
+            == "legacy-fixture"
         )
-    with Session(database) as session:
-        assert migrate_session(session, current_key)["needs_migration"] == 1
-        assert migrate_session(session, current_key, apply=True)["migrated"] == 1
-        session.commit()
+        assert (
+            connection.execute(
+                site.select().where(site.c.name == "langfuse_config_v1")
+            ).first()
+            is None
+        )
+        connection.execute(
+            site.update()
+            .where(site.c.name == "langfuse_public_key")
+            .values(value="pk-fixture")
+        )
+
+    def check_migration(args, key):
+        counts = migrate_credentials(database, *args, data_key=key)
+        assert counts == {
+            "mode": "dry-run",
+            "providers": {"checked": 3, "needs_migration": 3, "migrated": 0},
+            "langfuse": {"needs_migration": 1, "migrated": 0},
+        }
+        applied = migrate_credentials(database, *args, "--apply", data_key=key)
+        assert (
+            applied["providers"]["migrated"] == 3
+            and applied["langfuse"]["migrated"] == 1
+        )
+
+    check_migration(legacy_args, previous_key)
+    previous_file = tmp_path / "previous-data-key"
+    previous_file.touch(mode=0o600)
+    previous_file.write_bytes(base64.b64encode(previous_key))
+    check_migration(("--previous-data-key-file", str(previous_file)), current_key)
 
     migrate(database, "upgrade", "head")
     with database.connect() as connection:
@@ -233,9 +288,9 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(database
         )
         assert visibility == {guest_chat: 0, own_chat: 1}
     migrate(database, "upgrade", "head")
-    with database.begin() as connection:
-        assert migrate_connection(connection, current_key) == {
-            "checked": 3,
-            "needs_migration": 0,
-            "migrated": 0,
-        }
+    counts = migrate_credentials(database, "--apply", data_key=current_key)
+    assert counts == {
+        "mode": "apply",
+        "providers": {"checked": 3, "needs_migration": 0, "migrated": 0},
+        "langfuse": {"needs_migration": 0, "migrated": 0},
+    }

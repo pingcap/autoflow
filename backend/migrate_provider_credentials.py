@@ -12,6 +12,7 @@ from pathlib import Path
 import stat
 
 from sqlalchemy import text
+from sqlmodel import Session
 
 from app.utils.aes import AESCipher, MAGIC
 from app.utils.legacy_cipher import decrypt_legacy_credentials
@@ -109,6 +110,11 @@ def main():
         action="store_true",
         help="Commit all changes after validation; default is dry-run",
     )
+    parser.add_argument(
+        "--include-langfuse",
+        action="store_true",
+        help="Migrate Langfuse settings in the same transaction as provider credentials",
+    )
     legacy = parser.add_mutually_exclusive_group()
     legacy.add_argument("--legacy-signing-key-file", type=Path)
     legacy.add_argument(
@@ -152,14 +158,23 @@ def main():
         current = base64.b64decode(
             settings.DATA_ENCRYPTION_KEY.get_secret_value(), validate=True
         )
-        with engine.begin() as connection:
+        with Session(engine) as session, session.begin():
             counts = migrate_connection(
-                connection,
+                session.connection(),
                 current,
                 legacy_secret=legacy_secret,
                 previous_key=previous,
                 apply=args.apply,
             )
+            if args.include_langfuse:
+                from migrate_langfuse_credentials import migrate_session
+
+                counts = {
+                    "providers": counts,
+                    "langfuse": migrate_session(
+                        session, current, previous_key=previous, apply=args.apply
+                    ),
+                }
     except Exception as error:
         # Database/decoder errors may contain parameters or plaintext fragments.
         print(

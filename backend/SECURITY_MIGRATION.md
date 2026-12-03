@@ -26,24 +26,29 @@ contain at least 32 bytes; the encryption key is base64 encoding of exactly 32
 random bytes. Do not reuse the signing key for encryption or print either value
 in job logs. Fresh installations also need both keys.
 
-With the new keys configured and the new backend image/tool available, validate
-old credentials without writing, then explicitly apply the migration:
+Configure any trusted self-hosted Langfuse origins as described below before
+running the new backend tool. With writers stopped and the new keys configured,
+validate all stored credentials, then apply the migration:
 
 ```bash
-python migrate_provider_credentials.py --legacy-env-file /run/secrets/previous.env
-python migrate_provider_credentials.py --legacy-env-file /run/secrets/previous.env --apply
+python migrate_provider_credentials.py --include-langfuse --legacy-env-file /run/secrets/previous.env
+python migrate_provider_credentials.py --include-langfuse --legacy-env-file /run/secrets/previous.env --apply
 ```
 
 The private environment backup supplies the *old* signing key used by CFB. A file
 containing only that key can be supplied with `--legacy-signing-key-file` instead.
-The command reports counts only. All updates share one transaction; invalid JSON,
-wrong keys or concurrent changes abort it. Historical CFB integrity cannot be
-proven retrospectively. After a connection failure, run validation again to
-establish whether the transaction committed. The command is idempotent.
+The command reports separate counts for provider and Langfuse records. They
+share one transaction. A rejected Langfuse configuration rolls back earlier
+provider updates. Invalid ciphertext or a concurrent edit also aborts the
+migration. After a connection failure, repeat the dry-run to check whether any
+rows still need migration. The command is idempotent. Historical CFB integrity
+cannot be proven retrospectively.
 
-For later AES-GCM key rotation, configure the new encryption key and pass the old
-base64 encryption key in a private file using `--previous-data-key-file`, first
-without and then with `--apply`. Keep recovery backups until verification passes.
+For later AES-GCM key rotation, configure the new encryption key and run the
+same combined command with `--include-langfuse --previous-data-key-file PATH`.
+The private file holds the previous base64 encryption key. Run a dry-run, apply
+the change, then repeat the dry-run with just the new key. Both stores should
+report zero rows needing migration. Keep recovery backups until verification passes.
 Old application versions cannot read GCM ciphertext: coordinate any rollback with
 a compatible data restore, and never restore compromised signing credentials.
 
@@ -71,21 +76,9 @@ Base paths remain supported. Clients do not inherit proxy settings or keys from
 the environment, follow redirects or accept oversized responses. Authentication
 tests return generic failures rather than upstream error bodies.
 
-With the same independent `DATA_ENCRYPTION_KEY` used for provider credentials,
-run these commands while API/worker writers are stopped:
-
-```bash
-python migrate_langfuse_credentials.py
-python migrate_langfuse_credentials.py --apply
-```
-
-The default dry-run executes only reads and in-memory encryption checks. Apply
-encrypts the old `langfuse_secret_key` and clears its plaintext in the same
-transaction. It is idempotent, reports counts only and rolls back on failure.
-The runtime refuses an unmigrated non-empty legacy key. Later data-key rotations
-must run **both** credential migration tools with `--previous-data-key-file`,
-first as dry-run, then with `--apply`, before restarting workers. Back up the
-database and old key privately beforehand. To roll back application versions,
+The combined credential migration above encrypts the old `langfuse_secret_key`
+and clears its plaintext in the same transaction as the provider updates.
+The runtime requires migration of any non-empty legacy key. To roll back application versions,
 restore the matching private database/key backup while all writers are stopped;
 do not point older code at the new record or decrypt secrets into SQL/job logs.
 Remove restored legacy plaintext again before bringing the hardened version back.

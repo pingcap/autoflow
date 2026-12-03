@@ -106,7 +106,9 @@ def create_knowledge_base(
         import_documents_for_knowledge_base.delay(knowledge_base.id)
 
         if not user.is_superuser:
-            return KnowledgeBaseItem.model_validate(knowledge_base, from_attributes=True)
+            return KnowledgeBaseItem.model_validate(
+                knowledge_base, from_attributes=True
+            )
         return knowledge_base
     except FileUploadUnavailable as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

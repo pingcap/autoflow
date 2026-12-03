@@ -6,12 +6,16 @@ on:
       - main
     paths:
       - frontend/**
+      - .dockerignore
+      - .github/scripts/check_frontend_context.py
       - README.md
   pull_request:
     branches:
       - main
     paths:
       - frontend/**
+      - .dockerignore
+      - .github/scripts/check_frontend_context.py
       - README.md
 
 jobs:
@@ -24,6 +28,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Verify frontend Docker build context
+        working-directory: .
+        run: python3 .github/scripts/check_frontend_context.py
       - uses: pnpm/action-setup@v4
         with:
           run_install: false

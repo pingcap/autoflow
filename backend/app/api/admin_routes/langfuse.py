@@ -7,17 +7,10 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, SecretStr, ValidationError, WrapValidator
 
 from app.api.deps import CurrentSuperuserDep
-from app.core.config import settings
-from app.security.crawl_http import checked_url, origin
+from app.security.langfuse_settings import validate_host
 
 router = APIRouter()
 
-CLOUD_ORIGINS = {
-    "https://cloud.langfuse.com",
-    "https://us.cloud.langfuse.com",
-    "https://jp.cloud.langfuse.com",
-    "https://hipaa.cloud.langfuse.com",
-}
 MAX_RESULT_BYTES = 65536
 CHECK_SECONDS = 10
 CHECK_FAILED = (
@@ -37,13 +30,7 @@ class LangfuseTestResult(BaseModel):
 
 
 async def has_projects(config: LangfuseSetting) -> bool:
-    base = checked_url(config.host)
-    registered = CLOUD_ORIGINS | {
-        origin(checked_url(url)) for url in settings.LANGFUSE_ALLOWED_ORIGINS
-    }
-    if base.query or base.fragment or origin(base) not in registered:
-        return False
-    target = str(base).rstrip("/") + "/api/public/projects"
+    target = validate_host(config.host) + "/api/public/projects"
     auth = httpx.BasicAuth(config.public_key, config.secret_key.get_secret_value())
     async with httpx.AsyncClient(
         trust_env=False, follow_redirects=False, timeout=httpx.Timeout(5)

@@ -4,6 +4,14 @@ import logging
 from sqlmodel import Session, select
 
 from app.models import SiteSetting as DBSiteSetting
+from app.security.langfuse_settings import (
+    INVALID_HOST_NOTICE,
+    TRACING_SETTINGS,
+    LangfuseConfigurationError,
+    validate_host,
+)
+from app.security.crawl_http import checked_url, origin
+from app.staff_action import create_staff_action_log
 from app.core.db import engine
 from app.site_settings.default import default_settings
 from app.site_settings.types import SettingValue, SettingType
@@ -117,6 +125,17 @@ class SiteSettingProxy:
                     group=default_setting.group,
                     client=default_setting.client,
                 )
+        host = result["langfuse_host"]
+        if host.value:
+            try:
+                validate_host(host.value)
+            except LangfuseConfigurationError:
+                host.value = ""
+                host.description = INVALID_HOST_NOTICE
+                if force_check_db_cache:
+                    logger.warning(
+                        "Tracing is disabled because the stored Langfuse origin is unregistered"
+                    )
         return result
 
     def get_client_settings(self) -> dict:
@@ -128,7 +147,9 @@ class SiteSettingProxy:
     def setting_exists(self, name: str) -> bool:
         return default_settings.find_setting(name) is not None
 
-    def update_setting(self, session: Session, name: str, value: SettingType):
+    def update_setting(
+        self, session: Session, name: str, value: SettingType, *, actor_id=None
+    ):
         _default_setting = default_settings.find_setting(name)
         if _default_setting is None:
             raise AttributeError(f"Setting {name} does not exist.")
@@ -136,9 +157,14 @@ class SiteSettingProxy:
         if not isinstance(value, type_mapping[_default_setting.data_type]):
             raise ValueError(f"{name} must be of type `{_default_setting.data_type}`.")
 
-        db_setting_obj = session.exec(
-            select(DBSiteSetting).filter(DBSiteSetting.name == name)
-        ).first()
+        if name == "langfuse_host" and value:
+            value = validate_host(value)
+
+        query = select(DBSiteSetting).where(DBSiteSetting.name == name)
+        if name in TRACING_SETTINGS:
+            query = query.with_for_update()
+        db_setting_obj = session.exec(query).first()
+        old = db_setting_obj.value if db_setting_obj else _default_setting.default
         if db_setting_obj:
             db_setting_obj.value = value
         else:
@@ -146,6 +172,30 @@ class SiteSettingProxy:
                 name=name, value=value, data_type=_default_setting.data_type
             )
             session.add(db_setting_obj)
+        if name in TRACING_SETTINGS:
+            session.flush()
+            before, after = (
+                {},
+                {"actor_id": str(actor_id) if actor_id else None, "setting": name},
+            )
+            if name == "langfuse_host":
+                # Only registered origins may enter the operator audit trail.
+                for info, host in ((before, old), (after, value)):
+                    try:
+                        info["origin"] = origin(checked_url(validate_host(host)))
+                    except LangfuseConfigurationError:
+                        info["origin"] = None
+            else:
+                after["configured"] = bool(value)
+            create_staff_action_log(
+                session,
+                "update_tracing_setting",
+                "site_settings",
+                db_setting_obj.id,
+                before,
+                after,
+                commit=False,
+            )
         session.commit()
 
         self.update_db_cache(force_check=True)

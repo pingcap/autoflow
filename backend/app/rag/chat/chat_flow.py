@@ -5,7 +5,8 @@ from urllib.parse import urljoin
 from uuid import UUID
 
 import requests
-from langfuse.llama_index import LlamaIndexInstrumentor
+from app.security.langfuse_settings import read_runtime_configuration
+from app.utils.langfuse_instrumentor import BoundLangfuseInstrumentor
 from langfuse.llama_index._context import langfuse_instrumentor_context
 from llama_index.core import get_response_synthesizer
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
@@ -41,7 +42,7 @@ from app.rag.retrievers.knowledge_graph.schema import KnowledgeGraphRetrievalRes
 from app.rag.types import ChatEventType, ChatMessageSate
 from app.rag.utils import parse_goal_response_format
 from app.repositories import chat_repo
-from app.site_settings import SiteSetting, allow_post_verification
+from app.site_settings import allow_post_verification
 from app.utils.tracing import LangfuseContextManager
 
 logger = logging.getLogger(__name__)
@@ -113,14 +114,9 @@ class ChatFlow:
             chat_id = self.db_chat_obj.id
 
         # Init Langfuse for tracing.
-        enable_langfuse = (
-            SiteSetting.langfuse_secret_key and SiteSetting.langfuse_public_key
-        )
-        instrumentor = LlamaIndexInstrumentor(
-            host=SiteSetting.langfuse_host,
-            secret_key=SiteSetting.langfuse_secret_key,
-            public_key=SiteSetting.langfuse_public_key,
-            enabled=enable_langfuse,
+        configuration = read_runtime_configuration(db_session)
+        instrumentor = (
+            BoundLangfuseInstrumentor(configuration) if configuration.enabled else None
         )
         self._trace_manager = LangfuseContextManager(instrumentor)
 

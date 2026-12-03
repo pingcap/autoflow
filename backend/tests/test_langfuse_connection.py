@@ -7,6 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
 from app.api import deps
 from app.api.admin_routes import langfuse
 
@@ -61,7 +62,7 @@ def verify(client, host):
 
 def test_registered_project_check_and_empty_project_list(api, service, monkeypatch):
     server, host = service
-    monkeypatch.setattr(langfuse.settings, "LANGFUSE_ALLOWED_ORIGINS", [host])
+    monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [host])
     assert verify(api, host + "/observability/").json() == {
         "success": True,
         "error": "",
@@ -80,7 +81,7 @@ def test_unsuccessful_checks_return_only_the_fixed_message(
     api, service, monkeypatch, status
 ):
     server, host = service
-    monkeypatch.setattr(langfuse.settings, "LANGFUSE_ALLOWED_ORIGINS", [host])
+    monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [host])
     server.reply = (
         status,
         {"Location": "/moved"},
@@ -111,7 +112,7 @@ def test_registration_is_required_and_validation_hides_input(api, service):
 
 def test_response_size_and_total_deadline(api, service, monkeypatch):
     _, host = service
-    monkeypatch.setattr(langfuse.settings, "LANGFUSE_ALLOWED_ORIGINS", [host])
+    monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [host])
     monkeypatch.setattr(langfuse, "MAX_RESULT_BYTES", 10)
     assert verify(api, host).json() == {
         "success": False,

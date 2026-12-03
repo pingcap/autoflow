@@ -103,7 +103,7 @@ chat:
   langfuse_host:
     default: "https://us.cloud.langfuse.com"
     data_type: str
-    description: "The host of Langfuse."
+    description: "Use a supported Langfuse Cloud region or an origin registered in LANGFUSE_ALLOWED_ORIGINS."
     client: false
   enable_post_verifications:
     default: true

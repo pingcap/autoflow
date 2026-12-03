@@ -10,7 +10,7 @@ from pydantic import (
     model_validator,
 )
 from fastapi import Header, APIRouter, Depends, HTTPException, Request, Response, Query
-from fastapi.responses import StreamingResponse
+from app.utils.chat_streaming import ChatStreamingResponse
 from fastapi_pagination import Params, Page
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 
@@ -131,7 +131,7 @@ def chats(
         )
 
         if chat_request.stream:
-            return StreamingResponse(
+            return ChatStreamingResponse(
                 chat_flow.chat(),
                 media_type="text/event-stream",
                 headers={

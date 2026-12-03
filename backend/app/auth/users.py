@@ -145,11 +145,14 @@ async def current_user(
     return user
 
 
+verified_session_user = fastapi_users.current_user(
+    optional=True, active=True, verified=True
+)
+
+
 async def current_superuser(
     request: Request,
-    user: User = Depends(
-        fastapi_users.current_user(optional=True, active=True, verified=True)
-    ),
+    user: User = Depends(verified_session_user),
     session: AsyncSession = Depends(get_db_async_session),
 ) -> User:
     if user:

@@ -167,14 +167,13 @@ const knowledgeGraphDocumentChunkSchema = z.object({
   document_id: z.number(),
   hash: z.string(),
   text: z.string(),
-  meta: z.object({}).passthrough(),
-  embedding: z.number().array(),
+  meta: z.union([z.object({}).passthrough(), z.array(z.unknown())]).nullable(),
   relations: z.any().optional(),
-  source_uri: z.string(),
-  index_status: indexStatusSchema,
+  source_uri: z.string().nullable(),
+  index_status: indexStatusSchema.nullable(),
   index_result: z.string().nullable(),
-  created_at: zodJsonDate(),
-  updated_at: zodJsonDate(),
+  created_at: zodJsonDate().nullable(),
+  updated_at: zodJsonDate().nullable(),
 });
 
 const vectorIndexErrorSchema = z.object({
@@ -212,11 +211,21 @@ export async function getKnowledgeBaseById (id: number): Promise<KnowledgeBase> 
     .then(handleResponse(knowledgeBaseSchema));
 }
 
-export async function getKnowledgeBaseDocumentChunks (id: number, documentId: number) {
-  return await fetch(requestUrl(`/api/v1/admin/knowledge_bases/${id}/documents/${documentId}/chunks`), {
+export async function getKnowledgeBaseDocumentChunks (id: number, documentId: number, after: string | null = null) {
+  return await fetch(requestUrl(`/api/v1/admin/knowledge_bases/${id}/documents/${documentId}/chunks/page`, { after }), {
     headers: await authenticationHeaders(),
-  })
-    .then(handleResponse(knowledgeGraphDocumentChunkSchema.array()));
+  }).then(handleResponse(z.object({
+    document_name: z.string(),
+    items: knowledgeGraphDocumentChunkSchema.array(),
+    next_cursor: z.string().nullable(),
+  })));
+}
+
+export async function getDocumentChunkEmbedding (id: number, documentId: number, chunkId: string) {
+  const [chunk] = await fetch(requestUrl(`/api/v1/admin/knowledge_bases/${id}/documents/${documentId}/chunks`, { chunk_id: chunkId, limit: 1 }), {
+    headers: await authenticationHeaders(),
+  }).then(handleResponse(z.array(z.object({ embedding: z.array(z.number()).nullable() })).length(1)));
+  return chunk.embedding;
 }
 
 export async function getKnowledgeBaseDocument (id: number, documentId: number) {

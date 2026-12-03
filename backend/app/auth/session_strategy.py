@@ -2,6 +2,8 @@ import hashlib
 
 from datetime import datetime, timedelta, UTC
 
+from sqlalchemy import func
+
 from fastapi_users import exceptions
 from fastapi_users.authentication.strategy import DatabaseStrategy
 from app.security.audit import bind_actor, security_event
@@ -34,11 +36,17 @@ class VersionedDatabaseStrategy(DatabaseStrategy):
             if token:
                 security_event("session_rejected")
             return None
-        max_age = (
-            datetime.now(UTC) - timedelta(seconds=self.lifetime_seconds)
-            if self.lifetime_seconds
-            else None
-        )
+        max_age = None
+        if self.lifetime_seconds is not None:
+            # TiDB stores the database session's CURRENT_TIMESTAMP in a DATETIME.
+            # Project the cutoff into that same timezone, including for older rows.
+            dialect = self.database.session.get_bind().dialect.name
+            if dialect in {"mysql", "mariadb", "tidb"}:
+                max_age = func.from_unixtime(
+                    func.unix_timestamp() - self.lifetime_seconds
+                )
+            else:
+                max_age = datetime.now(UTC) - timedelta(seconds=self.lifetime_seconds)
         access_token = await self.database.get_by_token(
             session_token_digest(token), max_age
         )

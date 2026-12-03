@@ -19,8 +19,18 @@ from app.models import User, UserSession, ApiKey
 GRANT = ApiKeyGrant(scopes=["retrieve:chunks"], knowledge_base_ids=[1])
 
 
-async def scenario(fail_revoke=False, *, database_url=None):
+async def scenario(fail_revoke=False, *, database_url=None, db_timezone=None):
     engine = create_async_engine(database_url or "sqlite+aiosqlite://")
+    if db_timezone is not None:
+
+        @event.listens_for(engine.sync_engine, "connect")
+        def set_fixture_timezone(connection, _):
+            cursor = connection.cursor()
+            try:
+                cursor.execute("SET SESSION time_zone = %s", (db_timezone,))
+            finally:
+                cursor.close()
+
     if database_url is None:
         async with engine.begin() as conn:
             await conn.run_sync(
@@ -46,6 +56,19 @@ async def scenario(fail_revoke=False, *, database_url=None):
             SQLModelAccessTokenDatabaseAsync(session, UserSession), 3600
         )
         manager = SimpleNamespace(parse_id=lambda value: value, get=database.get)
+        if db_timezone is not None:
+            from sqlalchemy import text
+
+            expired = await strategy.write_token(user)
+            await session.execute(
+                text(
+                    "UPDATE user_sessions SET created_at = CURRENT_TIMESTAMP - INTERVAL 2 HOUR WHERE token_digest = :digest"
+                ),
+                {"digest": session_token_digest(expired)},
+            )
+            await session.commit()
+            assert await strategy.read_token(expired, manager) is None
+            await strategy.destroy_token(expired, user)
         old_token = await strategy.write_token(user)
         stored = (await session.exec(select(UserSession))).one()
         assert stored.token == session_token_digest(old_token)

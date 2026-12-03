@@ -37,7 +37,13 @@ def test_tidb_password_revocation_and_late_issuance_are_atomic(database, rollbac
     url = database.url.set(drivername="mysql+asyncmy").render_as_string(
         hide_password=False
     )
-    asyncio.run(scenario(fail_revoke=rollback, database_url=url))
+    asyncio.run(
+        scenario(
+            fail_revoke=rollback,
+            database_url=url,
+            db_timezone="+08:00" if rollback else "-08:00",
+        )
+    )
 
 
 def test_tidb_answer_cache_json_filters_preserve_each_principal_boundary(database):

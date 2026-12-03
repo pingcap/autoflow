@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from uuid import uuid4
 import json
 
 from fastapi import HTTPException
@@ -9,7 +10,7 @@ from sqlalchemy import event, text
 from sqlmodel import Session, select
 
 from app.core.config import settings
-from app.models import LLM, LLMUpdate
+from app.models import LLM, LLMUpdate, StaffActionLog
 from app.models.base import get_aes_key
 from app.models.site_setting import SiteSetting
 from app.rag.llms.provider import LLMProvider
@@ -108,6 +109,7 @@ def test_tidb_provider_update_refreshes_stale_credentials_under_row_lock(
             ),
         )
         model_id = row.id
+    actor_id = uuid4()
     with Session(database) as stale, Session(database) as current:
         old = stale.get(LLM, model_id)
         new = current.get(LLM, model_id)
@@ -118,10 +120,14 @@ def test_tidb_provider_update_refreshes_stale_credentials_under_row_lock(
                 config={"api_base": "https://gateway.example.test/v1"},
                 credentials="new-fixture",
             ),
+            actor_id,
         )
         with pytest.raises(HTTPException, match="fresh credentials"):
             llm_repo.update(
-                stale, old, LLMUpdate(config={"api_base": "https://api.openai.com/v1"})
+                stale,
+                old,
+                LLMUpdate(config={"api_base": "https://api.openai.com/v1"}),
+                actor_id,
             )
         stale.rollback()
         current.refresh(new)
@@ -130,6 +136,12 @@ def test_tidb_provider_update_refreshes_stale_credentials_under_row_lock(
             text("SELECT credentials FROM llms WHERE id=:id"), {"id": model_id}
         ).scalar_one()
         assert b"new-fixture" not in ciphertext
+        event = current.exec(
+            select(StaffActionLog).where(
+                StaffActionLog.action == "update_provider_connection"
+            )
+        ).one()
+        assert event.actor_id == str(actor_id) and event.target_id == model_id
 
 
 def test_tidb_legacy_migration_is_read_only_then_atomic_and_idempotent(database):

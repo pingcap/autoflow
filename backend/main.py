@@ -3,13 +3,13 @@ import logging
 from contextlib import asynccontextmanager
 
 import click
-import sentry_sdk
 import uvicorn
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from dotenv import load_dotenv
 
 from app.security.cors import add_credentialed_cors
+from app.security.telemetry import configure_sentry
 from app.security.generation_body import GenerationBodyLimitMiddleware
 from app.api.main import api_router
 from app.core.config import settings, Environment
@@ -31,15 +31,6 @@ load_dotenv()
 
 def custom_generate_unique_id(route: APIRoute) -> str:
     return f"{route.tags[0]}-{route.name}"
-
-
-if settings.SENTRY_DSN and settings.ENVIRONMENT != "local":
-    sentry_sdk.init(
-        dsn=str(settings.SENTRY_DSN),
-        enable_tracing=True,
-        traces_sample_rate=settings.SENTRY_TRACES_SAMPLE_RATE,
-        profiles_sample_rate=settings.SENTRY_PROFILES_SAMPLE_RATE,
-    )
 
 
 @asynccontextmanager
@@ -67,6 +58,7 @@ app.middleware("http")(identify_browser)
 
 
 app.include_router(api_router, prefix=settings.API_V1_STR)
+configure_sentry(app.routes)
 
 
 @click.group(context_settings={"max_content_width": 150})

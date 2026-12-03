@@ -1,5 +1,4 @@
 from app.logger import protect_server_logs
-import sentry_sdk
 
 from dotenv import load_dotenv
 from contextlib import asynccontextmanager
@@ -10,6 +9,7 @@ from app.core.config import settings
 from app.site_settings import SiteSetting
 from app.auth.browser_session import identify_browser
 from app.security.cors import add_credentialed_cors
+from app.security.telemetry import configure_sentry
 from app.security.generation_body import GenerationBodyLimitMiddleware
 
 
@@ -18,15 +18,6 @@ load_dotenv()
 
 def custom_generate_unique_id(route: APIRoute) -> str:
     return f"{route.tags[0]}-{route.name}"
-
-
-if settings.SENTRY_DSN and settings.ENVIRONMENT != "local":
-    sentry_sdk.init(
-        dsn=str(settings.SENTRY_DSN),
-        enable_tracing=True,
-        traces_sample_rate=settings.SENTRY_TRACES_SAMPLE_RATE,
-        profiles_sample_rate=settings.SENTRY_PROFILES_SAMPLE_RATE,
-    )
 
 
 @asynccontextmanager
@@ -54,3 +45,4 @@ app.middleware("http")(identify_browser)
 
 
 app.include_router(api_router, prefix=settings.API_V1_STR)
+configure_sentry(app.routes)

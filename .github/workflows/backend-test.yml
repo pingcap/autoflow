@@ -18,6 +18,9 @@ jobs:
     name: Backend Test
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # The tokenizer opens its packaged assets with a single-link requirement.
+      UV_LINK_MODE: copy
     services:
       redis:
         image: redis:6.0.16@sha256:e6362d235a4663c2db3b5a6e614ec3b13c9b67ed59d0286feeaa07400ac52153

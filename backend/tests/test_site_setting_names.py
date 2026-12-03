@@ -1,3 +1,6 @@
+from types import SimpleNamespace
+from uuid import uuid4
+
 import pytest
 from fastapi import HTTPException
 from sqlmodel import Session, create_engine
@@ -32,11 +35,12 @@ def test_registered_names_and_existing_update_behavior(monkeypatch):
     engine = create_engine("sqlite://")
     StoredSetting.__table__.create(engine)
     monkeypatch.setattr("app.site_settings.engine", engine)
+    actor = SimpleNamespace(id=uuid4())
     with Session(engine) as session:
-        update_site_setting(session, None, "title", SettingUpdate(value="Example"))
+        update_site_setting(session, actor, "title", SettingUpdate(value="Example"))
         assert proxy.get_setting("title") == "Example"
         with pytest.raises(HTTPException) as exc:
-            update_site_setting(session, None, "title", SettingUpdate(value=[]))
+            update_site_setting(session, actor, "title", SettingUpdate(value=[]))
         assert exc.value.status_code == 400
         assert proxy.get_setting("title") == "Example"
     engine.dispose()

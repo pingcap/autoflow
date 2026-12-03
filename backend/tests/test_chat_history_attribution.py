@@ -26,14 +26,8 @@ def test_new_and_continued_chat_attribute_messages_to_their_source(
     db = create_engine("sqlite://")
     tables = [User, LLM, RerankerModel, ChatEngine, Chat, ChatMessage]
     SQLModel.metadata.create_all(db, tables=[model.__table__ for model in tables])
-    monkeypatch.setattr(
-        chat_flow,
-        "SiteSetting",
-        SimpleNamespace(
-            langfuse_secret_key=None, langfuse_public_key=None, langfuse_host=None
-        ),
-    )
-    monkeypatch.setattr(chat_flow, "LlamaIndexInstrumentor", Mock())
+    monkeypatch.setattr(chat_flow, "read_runtime_configuration", Mock())
+    monkeypatch.setattr(chat_flow, "BoundLangfuseInstrumentor", Mock())
     monkeypatch.setattr(
         chat_flow, "LangfuseContextManager", lambda _: SimpleNamespace(trace_url=None)
     )

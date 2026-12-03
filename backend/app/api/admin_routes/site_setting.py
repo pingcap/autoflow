@@ -1,12 +1,31 @@
-from typing import Dict
+from typing import Annotated, Dict
 from pydantic import BaseModel
 from http import HTTPStatus
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.deps import CurrentSuperuserDep, SessionDep
 from app.site_settings import SiteSetting, SettingValue, SettingType
 
+from app.auth.users import verified_session_user
+from app.models import User
+from app.security.langfuse_settings import TRACING_SETTINGS
+
 router = APIRouter()
+
+
+def site_setting_editor(
+    setting_name: str,
+    user: CurrentSuperuserDep,
+    browser_user: Annotated[User | None, Depends(verified_session_user)],
+) -> User:
+    if setting_name in TRACING_SETTINGS and (
+        browser_user is None or browser_user.id != user.id
+    ):
+        raise HTTPException(
+            HTTPStatus.FORBIDDEN,
+            "A verified administrator session is required for tracing settings",
+        )
+    return user
 
 
 @router.get("/admin/site-settings", response_model=Dict[str, SettingValue])
@@ -50,7 +69,7 @@ class SettingUpdate(BaseModel):
 )
 def update_site_setting(
     session: SessionDep,
-    user: CurrentSuperuserDep,
+    user: Annotated[User, Depends(site_setting_editor)],
     setting_name: str,
     request: SettingUpdate,
 ):
@@ -60,6 +79,8 @@ def update_site_setting(
         )
 
     try:
-        SiteSetting.update_setting(session, setting_name, request.value)
+        SiteSetting.update_setting(
+            session, setting_name, request.value, actor_id=user.id
+        )
     except ValueError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))

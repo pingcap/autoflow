@@ -1,3 +1,4 @@
+from uuid import UUID
 from typing import Optional, Type
 
 from fastapi_pagination import Params, Page
@@ -19,6 +20,7 @@ from app.exceptions import (
 from app.models import EmbeddingModel
 from app.models.knowledge_base import KnowledgeBase
 from app.repositories.base_repo import BaseRepo
+from app.repositories.provider_connection import update_provider_model
 
 
 class EmbeddingModelRepo(BaseRepo):
@@ -80,14 +82,9 @@ class EmbeddingModelRepo(BaseRepo):
         session: Session,
         embed_model: EmbeddingModel,
         partial_update: EmbeddingModelUpdate,
+        actor_id: UUID,
     ) -> EmbeddingModel:
-        for field, value in partial_update.model_dump(exclude_unset=True).items():
-            setattr(embed_model, field, value)
-            flag_modified(embed_model, field)
-
-        session.commit()
-        session.refresh(embed_model)
-        return embed_model
+        return update_provider_model(session, embed_model, partial_update, actor_id)
 
     def delete(self, session: Session, model: EmbeddingModel):
         model_id = model.id

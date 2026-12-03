@@ -30,5 +30,6 @@ class AdminRerankerModel(BaseRerankerModel):
 class RerankerModelUpdate(BaseModel):
     name: Optional[str] = None
     config: Optional[dict | list] = None
+    expected_config: dict | list | None = None
     credentials: Optional[str | dict] = None
     top_n: Optional[int] = None

@@ -5,7 +5,7 @@ from fastapi_pagination import Page, Params
 from llama_index.core.base.llms.types import ChatMessage
 from pydantic import BaseModel
 
-from app.api.deps import CurrentSuperuserDep, SessionDep
+from app.api.deps import AdminSessionDep, CurrentSuperuserDep, SessionDep
 from app.logger import logger
 from app.models import AdminLLM, LLM, LLMUpdate
 from app.rag.llms.provider import LLMProviderOption, llm_provider_options
@@ -89,12 +89,12 @@ def get_llm(
 @router.put("/admin/llms/{llm_id}")
 def update_llm(
     db_session: SessionDep,
-    user: CurrentSuperuserDep,
+    user: AdminSessionDep,
     llm_id: int,
     llm_update: LLMUpdate,
 ) -> AdminLLM:
     llm = llm_repo.must_get(db_session, llm_id)
-    return llm_repo.update(db_session, llm, llm_update)
+    return llm_repo.update(db_session, llm, llm_update, user.id)
 
 
 @router.delete("/admin/llms/{llm_id}")

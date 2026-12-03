@@ -1,10 +1,10 @@
+from uuid import UUID
 from typing import Type, Optional
 
 from fastapi import Depends
 from fastapi_pagination import Params, Page
 from fastapi_pagination.ext.sqlmodel import paginate
 from sqlalchemy import update
-from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import select, Session
 
 from app.exceptions import DefaultLLMNotFound, LLMNotFound
@@ -12,6 +12,7 @@ from app.models import LLM, LLMUpdate
 from app.models.chat_engine import ChatEngine
 from app.models.knowledge_base import KnowledgeBase
 from app.repositories.base_repo import BaseRepo
+from app.repositories.provider_connection import update_provider_model
 
 
 class LLMRepo(BaseRepo):
@@ -52,14 +53,10 @@ class LLMRepo(BaseRepo):
 
         return llm
 
-    def update(self, session: Session, llm: LLM, llm_update: LLMUpdate) -> LLM:
-        for field, value in llm_update.model_dump(exclude_unset=True).items():
-            setattr(llm, field, value)
-            flag_modified(llm, field)
-
-        session.commit()
-        session.refresh(llm)
-        return llm
+    def update(
+        self, session: Session, llm: LLM, llm_update: LLMUpdate, actor_id: UUID
+    ) -> LLM:
+        return update_provider_model(session, llm, llm_update, actor_id)
 
     # Default model
 

@@ -22,6 +22,12 @@ import { Callout } from 'nextra/components'
 If you want to use the new LLM while answering user queries, you need switch to `Chat Engines` tab and set the new LLM as LLM.
 </Callout>
 
+## Update a model connection
+
+Sign in with a verified administrator account and open the existing model under **Models**. For an LLM, embedding model, or reranker, edit **Model configuration** and enter **New credentials** for the destination before choosing **Save model connection**. To rotate a credential, keep the current configuration and enter the replacement. Names and ordinary tuning parameters such as temperature can be changed separately.
+
+These three model update endpoints require an administrator session. API clients can include the previously read configuration as `expected_config`. A concurrent configuration change returns HTTP 409 so the operator can reload and check the current destination before retrying.
+
 ## Supported LLM providers
 
 Currently Autoflow supports the following LLM providers:

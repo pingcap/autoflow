@@ -1,9 +1,27 @@
 /** @jest-environment-options {"customExportConditions":["node","node-addons"]} */
 import { render } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { ConfigViewer } from './config-viewer';
+import { PythonViewer } from './py-viewer';
 import { SourcePreview } from './source-preview';
 import { ChartStyle } from './ui/chart';
 import { prepareTrendChart } from './charts/TrendsChart';
+
+test('renders diagnostics and JSON as text during server render and updates', () => {
+  const sample = '<em>fixture & note</em>';
+  const wrap = (value: string) => <><PythonViewer value={value} /><ConfigViewer value={{ note: value }} /></>;
+  const root = document.createElement('div');
+  root.innerHTML = renderToStaticMarkup(wrap(sample));
+  expect(root.querySelector('em')).toBeNull();
+  expect(root.querySelectorAll('pre')[0].textContent).toBe(sample);
+  expect(JSON.parse(root.querySelectorAll('pre')[1].textContent!)).toEqual({ note: sample });
+  const preview = render(wrap(sample));
+  preview.rerender(wrap('<strong>updated</strong>'));
+  expect(preview.container.querySelector('strong')).toBeNull();
+  expect(preview.container.querySelectorAll('pre')[0].textContent).toBe('<strong>updated</strong>');
+  preview.rerender(<ConfigViewer value={undefined} />);
+  expect(preview.container.textContent).toBe('');
+});
 
 test.each(['markdown', 'xml'] as const)('shows %s source as literal text on the server and after updates', language => {
   const first = '<em>Release & review</em>';

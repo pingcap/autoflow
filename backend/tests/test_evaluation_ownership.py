@@ -81,6 +81,23 @@ def accounts():
     engine.dispose()
 
 
+def test_item_page_serializes_historical_errors_without_their_contents(accounts):
+    from app.models.evaluation_task import EVALUATION_FAILURE
+
+    session, (owner, _) = accounts
+    item = session.get(EvaluationTaskItem, 1)
+    original = "historic diagnostic recorded for a synthetic test"
+    item.error_msg = original
+    item.status = EvaluationStatus.ERROR
+    session.commit()
+    page = tasks.list_evaluation_task_items(1, session, owner, ParamsWithKeyword())
+    assert page.model_dump(mode="json")["items"][0]["error_msg"] == EVALUATION_FAILURE
+    assert original not in page.model_dump_json()
+    assert session.get(EvaluationTaskItem, 1).error_msg == original
+    item.error_msg = None
+    assert item.model_dump(mode="json")["error_msg"] is None
+
+
 def test_lists_and_item_lookup_use_the_same_owner_scope(accounts):
     session, owners = accounts
     for n, owner in enumerate(owners, 1):

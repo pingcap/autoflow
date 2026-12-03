@@ -1,5 +1,18 @@
 name: tidb-ai-integration-test
 
+# Only the local HTTP test stack uses these settings.
+x-backend-environment: &backend-environment
+  ENVIRONMENT: local
+  SESSION_COOKIE_SECURE: "false"
+  DSP_CACHEBOOL: "false"
+  BACKEND_CORS_ORIGINS: http://localhost:4001
+  TIDB_HOST: host.docker.internal
+  TIDB_USER: root
+  TIDB_PASSWORD: ""
+  TIDB_DATABASE: test
+  TIDB_SSL: "false"
+  SECRET_KEY: ${E2E_BACKEND_SECRET_KEY:-}
+
 services:
   redis:
     image: redis:6.0.16
@@ -22,9 +35,7 @@ services:
       - "5001:80"
     env_file:
       - ../docker/celery-redis.env
-      - .env.backend
-    environment:
-      SECRET_KEY: ${E2E_BACKEND_SECRET_KEY:-}
+    environment: *backend-environment
     volumes:
       - ${E2E_DATA_STORAGE_DIR:-.data/storage}:/shared/data
     logging:
@@ -45,8 +56,7 @@ services:
       - "3000:3000"
     environment:
       BASE_URL: http://backend
-    env_file:
-      - .env.frontend
+      EXPERIMENTAL_MESSAGE_VERIFY_SERVICE: https://verify.tidb.ai
     logging:
       driver: json-file
       options:
@@ -54,8 +64,7 @@ services:
         max-file: "6"
 
   background:
-    environment:
-      SECRET_KEY: ${E2E_BACKEND_SECRET_KEY:-}
+    environment: *backend-environment
     image: tidbai/backend:${E2E_DOCKER_TAG_BACKEND}
     platform: ${E2E_DOCKER_PLATFORM}
     restart: always
@@ -63,7 +72,6 @@ services:
       - redis
     env_file:
       - ../docker/celery-redis.env
-      - .env.backend
     command: ["/bin/sh", "-c", "umask 077 && exec /usr/bin/supervisord -c /usr/etc/supervisord.conf"]
     volumes:
       - ../backend/supervisord.conf:/usr/etc/supervisord.conf:ro

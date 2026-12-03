@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.logger import RequestDiagnosticFormatter
+from app.logger import PASSWORD_LOGIN_EVENT, RequestDiagnosticFormatter
 from app.api.admin_routes.llm import routes as llms
 from app.api.admin_routes.embedding_model import routes as embeddings
 from app.api.admin_routes.reranker_model import routes as rerankers
@@ -14,6 +14,24 @@ def formatted(name, msg, args=(), exc_info=None):
     record = logging.LogRecord(name, logging.WARNING, __file__, 12, msg, args, exc_info)
     return RequestDiagnosticFormatter("%(levelname)s %(name)s %(message)s").format(
         record
+    )
+
+
+@pytest.mark.parametrize(
+    "sender, args",
+    [
+        ("app.example", (204, "a" * 64, "b" * 64)),
+        ("app.security.login_limits", (200, "person@example.org", "b" * 64)),
+        ("app.security.login_limits", (200, "a" * 64, "192.0.2.1")),
+        ("app.security.login_limits", (200, "a" * 64 + "\n", "b" * 64)),
+        ("app.security.login_limits", (True, "a" * 64, "b" * 64)),
+        ("app.security.login_limits", (600, "a" * 64, "b" * 64)),
+        ("app.security.login_limits", (200,)),
+    ],
+)
+def test_login_formatter_rejects_unreviewed_fields(sender, args):
+    assert formatted(sender, PASSWORD_LOGIN_EVENT, args).endswith(
+        "Application diagnostic"
     )
 
 

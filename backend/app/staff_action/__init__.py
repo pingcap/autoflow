@@ -26,3 +26,19 @@ def create_staff_action_log(
     if commit:
         session.commit()
     return staff_action_log
+
+
+def record_admin_change(
+    session, action, table, target_id, actor_id, fields, *, setting=None
+):
+    record = make_audit_record(action, table, target_id, fields)
+    if actor_id is not None:
+        record.actor_id = str(actor_id)
+        if record.actor_type == "system":
+            record.actor_type = "user"
+    record.after = {"actor_id": record.actor_id}
+    if setting is None:
+        record.after["fields"] = record.changed_fields
+    else:
+        record.after["setting"] = setting
+    session.add(record)

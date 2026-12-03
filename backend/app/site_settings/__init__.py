@@ -6,6 +6,7 @@ from sqlmodel import Session, select
 
 from app.models import SiteSetting as DBSiteSetting
 from app.core.db import engine
+from app.staff_action import record_admin_change
 from app.site_settings.default import default_settings
 from app.site_settings.types import SettingValue, SettingType
 
@@ -142,7 +143,9 @@ class SiteSettingProxy:
     def setting_exists(self, name: str) -> bool:
         return default_settings.find_setting(name) is not None
 
-    def update_setting(self, session: Session, name: str, value: SettingType):
+    def update_setting(
+        self, session: Session, name: str, value: SettingType, *, actor_id=None
+    ):
         from app.security.langfuse_settings import LEGACY_NAMES
 
         if name in LEGACY_NAMES:
@@ -169,6 +172,16 @@ class SiteSettingProxy:
                 name=name, value=value, data_type=_default_setting.data_type
             )
             session.add(db_setting_obj)
+        session.flush()
+        record_admin_change(
+            session,
+            "update_site_setting",
+            "site_settings",
+            db_setting_obj.id,
+            actor_id,
+            {"value"},
+            setting=name,
+        )
         session.commit()
 
         self.update_db_cache(force_check=True)

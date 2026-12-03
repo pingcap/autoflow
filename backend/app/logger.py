@@ -1,4 +1,5 @@
 import logging
+import re
 from copy import copy
 from logging.config import dictConfig
 from socket import gethostname
@@ -6,6 +7,9 @@ from socket import gethostname
 from app.core.config import settings
 
 logger = logging.getLogger("api_server")
+
+PASSWORD_LOGIN_EVENT = "password_login status=%s account_ref=%s source_ref=%s"
+_LOGIN_REF = re.compile(r"[0-9a-f]{64}")
 
 _TRANSPORT_LOGGERS = (
     "httpx",
@@ -93,6 +97,22 @@ def _application_message(record: logging.LogRecord) -> str:
                     if args[0] == f"{role}@{hostname}":
                         return f"{role}@<local> ready."
             return "Worker ready."
+        if (
+            record.name == "app.security.login_limits"
+            and template == PASSWORD_LOGIN_EVENT
+        ):
+            args = record.args
+            if type(args) is tuple and len(args) == 3:
+                status, account, source = args
+                if (
+                    type(status) is int
+                    and 100 <= status <= 599
+                    and type(account) is str
+                    and _LOGIN_REF.fullmatch(account)
+                    and type(source) is str
+                    and _LOGIN_REF.fullmatch(source)
+                ):
+                    return PASSWORD_LOGIN_EVENT % args
         if template in _FIXED_EVENTS:
             return template
         if template in _COUNT_EVENTS:

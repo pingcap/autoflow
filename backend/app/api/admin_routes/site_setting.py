@@ -97,6 +97,8 @@ def update_site_setting(
         )
 
     try:
-        SiteSetting.update_setting(session, setting_name, request.value)
+        SiteSetting.update_setting(
+            session, setting_name, request.value, actor_id=user.id
+        )
     except ValueError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))

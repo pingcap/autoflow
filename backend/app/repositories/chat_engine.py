@@ -1,4 +1,5 @@
 from typing import Optional
+from uuid import UUID
 from datetime import datetime, UTC
 
 from sqlalchemy import func
@@ -13,6 +14,7 @@ from pydantic import ValidationError
 from app.models.chat_engine import ChatEngine, ChatEngineUpdate, KnowledgeBaseOption
 from app.repositories.knowledge_base import knowledge_base_repo
 from app.repositories.base_repo import BaseRepo
+from app.staff_action import record_admin_change
 
 
 class ChatEngineRepo(BaseRepo):
@@ -90,7 +92,26 @@ class ChatEngineRepo(BaseRepo):
             ) from exc
         knowledge_base_repo.lock_active_ids(session, links.ids())
 
-    def create(self, session: Session, obj: ChatEngine):
+    def _commit_change(
+        self,
+        session: Session,
+        engine: ChatEngine,
+        actor_id: UUID | None,
+        action: str,
+        fields: set[str],
+    ) -> ChatEngine:
+        session.flush()
+        record_admin_change(
+            session, action, engine.__tablename__, engine.id, actor_id, fields
+        )
+        session.commit()
+        session.refresh(engine)
+        return engine
+
+    def create(
+        self, session: Session, obj: ChatEngine, *, actor_id: UUID | None = None
+    ):
+        supplied = obj.model_fields_set & ChatEngineUpdate.model_fields.keys()
         obj.engine_options = _validate_options(obj.engine_options)
         self.lock_linked_knowledge_bases(session, obj.engine_options)
         if obj.is_default:
@@ -100,15 +121,21 @@ class ChatEngineRepo(BaseRepo):
                 .values(is_default=False)
             )
         session.add(obj)
-        session.commit()
-        session.refresh(obj)
-        return obj
+        return self._commit_change(
+            session,
+            obj,
+            actor_id,
+            "create_chat_engine",
+            supplied,
+        )
 
     def update(
         self,
         session: Session,
         chat_engine: ChatEngine,
         chat_engine_update: ChatEngineUpdate,
+        *,
+        actor_id: UUID | None = None,
     ) -> ChatEngine:
         self.lock_linked_knowledge_bases(session, chat_engine_update.engine_options)
         set_default = chat_engine_update.is_default
@@ -126,15 +153,21 @@ class ChatEngineRepo(BaseRepo):
                 .where(ChatEngine.id != chat_engine.id)
                 .values(is_default=False)
             )
-        session.commit()
-        session.refresh(chat_engine)
-        return chat_engine
+        return self._commit_change(
+            session,
+            chat_engine,
+            actor_id,
+            "update_chat_engine",
+            chat_engine_update.model_fields_set & ChatEngineUpdate.model_fields.keys(),
+        )
 
-    def delete(self, session: Session, chat_engine: ChatEngine) -> ChatEngine:
+    def delete(
+        self, session: Session, chat_engine: ChatEngine, *, actor_id: UUID | None = None
+    ) -> ChatEngine:
         chat_engine.deleted_at = datetime.now(UTC)
-        session.commit()
-        session.refresh(chat_engine)
-        return chat_engine
+        return self._commit_change(
+            session, chat_engine, actor_id, "delete_chat_engine", {"deleted_at"}
+        )
 
 
 chat_engine_repo = ChatEngineRepo()

@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from redis import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
 
+from app.logger import RequestDiagnosticFormatter
 from app.api.main import api_router
 from app.auth.users import get_user_manager
 from app.core.config import settings
@@ -93,7 +94,8 @@ def redis_store(monkeypatch):
         store.close()
 
 
-def test_two_api_replicas_share_account_limit(redis_store, password_login):
+def test_two_api_replicas_share_account_limit(redis_store, password_login, caplog):
+    caplog.set_level(logging.INFO, logger=login_limits.__name__)
     manager = Mock(authenticate=AsyncMock(return_value=None))
     with api_client(manager) as first, api_client(manager) as second:
         for _ in range(10):
@@ -114,6 +116,18 @@ def test_two_api_replicas_share_account_limit(redis_store, password_login):
             ).status_code
             == 400
         )
+
+        events = [
+            r for r in caplog.records if getattr(r, "event", None) == "password_login"
+        ]
+        assert [r.status for r in events] == [400] * 10 + [429, 400]
+        formatter = RequestDiagnosticFormatter("%(message)s")
+        for record in events:
+            assert formatter.format(record) == (
+                f"password_login status={record.status} account_ref={record.account_ref} "
+                f"source_ref={record.source_ref}"
+            )
+        assert events[0].account_ref == events[10].account_ref != events[-1].account_ref
 
 
 def test_atomic_admission_and_expiry(redis_store, monkeypatch):
@@ -217,5 +231,16 @@ def test_existing_cookie_can_sign_out_during_an_admission_store_outage(
                 if getattr(record, "event", None) == "password_login"
             ]
             assert [record.status for record in events] == [204, 503]
+
+            formatter = RequestDiagnosticFormatter("%(message)s")
+            account = login_limits.login_ref(
+                "account", password_login["username"].strip().casefold()
+            )
+            for record in events:
+                assert formatter.format(record) == (
+                    f"password_login status={record.status} account_ref={account} "
+                    f"source_ref={record.source_ref}"
+                )
+            assert events[0].source_ref == events[1].source_ref
     finally:
         asyncio.run(engine.dispose())

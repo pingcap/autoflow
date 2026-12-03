@@ -1,0 +1,37 @@
+name: E2E database bootstrap
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'e2e/utils/tiup.sh'
+      - 'e2e/prepare-test.sh'
+      - 'e2e/start-test.sh'
+      - '.github/workflows/e2e-bootstrap.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'e2e/utils/tiup.sh'
+      - 'e2e/prepare-test.sh'
+      - 'e2e/start-test.sh'
+      - '.github/workflows/e2e-bootstrap.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify TiUP and resolve the pinned playground component
+        run: |
+          bash -n e2e/prepare-test.sh
+          bash -n e2e/start-test.sh
+          source e2e/utils/tiup.sh
+          install_e2e_tiup
+          "$tiup_binary" install "playground:$tiup_version"
+          "$tiup_binary" "playground:$tiup_version" --help >/dev/null

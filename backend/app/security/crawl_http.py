@@ -79,6 +79,8 @@ def public_address(value: str) -> bool:
     ):
         return False
     if isinstance(address, ipaddress.IPv6Address):
+        if address.is_site_local:
+            return False
         if address.ipv4_mapped:
             return public_address(str(address.ipv4_mapped))
         if any(address in network for network in SPECIAL_V6):

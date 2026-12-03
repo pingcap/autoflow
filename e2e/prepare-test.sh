@@ -2,13 +2,12 @@
 
 set -e
 
-TIDB_VERSION=v8.5.0
+source "$(dirname "$0")/utils/tiup.sh"
 
-# Download tiup
 function prepare_tidb () {
-  curl --proto '=https' --tlsv1.2 -sSf https://tiup-mirrors.pingcap.com/install.sh | sh
-  PATH=${PATH}:/home/runner/.tiup/bin
-  tiup install playground tidb:${TIDB_VERSION} pd:${TIDB_VERSION} tikv:${TIDB_VERSION} tiflash:${TIDB_VERSION}
+  install_e2e_tiup || return 1
+  "$tiup_binary" install "playground:$tiup_version" "tidb:$TIDB_VERSION" \
+    "pd:$TIDB_VERSION" "tikv:$TIDB_VERSION" "tiflash:$TIDB_VERSION"
 }
 
 # Pull docker images

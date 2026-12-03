@@ -20,9 +20,7 @@ F_UNDERLINED="\033[4m"
 C_AQUA="\033[38;5;14m"
 TAG="${F_BOLD}${F_UNDERLINED}${C_AQUA}[TiDB.AI Integration Test]${NO_FORMAT}"
 
-TIDB_VERSION=v8.5.0
-
-PATH=${PATH}:/home/runner/.tiup/bin
+source "$(dirname "$0")/utils/tiup.sh"
 
 echo -e "$TAG Creating temp dir"
 export E2E_DATA_STORAGE_DIR=$(mktemp -d "${TMPDIR:-/tmp/}"/tidbai-storage.XXXXXXXX | sed 's#//#/#g')
@@ -59,7 +57,7 @@ function clean_up {
   if [ -n "$TIDB_PID" ]; then
     kill "$TIDB_PID" 2>/dev/null || true
     wait "$TIDB_PID" || true
-    tiup clean "$CLUSTER_TAG" || ARG=1
+    "$tiup_binary" clean "$CLUSTER_TAG" || ARG=1
   fi
 
   rm -f .credentials bootstrap.stdout
@@ -77,12 +75,12 @@ tidb_config_dir=$(mktemp -d "${TMPDIR:-/tmp}/autoflow-tidb.XXXXXXXX")
 python3 configure-tidb.py "$tidb_config_dir"
 
 echo -e "$TAG Create tiup playground cluster..."
-tiup playground ${TIDB_VERSION} --tag ${CLUSTER_TAG} --without-monitor \
+"$tiup_binary" "playground:$tiup_version" "$TIDB_VERSION" --tag ${CLUSTER_TAG} --without-monitor \
   --db 1 --pd 1 --tiflash 1 --kv 1 \
   --db.config "$tidb_config_dir/tidb.toml" --db.host 0.0.0.0 --pd.host 127.0.0.1 &
 TIDB_PID=$!
 echo -e "$TAG Wait until TiDB ready..."
-while ! tiup playground display ${CLUSTER_TAG} >/dev/null 2>/dev/null
+while ! "$tiup_binary" "playground:$tiup_version" display ${CLUSTER_TAG} >/dev/null 2>/dev/null
 do
   kill -0 "$TIDB_PID" 2>/dev/null || { echo "TiUP exited during startup" >&2; exit 1; }
   sleep 1

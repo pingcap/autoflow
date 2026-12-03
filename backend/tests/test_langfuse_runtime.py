@@ -241,3 +241,81 @@ def test_cloud_collectors_require_pinned_public_addresses():
     with langfuse_http_client(DEFAULT_HOST) as client:
         delegate = client._transport.network.delegate
         assert isinstance(delegate, PinnedNetworkBackend) and not delegate.allow_private
+
+
+def test_trace_socket_wrapper_preserves_tls_certificate_and_hostname_checks(
+    tmp_path, monkeypatch
+):
+    from datetime import datetime, timedelta, timezone
+    import ssl
+    import httpx
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+    from app.security.langfuse_http import langfuse_http_client
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    now = datetime.now(timezone.utc)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(hours=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False
+        )
+        .sign(key, hashes.SHA256())
+    )
+    certfile, keyfile = tmp_path / "certificate.pem", tmp_path / "key.pem"
+    certfile.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    keyfile.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"valid TLS")
+
+        def log_message(self, *args):
+            pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certfile, keyfile)
+    httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+    thread = Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    host = f"https://localhost:{httpd.server_port}"
+    wrong = f"https://127.0.0.1:{httpd.server_port}"
+    monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [host, wrong])
+    try:
+        with langfuse_http_client(host) as client:
+            with pytest.raises(httpx.ConnectError):
+                client.get(host)  # An unknown certificate is not accepted.
+            assert not client._transport.network.streams
+        for url, valid in [(host, True), (wrong, False)]:
+            with langfuse_http_client(url) as client:
+                client._transport._pool._ssl_context = ssl.create_default_context(
+                    cafile=str(certfile)
+                )
+                if valid:
+                    assert client.get(url).text == "valid TLS"
+                else:
+                    with pytest.raises(httpx.ConnectError):
+                        client.get(url)
+                    assert not client._transport.network.streams
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=2)

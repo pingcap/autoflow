@@ -14,9 +14,10 @@ import sqlalchemy
 from sqlmodel import Session, asc, func, select, text, SQLModel
 from sqlalchemy.orm import aliased, defer, joinedload, noload
 from tidb_vector.sqlalchemy import VectorAdaptor
-from sqlalchemy import or_, desc
+from sqlalchemy import or_, desc, tuple_
 
 from app.core.db import engine
+from app.exceptions import GraphSnapshotChanged, GraphSnapshotTooLarge
 from app.models.relationship import relationship_chunk_key
 from app.models.index_result import index_failure
 from app.rag.indices.knowledge_graph.graph_store.helpers import (
@@ -47,6 +48,10 @@ from app.models import (
 )
 
 logger = logging.getLogger(__name__)
+
+SNAPSHOT_MAX_ROWS = 1000
+SNAPSHOT_MAX_TEXT_BYTES = 1024 * 1024
+GRAPH_STREAM_PAGE_ROWS = 128
 
 
 def cosine_distance(v1, v2):
@@ -1125,28 +1130,56 @@ class TiDBGraphStore(KnowledgeGraphStore):
             for doc in documents
         ]
 
+    def _snapshot_rows(self, model, fields, text_fields, rows_left, bytes_left):
+        # Read lengths on the database before materializing variable-size values.
+        size = sum(func.coalesce(func.octet_length(field), 0) for field in text_fields)
+        sizes = self._session.exec(
+            select(model.id, size).order_by(model.id).limit(rows_left + 1)
+        ).all()
+        total = sum(length for _, length in sizes)
+        if len(sizes) > rows_left or total > bytes_left:
+            raise GraphSnapshotTooLarge()
+        if not sizes:
+            return [], 0
+
+        # A read-committed deployment can see edits between these statements.
+        # Fetch only the IDs at their measured sizes so the byte budget still holds.
+        rows = self._session.exec(
+            select(model.id, *fields)
+            .where(tuple_(model.id, size).in_(sizes))
+            .order_by(model.id)
+        ).all()
+        if len(rows) != len(sizes):
+            raise GraphSnapshotChanged()
+        return rows, total
+
     def get_entire_knowledge_graph(self) -> RetrievedKnowledgeGraph:
-        """Retrieve all entities and relationships from the knowledge graph store.
-
-        Returns:
-            RetrievedKnowledgeGraph containing all entities and relationships
-        """
-        # Query all entities
-        entity_query = select(self._entity_model).order_by(self._entity_model.id)
-        db_entities = self._session.exec(entity_query).all()
-
-        # Query all relationships with their related entities
-        relationship_query = (
-            select(self._relationship_model)
-            .options(
-                joinedload(self._relationship_model.source_entity),
-                joinedload(self._relationship_model.target_entity),
-            )
-            .order_by(self._relationship_model.id)
+        """Return a complete small graph with its public fields in ID order."""
+        entity = self._entity_model
+        edges = self._relationship_model
+        db_entities, entity_bytes = self._snapshot_rows(
+            entity,
+            (entity.name, entity.description, entity.meta, entity.entity_type),
+            (entity.name, entity.description, entity.meta),
+            SNAPSHOT_MAX_ROWS,
+            SNAPSHOT_MAX_TEXT_BYTES,
         )
-        db_relationships = self._session.exec(relationship_query).all()
+        db_relationships, _ = self._snapshot_rows(
+            edges,
+            (
+                edges.source_entity_id,
+                edges.target_entity_id,
+                edges.description,
+                edges.meta,
+                edges.weight,
+                edges.last_modified_at,
+            ),
+            (edges.description, edges.meta),
+            SNAPSHOT_MAX_ROWS - len(db_entities),
+            SNAPSHOT_MAX_TEXT_BYTES - entity_bytes,
+        )
 
-        # Convert entities to RetrievedEntity objects
+        names = {entity.id: entity.name for entity in db_entities}
         entities = []
         for entity in db_entities:
             entities.append(
@@ -1160,9 +1193,10 @@ class TiDBGraphStore(KnowledgeGraphStore):
                 )
             )
 
-        # Convert relationships to RetrievedRelationship objects
         relationships = []
         for rel in db_relationships:
+            if rel.source_entity_id not in names or rel.target_entity_id not in names:
+                raise GraphSnapshotChanged()
             relationships.append(
                 RetrievedRelationship(
                     id=rel.id,
@@ -1170,7 +1204,7 @@ class TiDBGraphStore(KnowledgeGraphStore):
                     source_entity_id=rel.source_entity_id,
                     target_entity_id=rel.target_entity_id,
                     description=rel.description,
-                    rag_description=f"{rel.source_entity.name} -> {rel.description} -> {rel.target_entity.name}",
+                    rag_description=f"{names[rel.source_entity_id]} -> {rel.description} -> {names[rel.target_entity_id]}",
                     meta=rel.meta,
                     weight=rel.weight,
                     last_modified_at=rel.last_modified_at,
@@ -1182,7 +1216,7 @@ class TiDBGraphStore(KnowledgeGraphStore):
             relationships=relationships,
         )
 
-    def stream_entire_knowledge_graph(self, chunk_size: int = 5000):
+    def stream_entire_knowledge_graph(self, chunk_size: int = GRAPH_STREAM_PAGE_ROWS):
         """Stream entire knowledge graph in chunks
 
         Args:
@@ -1197,6 +1231,7 @@ class TiDBGraphStore(KnowledgeGraphStore):
             .options(
                 defer(self._entity_model.description_vec),
                 defer(self._entity_model.meta_vec),
+                defer(self._entity_model.synopsis_info),
             )
             .order_by(self._entity_model.id)
         )

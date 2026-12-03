@@ -23,7 +23,7 @@ import { z } from 'zod';
 
 const schema = z.object({
   name: z.string().min(1),
-  is_public: z.boolean().optional(),
+  is_public: z.boolean().default(false),
   llm_id: z.number().optional(),
   fast_llm_id: z.number().optional(),
   reranker_id: z.number().optional(),
@@ -54,9 +54,6 @@ export function CreateChatEngineForm ({ defaultChatEngineOptions }: { defaultCha
 
   const form = useForm({
     onSubmit: onSubmitHelper(schema, async data => {
-      if (data.is_public == null) {
-        data.is_public = true;
-      }
       const ce = await createChatEngine(data);
       startTransition(() => {
         router.push(`/chat-engines/${ce.id}`);
@@ -89,7 +86,12 @@ export function CreateChatEngineForm ({ defaultChatEngineOptions }: { defaultCha
               <field.Basic required name="name" label="Name" defaultValue="" validators={{ onSubmit: nameSchema, onBlur: nameSchema }}>
                 <FormInput placeholder="Enter chat engine name" />
               </field.Basic>
-              <field.Contained name='is_public' label="Is Public" defaultValue={true}>
+              <field.Contained
+                name="is_public"
+                label="Is Public"
+                defaultValue={false}
+                description="Allow anyone to use this engine to query its linked knowledge bases."
+              >
                 <FormSwitch />
               </field.Contained>
               <SubSection title="Models">

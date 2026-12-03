@@ -18,6 +18,7 @@ export interface ChatEngine {
 
 export interface CreateChatEngineParams {
   name: string;
+  is_public?: boolean;
   engine_options: ChatEngineOptions;
   llm_id?: number | null;
   fast_llm_id?: number | null;

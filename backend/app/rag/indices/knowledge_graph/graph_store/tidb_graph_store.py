@@ -1106,9 +1106,7 @@ class TiDBGraphStore(KnowledgeGraphStore):
             ]
 
         document_ids = {
-            rel.document_id
-            for rel in relationships
-            if rel.document_id is not None
+            rel.document_id for rel in relationships if rel.document_id is not None
         }
 
         logger.info(f"Getting documents for relationships: {document_ids}")
@@ -1186,10 +1184,10 @@ class TiDBGraphStore(KnowledgeGraphStore):
 
     def stream_entire_knowledge_graph(self, chunk_size: int = 5000):
         """Stream entire knowledge graph in chunks
-        
+
         Args:
             chunk_size: Number of entities/relationships per chunk
-            
+
         Yields:
             Dict containing chunk type and data
         """
@@ -1203,16 +1201,16 @@ class TiDBGraphStore(KnowledgeGraphStore):
             .order_by(self._entity_model.id)
         )
         last_entity_id = 0
-        
+
         while True:
             chunk_query = entity_query.where(
                 self._entity_model.id > last_entity_id
             ).limit(chunk_size)
             db_entities = self._session.exec(chunk_query).all()
-            
+
             if not db_entities:
                 break
-                
+
             entities = []
             for entity in db_entities:
                 entities.append(
@@ -1225,10 +1223,10 @@ class TiDBGraphStore(KnowledgeGraphStore):
                         entity_type=entity.entity_type,
                     )
                 )
-            
+
             last_entity_id = db_entities[-1].id
             yield {"type": "entities", "data": entities}
-        
+
         # Stream relationships
         relationship_query = (
             select(self._relationship_model)
@@ -1242,17 +1240,17 @@ class TiDBGraphStore(KnowledgeGraphStore):
         )
         logger.info(f"Relationship query: {relationship_query}")
         last_relationship_id = 0
-        
+
         while True:
             chunk_query = relationship_query.where(
                 self._relationship_model.id > last_relationship_id
             ).limit(chunk_size)
             logger.info(f"Executing relationship chunk query: {chunk_query}")
             db_relationships = self._session.exec(chunk_query).all()
-            
+
             if not db_relationships:
                 break
-                
+
             relationships = []
             for rel in db_relationships:
                 relationships.append(
@@ -1268,6 +1266,6 @@ class TiDBGraphStore(KnowledgeGraphStore):
                         last_modified_at=rel.last_modified_at,
                     )
                 )
-            
+
             last_relationship_id = db_relationships[-1].id
             yield {"type": "relationships", "data": relationships}

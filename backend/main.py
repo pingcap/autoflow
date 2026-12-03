@@ -17,7 +17,9 @@ from app.logger import configure_logging, protect_server_logs
 from app.site_settings import SiteSetting
 from app.auth.browser_session import identify_browser
 
-_LOG_LEVEL = logging.DEBUG if settings.ENVIRONMENT == Environment.LOCAL else logging.INFO
+_LOG_LEVEL = (
+    logging.DEBUG if settings.ENVIRONMENT == Environment.LOCAL else logging.INFO
+)
 configure_logging(_LOG_LEVEL)
 
 

@@ -8,7 +8,10 @@ import pytest
 from fastapi import Request, Response
 
 from app.api.routes import chat as chat_routes
-from app.models import Chat, ChatEngine, ChatMessage, ChatVisibility
+from sqlalchemy import text
+from sqlmodel import Session, create_engine
+
+from app.models import Chat, ChatEngine, ChatMessage, ChatVisibility, User
 from app.rag.chat import chat_flow
 from app.rag.chat.chat_service import get_final_chat_result
 from app.rag.chat.retrieve.retrieve_flow import SourceDocument
@@ -87,3 +90,93 @@ def test_citations_follow_saved_and_current_visibility(
         assert hidden_engine_chunk.assistant_message.sources == []
     assert msg.sources == [citation.model_dump()]
     assert msg.trace_url == "https://trace.example.test/1"
+
+
+@pytest.mark.parametrize(
+    "role,global_enabled,public_enabled,hidden,expected",
+    [
+        ("guest", True, True, None, False),
+        ("member", True, True, None, False),
+        ("inactive-admin", True, True, None, False),
+        ("unverified-admin", True, True, None, False),
+        ("admin", True, True, None, True),
+        ("admin", False, True, None, False),
+        ("admin", True, False, None, False),
+        ("admin", True, True, "saved", False),
+        ("admin", True, True, "current", False),
+        ("admin", None, None, None, False),
+    ],
+)
+def test_stored_verification_link_requires_admin_and_enabled_policy(
+    role, global_enabled, public_enabled, hidden, expected, monkeypatch
+):
+    user = (
+        None
+        if role == "guest"
+        else User(
+            id=uuid4(),
+            is_superuser=role != "member",
+            is_active=role != "inactive-admin",
+            is_verified=role != "unverified-admin",
+        )
+    )
+    chat = Chat(
+        id=uuid4(),
+        engine_options={"hide_sources": hidden == "saved"},
+        visibility=ChatVisibility.PUBLIC,
+    )
+    chat.engine = ChatEngine(
+        is_public=True, engine_options={"hide_sources": hidden == "current"}
+    )
+    link = "https://verifier.example.test/jobs/example"
+    msg = ChatMessage(
+        id=2,
+        role="assistant",
+        content="An answer",
+        chat_id=chat.id,
+        post_verification_result_url=link,
+    )
+    question = ChatMessage(id=1, role="user", content="A question", chat_id=chat.id)
+    monkeypatch.setattr(chat_routes.chat_repo, "must_get", lambda *_: chat)
+    monkeypatch.setattr(
+        chat_routes.chat_repo, "get_messages", lambda *_: [question, msg]
+    )
+    request = Request({"type": "http"})
+    request.state.browser_id = None
+
+    engine = create_engine("sqlite://")
+    try:
+        if global_enabled is not None:
+            with engine.begin() as conn:
+                conn.exec_driver_sql(
+                    "CREATE TABLE site_settings (name TEXT, value JSON)"
+                )
+                conn.execute(
+                    text("INSERT INTO site_settings VALUES (:name, :value)"),
+                    [
+                        {
+                            "name": "enable_post_verifications",
+                            "value": json.dumps(global_enabled),
+                        },
+                        {
+                            "name": "enable_post_verifications_for_widgets",
+                            "value": json.dumps(public_enabled),
+                        },
+                    ],
+                )
+        with Session(engine) as session:
+            history = chat_routes.get_chat(request, Response(), session, user, chat.id)
+            flow = object.__new__(chat_flow.ChatFlow)
+            flow.user, flow.db_session, flow.db_chat_obj = user, session, chat
+            flow.engine_config = SimpleNamespace(hide_sources=hidden == "current")
+            streamed = flow._message_event(question, msg).payload.dump()[0][
+                "assistant_message"
+            ]
+            for record in [history["messages"][1].model_dump(), streamed]:
+                assert record["content"] == "An answer"
+                assert record["post_verification_result_url"] == (
+                    link if expected else None
+                )
+            assert msg.post_verification_result_url == link
+    finally:
+        engine.dispose()

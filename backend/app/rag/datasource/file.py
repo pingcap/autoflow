@@ -28,16 +28,25 @@ class FileUploadUnavailable(ValueError):
 
 
 def require_owned_uploads(
-    session: Session, owner_id: UUID | None, files: list[FileConfig]
+    session: Session,
+    owner_id: UUID | None,
+    files: list[FileConfig],
+    *,
+    lock: bool = False,
 ) -> None:
     if owner_id is None:
         raise FileUploadUnavailable()
     ids = {entry.file_id for entry in files}
     if not ids:
         return
-    found = session.exec(
-        select(Upload.id).where(Upload.user_id == owner_id, Upload.id.in_(ids))
+    query = (
+        select(Upload.id)
+        .where(Upload.user_id == owner_id, Upload.id.in_(ids))
+        .order_by(Upload.id)
     )
+    if lock:
+        query = query.with_for_update()
+    found = session.exec(query)
     if set(found) != ids:
         raise FileUploadUnavailable()
 

@@ -98,7 +98,7 @@ def test_registration_validates_all_uploads_before_persisting(
     save = Mock(side_effect=add)
     monkeypatch.setattr(sources.knowledge_base_repo, "add_kb_datasource", save)
     create = Mock()
-    monkeypatch.setattr(knowledge_bases.data_source_repo, "create", create)
+    monkeypatch.setattr(knowledge_bases.knowledge_base_repo, "create", create)
     queue = Mock()
     monkeypatch.setattr(sources.import_documents_from_kb_datasource, "delay", queue)
 

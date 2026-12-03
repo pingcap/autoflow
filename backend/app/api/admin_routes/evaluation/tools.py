@@ -8,8 +8,10 @@ from app.models import EvaluationDataset, EvaluationDatasetItem
 T = TypeVar("T", bound=SQLModel)
 
 
-def must_get(session: Session, model: Type[T], item_id: int) -> T:
-    item = session.get(model, item_id)
+def must_get(
+    session: Session, model: Type[T], item_id: int, *, lock: bool = False
+) -> T:
+    item = session.get(model, item_id, with_for_update=lock)
     if not item:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -19,9 +21,9 @@ def must_get(session: Session, model: Type[T], item_id: int) -> T:
 
 
 def must_get_and_belong(
-    session: Session, model: Type[T], item_id: int, user_id: UUID
+    session: Session, model: Type[T], item_id: int, user_id: UUID, *, lock: bool = False
 ) -> T:
-    item = must_get(session, model, item_id)
+    item = must_get(session, model, item_id, lock=lock)
 
     if not hasattr(item, "user_id"):
         raise HTTPException(

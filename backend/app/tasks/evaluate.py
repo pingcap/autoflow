@@ -1,4 +1,5 @@
 import logging
+from uuid import uuid4
 
 from llama_index.core.base.llms.types import ChatMessage
 
@@ -9,9 +10,10 @@ from ragas import EvaluationDataset, evaluate
 from ragas.embeddings import LlamaIndexEmbeddingsWrapper
 from ragas.llms import LlamaIndexLLMWrapper
 from ragas.metrics import FactualCorrectness, SemanticSimilarity
-from sqlmodel import Session, select
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlmodel import Session, select, update
 from celery.utils.log import get_task_logger
-from tenacity import retry, stop_after_attempt, wait_fixed
+from tenacity import Retrying, stop_after_attempt, wait_fixed
 
 from app.core.config import settings, Environment
 from app.core.db import engine
@@ -52,7 +54,8 @@ def add_evaluation_task(evaluation_task_id: int):
 
         # get eval items
         eval_item_stmt = select(EvaluationTaskItem).where(
-            EvaluationTaskItem.evaluation_task_id == evaluation_task_id
+            EvaluationTaskItem.evaluation_task_id == evaluation_task_id,
+            EvaluationTaskItem.status == EvaluationStatus.NOT_START,
         )
         eval_item_list = session.exec(eval_item_stmt).all()
         logger.info(f"[add_evaluation_task] get {len(eval_item_list)} evaluation items")
@@ -64,55 +67,120 @@ def add_evaluation_task(evaluation_task_id: int):
             add_evaluation_task_item.delay(eval_item.id)
 
 
-@celery_app.task
-def add_evaluation_task_item(evaluation_task_item_id: int):
-    logger.info(
-        f"Enter add_evaluation_task_item with evaluation item #{evaluation_task_item_id}"
+def active_claim(item_id: int, task_id: str):
+    return (
+        EvaluationTaskItem.id == item_id,
+        EvaluationTaskItem.status == EvaluationStatus.EVALUATING,
+        EvaluationTaskItem.worker_task_id == task_id,
     )
 
-    with Session(engine, expire_on_commit=False) as session:
-        evaluation_task_item = session.get(EvaluationTaskItem, evaluation_task_item_id)
-        if evaluation_task_item is None:
-            logger.error(f"Evaluation item #{evaluation_task_item_id} is not found")
-            return
-        if evaluation_task_item.status != EvaluationStatus.NOT_START:
-            logger.error(
-                f"Evaluation item #{evaluation_task_item_id} is not in not start state"
-            )
-            return
-    try:
-        if evaluation_task_item.response is None or evaluation_task_item.response == "":
-            response, _ = generate_answer_by_autoflow(
-                [ChatMessage(role="assistant", content=evaluation_task_item.query)],
-                evaluation_task_item.chat_engine,
-            )
-            if response is None or response == "":
-                raise Exception("Autoflow response is empty")
 
-            evaluation_task_item.response = response
-            logger.info(f"Successfully get response item #{evaluation_task_item_id}")
-
-            with Session(engine, expire_on_commit=False) as session:
-                session.merge(evaluation_task_item)
-                session.commit()
-
-        evaluate_task(evaluation_task_item)
-
-    except Exception:
-        record_evaluation_failure(evaluation_task_item)
+def claim_is_active(item_id: int, task_id: str) -> bool:
+    with Session(engine) as session:
+        return (
+            session.exec(
+                select(EvaluationTaskItem.id).where(*active_claim(item_id, task_id))
+            ).first()
+            is not None
+        )
 
 
-def record_evaluation_failure(item: EvaluationTaskItem) -> None:
-    logger.error("Evaluation failed for item #%s", item.id)
-    item.error_msg = EVALUATION_FAILURE
-    item.status = EvaluationStatus.ERROR
-    with Session(engine, expire_on_commit=False) as session:
-        session.merge(item)
+def write_claimed_item(item_id: int, task_id: str, **values) -> bool:
+    with Session(engine) as session:
+        result = session.exec(
+            update(EvaluationTaskItem)
+            .where(*active_claim(item_id, task_id))
+            .values(**values)
+        )
         session.commit()
+        return result.rowcount == 1
+
+
+@celery_app.task(
+    bind=True, autoretry_for=(InterfaceError, OperationalError), retry_backoff=True
+)
+def add_evaluation_task_item(self, evaluation_task_item_id: int):
+    task_id = self.request.id or str(uuid4())
+    with Session(engine, expire_on_commit=False) as session:
+        result = session.exec(
+            update(EvaluationTaskItem)
+            .where(
+                EvaluationTaskItem.id == evaluation_task_item_id,
+                EvaluationTaskItem.status == EvaluationStatus.NOT_START,
+            )
+            .values(status=EvaluationStatus.EVALUATING, worker_task_id=task_id)
+        )
+        session.commit()
+        claimed = result.rowcount == 1
+        item = (
+            session.get(EvaluationTaskItem, evaluation_task_item_id)
+            if claimed
+            else None
+        )
+
+    if not claimed:
+        if self.request.retries or (self.request.delivery_info or {}).get(
+            "redelivered"
+        ):
+            # A lost delivery may already have spent provider quota. Surface the
+            # interruption only for its own live claim; do not repeat the call.
+            write_claimed_item(
+                evaluation_task_item_id,
+                task_id,
+                status=EvaluationStatus.ERROR,
+                error_msg=EVALUATION_FAILURE,
+                worker_task_id=None,
+            )
+        return
+    if item is None or item.status != EvaluationStatus.EVALUATING:
+        return
+
+    try:
+        if not item.response:
+            for attempt in Retrying(
+                stop=stop_after_attempt(2), wait=wait_fixed(5), reraise=True
+            ):
+                if not claim_is_active(item.id, task_id):
+                    return
+                with attempt:
+                    response, _ = generate_answer_by_autoflow(
+                        [ChatMessage(role="assistant", content=item.query)],
+                        item.chat_engine,
+                    )
+            if not response:
+                raise ValueError("Autoflow response is empty")
+            if not write_claimed_item(item.id, task_id, response=response):
+                return
+            item.response = response
+        if not claim_is_active(item.id, task_id):
+            return
+        factual, similarity = evaluate_task(item)
+    except (InterfaceError, OperationalError):
+        raise
+    except Exception:
+        if write_claimed_item(
+            item.id,
+            task_id,
+            status=EvaluationStatus.ERROR,
+            error_msg=EVALUATION_FAILURE,
+            worker_task_id=None,
+        ):
+            logger.error("Evaluation failed for item #%s", item.id)
+        return
+
+    if write_claimed_item(
+        item.id,
+        task_id,
+        status=EvaluationStatus.DONE,
+        error_msg=None,
+        factual_correctness=factual,
+        semantic_similarity=similarity,
+        worker_task_id=None,
+    ):
+        logger.info("Completed evaluation item #%s", item.id)
 
 
 def evaluate_task(evaluation_task_item: EvaluationTaskItem):
-    logger.info(f"Enter evaluate_task with evaluation item #{evaluation_task_item.id}")
     ragas_list = [
         {
             "user_input": evaluation_task_item.query,
@@ -135,38 +203,21 @@ def evaluate_task(evaluation_task_item: EvaluationTaskItem):
     factual_correctness = FactualCorrectness(llm=evaluator_llm)
     semantic_similarity = SemanticSimilarity(embeddings=evaluator_embeddings)
 
-    try:
-        eval_result = evaluate(
-            dataset=ragas_dataset,
-            metrics=[factual_correctness, semantic_similarity],
-            raise_exceptions=True,
-            show_progress=False,
-        )
-
-        result_list = eval_result.to_pandas().to_dict(orient="records")
-        if len(result_list) != 1:
-            raise Exception(
-                f"Item {evaluation_task_item.id} cannot get evaluation from ragas"
-            )
-
-        evaluation_task_item.factual_correctness = result_list[0][
-            f"{factual_correctness.name}(mode={factual_correctness.mode})"
-        ]
-        evaluation_task_item.semantic_similarity = result_list[0][
-            semantic_similarity.name
-        ]
-        evaluation_task_item.status = EvaluationStatus.DONE
-
-        evaluation_task_item.error_msg = None
-        logger.info("Completed evaluation item #%s", evaluation_task_item.id)
-        with Session(engine, expire_on_commit=False) as session:
-            session.merge(evaluation_task_item)
-            session.commit()
-    except Exception:
-        record_evaluation_failure(evaluation_task_item)
+    eval_result = evaluate(
+        dataset=ragas_dataset,
+        metrics=[factual_correctness, semantic_similarity],
+        raise_exceptions=True,
+        show_progress=False,
+    )
+    result_list = eval_result.to_pandas().to_dict(orient="records")
+    if len(result_list) != 1:
+        raise ValueError("Expected one evaluation result")
+    return (
+        result_list[0][f"{factual_correctness.name}(mode={factual_correctness.mode})"],
+        result_list[0][semantic_similarity.name],
+    )
 
 
-@retry(stop=stop_after_attempt(2), wait=wait_fixed(5))
 def generate_answer_by_autoflow(
     messages: list[ChatMessage], chat_engine: str
 ) -> (str, list):

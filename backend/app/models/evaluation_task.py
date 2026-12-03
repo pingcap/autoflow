@@ -51,6 +51,7 @@ class EvaluationTaskItem(UpdatableBaseModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     chat_engine: str = Field(max_length=255)
     status: EvaluationStatus = Field(sa_column=Column(String(32), nullable=False))
+    worker_task_id: str | None = Field(default=None, max_length=255, exclude=True)
     query: str = Field(sa_column=Column(Text))
     reference: str = Field(sa_column=Column(Text))
     response: str = Field(sa_column=Column(Text))

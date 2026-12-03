@@ -1,7 +1,9 @@
 import errno
 import os
 from pathlib import Path
+import shutil
 import stat
+import tempfile
 from contextlib import ExitStack
 from typing import IO
 
@@ -61,8 +63,11 @@ class LocalFileStorage(FileStorage):
     def save(self, name: str, content: IO) -> None:
         path = self.path(name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as f:
-            f.write(content.read())
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as directory:
+            staged = os.path.join(directory, "upload")
+            with open(staged, "wb") as destination:
+                shutil.copyfileobj(content, destination, length=64 * 1024)
+            os.replace(staged, path)
 
     def delete(self, name: str) -> None:
         os.remove(self.path(name))

@@ -65,3 +65,17 @@ and completed result contain the dataset and model answers. The failure index
 stores query fingerprints for resuming a run. Existing failure files with a
 query column are accepted and are converted the next time a failure is saved.
 Apply the dataset's access and retention policy to earlier files and backups.
+
+
+### Evaluation worker deployment
+
+Drain evaluation workers before upgrading the database to revision
+`81c0674ecf1a`, then restart them on the matching application version.
+The worker claims each queued item before calling a model and checks the claim
+before retrying, scoring, or publishing. Cancelling a task preserves finished
+items. A request already sent to a provider can finish after cancellation.
+
+If the broker redelivers a claimed job after losing its acknowledgement, the
+worker marks that interrupted item as failed. Starting a new evaluation is an
+explicit decision to make another provider call. Drain workers before rolling
+back the schema as well.

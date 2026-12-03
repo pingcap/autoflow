@@ -104,8 +104,13 @@ def cancel_evaluation_task(
 
     session.exec(
         update(EvaluationTaskItem)
-        .where(EvaluationTaskItem.evaluation_task_id == evaluation_task_id)
-        .values(status=EvaluationStatus.CANCEL)
+        .where(
+            EvaluationTaskItem.evaluation_task_id == evaluation_task_id,
+            EvaluationTaskItem.status.in_(
+                (EvaluationStatus.NOT_START, EvaluationStatus.EVALUATING)
+            ),
+        )
+        .values(status=EvaluationStatus.CANCEL, worker_task_id=None)
     )
     session.commit()
 

@@ -1,6 +1,12 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from stat import S_IMODE
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+from sqlmodel import Session, create_engine
+from app.models import User, EvaluationTask, EvaluationTaskItem, EvaluationStatus
 
 import pytest
 from pydantic import SecretStr
@@ -8,39 +14,64 @@ from pydantic import SecretStr
 from app.evaluation import evals
 
 
+@pytest.fixture
+def worker_db(tmp_path, monkeypatch):
+    from app.tasks import evaluate as worker
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'evaluations.db'}")
+    with engine.begin() as connection:
+        for table in (User, EvaluationTask, EvaluationTaskItem):
+            table.__table__.create(connection)
+    owner_id = uuid4()
+    with Session(engine) as session:
+        session.add(
+            User(id=owner_id, email="owner@example.test", hashed_password="fixture")
+        )
+        session.add(EvaluationTask(id=1, name="fixture", user_id=owner_id))
+        session.add(
+            EvaluationTaskItem(
+                id=1,
+                evaluation_task_id=1,
+                status=EvaluationStatus.NOT_START,
+                query="Question",
+                reference="Answer",
+                chat_engine="default",
+            )
+        )
+        session.commit()
+    monkeypatch.setattr(worker, "engine", engine)
+    monkeypatch.setattr(worker, "wait_fixed", lambda _: 0)
+    yield engine, SimpleNamespace(id=owner_id)
+    engine.dispose()
+
+
 @pytest.mark.parametrize("phase", ["answer", "score"])
-def test_worker_records_only_a_fixed_failure_message(monkeypatch, caplog, phase):
+def test_worker_records_only_a_fixed_failure_message(
+    worker_db, monkeypatch, caplog, phase
+):
     from app.models.evaluation_task import EVALUATION_FAILURE
     from app.tasks import evaluate as worker
 
+    engine, _ = worker_db
     marker = "private evaluation fixture"
-    item = SimpleNamespace(
-        id=41,
-        status=worker.EvaluationStatus.NOT_START,
-        query=marker,
-        reference=marker,
-        response=None if phase == "answer" else marker,
-        chat_engine="default",
-    )
-    session = MagicMock()
-    session.return_value.__enter__.return_value.get.return_value = item
-    monkeypatch.setattr(worker, "Session", session)
     monkeypatch.setattr(
-        worker.settings, "EVALUATION_OPENAI_API_KEY", SecretStr("test-only")
+        worker, "generate_answer_by_autoflow", Mock(return_value=("Answer", []))
     )
     failing = Mock(side_effect=RuntimeError(marker))
     monkeypatch.setattr(
         worker,
-        "generate_answer_by_autoflow" if phase == "answer" else "evaluate",
+        "generate_answer_by_autoflow" if phase == "answer" else "evaluate_task",
         failing,
     )
     with caplog.at_level("DEBUG", logger=worker.logger.name):
-        worker.add_evaluation_task_item.run(item.id)
-    failing.assert_called_once()
-    assert item.status == worker.EvaluationStatus.ERROR
-    assert item.error_msg == EVALUATION_FAILURE
+        worker.add_evaluation_task_item.run(1)
+    assert failing.call_count == (2 if phase == "answer" else 1)
+    with Session(engine) as session:
+        item = session.get(EvaluationTaskItem, 1)
+        assert item.status == EvaluationStatus.ERROR
+        assert item.error_msg == EVALUATION_FAILURE
+        assert item.worker_task_id is None
     assert marker not in caplog.text
-    session.return_value.__enter__.return_value.merge.assert_called_once_with(item)
 
 
 @pytest.fixture
@@ -60,27 +91,151 @@ def offline_scores(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_worker_persists_scores_from_the_ragas_executor(
-    monkeypatch, offline_scores
+    worker_db, monkeypatch, offline_scores
 ):
     from app.tasks import evaluate as worker
 
+    engine, _ = worker_db
     monkeypatch.setattr(
         worker.settings, "EVALUATION_OPENAI_API_KEY", SecretStr("test-only")
     )
-    session = MagicMock()
-    monkeypatch.setattr(worker, "Session", session)
-    item = SimpleNamespace(
-        id=1, query="Question", reference="Answer", response="Answer"
-    )
+    provider = Mock(return_value=("Answer", []))
+    monkeypatch.setattr(worker, "generate_answer_by_autoflow", provider)
+    worker.add_evaluation_task_item.run(1)
+    worker.add_evaluation_task_item.run(1)
+    provider.assert_called_once()
+    with Session(engine) as session:
+        item = session.get(EvaluationTaskItem, 1)
+        assert item.status == EvaluationStatus.DONE and item.worker_task_id is None
+        assert item.factual_correctness == 0.75
+        assert item.semantic_similarity == 0.5
 
-    worker.evaluate_task(item)
 
-    assert item.status == worker.EvaluationStatus.DONE
-    assert item.factual_correctness == 0.75
-    assert item.semantic_similarity == 0.5
-    transaction = session.return_value.__enter__.return_value
-    transaction.merge.assert_called_once_with(item)
-    transaction.commit.assert_called_once_with()
+@pytest.mark.parametrize("phase", ["before", "answer", "retry", "score", "score_error"])
+def test_cancelled_work_cannot_publish_or_start_the_next_phase(
+    worker_db, monkeypatch, phase
+):
+    from app.api.admin_routes.evaluation.evaluation_task import cancel_evaluation_task
+    from app.tasks import evaluate as worker
+
+    engine, owner = worker_db
+
+    def cancel():
+        with Session(engine) as session:
+            assert cancel_evaluation_task(1, session, owner)
+
+    def answer(*args):
+        if phase in ("answer", "retry"):
+            cancel()
+        if phase == "retry":
+            raise ValueError("unavailable")
+        return "Answer", []
+
+    def score(item):
+        cancel()
+        if phase == "score_error":
+            raise ValueError("unavailable")
+        return 0.5, 0.75
+
+    answer_mock, score_mock = Mock(side_effect=answer), Mock(side_effect=score)
+    monkeypatch.setattr(worker, "generate_answer_by_autoflow", answer_mock)
+    monkeypatch.setattr(worker, "evaluate_task", score_mock)
+    if phase == "before":
+        cancel()
+    worker.add_evaluation_task_item.run(1)
+    assert answer_mock.call_count == (0 if phase == "before" else 1)
+    assert score_mock.call_count == (1 if phase.startswith("score") else 0)
+    with Session(engine) as session:
+        item = session.get(EvaluationTaskItem, 1)
+        assert item.status == EvaluationStatus.CANCEL and item.worker_task_id is None
+        assert item.semantic_similarity is None and item.error_msg is None
+
+
+@pytest.mark.parametrize("delivery_retry", ["broker", "database"])
+def test_duplicate_deliveries_and_worker_loss_do_not_repeat_provider_calls(
+    worker_db, monkeypatch, delivery_retry
+):
+    from app.tasks import evaluate as worker
+
+    engine, _ = worker_db
+    task = worker.add_evaluation_task_item
+
+    def deliver(task_id, redelivered, retries=0):
+        task.push_request(
+            id=task_id, delivery_info={"redelivered": redelivered}, retries=retries
+        )
+        try:
+            task.run(1)
+        finally:
+            task.pop_request()
+
+    def answer(*args):
+        with Session(engine) as session:
+            item = session.get(EvaluationTaskItem, 1)
+            assert item.status == EvaluationStatus.EVALUATING
+            assert "worker_task_id" not in item.model_dump()
+        deliver("other-task", False)
+        deliver("other-task", True)
+        deliver(
+            "original-task",
+            delivery_retry == "broker",
+            retries=int(delivery_retry == "database"),
+        )
+        return "Answer", []
+
+    answer_mock, score_mock = Mock(side_effect=answer), Mock()
+    monkeypatch.setattr(worker, "generate_answer_by_autoflow", answer_mock)
+    monkeypatch.setattr(worker, "evaluate_task", score_mock)
+    deliver("original-task", False)
+    deliver("original-task", True)
+    answer_mock.assert_called_once()
+    score_mock.assert_not_called()
+    with Session(engine) as session:
+        item = session.get(EvaluationTaskItem, 1)
+        assert item.status == EvaluationStatus.ERROR
+        assert item.response is None and item.worker_task_id is None
+
+
+@pytest.mark.parametrize("status", [EvaluationStatus.DONE, EvaluationStatus.ERROR])
+def test_cancel_preserves_terminal_items(worker_db, status):
+    from app.api.admin_routes.evaluation.evaluation_task import cancel_evaluation_task
+
+    engine, owner = worker_db
+    with Session(engine) as session:
+        item = session.get(EvaluationTaskItem, 1)
+        item.status = status
+        session.commit()
+        assert cancel_evaluation_task(1, session, owner)
+        assert session.get(EvaluationTaskItem, 1).status == status
+
+
+def test_concurrent_deliveries_start_only_one_provider_call(worker_db, monkeypatch):
+    from app.tasks import evaluate as worker
+
+    engine, _ = worker_db
+    started, release = Event(), Event()
+
+    def answer(*args):
+        started.set()
+        assert release.wait(10)
+        return "Answer", []
+
+    generate = Mock(side_effect=answer)
+    score = Mock(return_value=(0.75, 0.5))
+    monkeypatch.setattr(worker, "generate_answer_by_autoflow", generate)
+    monkeypatch.setattr(worker, "evaluate_task", score)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(worker.add_evaluation_task_item.run, 1)
+        try:
+            assert started.wait(10)
+            pool.submit(worker.add_evaluation_task_item.run, 1).result(timeout=10)
+        finally:
+            release.set()
+        first.result(timeout=10)
+    generate.assert_called_once()
+    score.assert_called_once()
+    with Session(engine) as session:
+        assert session.get(EvaluationTaskItem, 1).status == EvaluationStatus.DONE
 
 
 def test_csv_evaluation_keeps_metric_and_input_columns(

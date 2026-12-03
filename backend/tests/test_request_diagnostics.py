@@ -56,6 +56,35 @@ def test_exception_and_cached_traceback_omit_values_but_preserve_error_category(
     )
 
 
+@pytest.mark.parametrize("role", ["worker-default", "worker-evaluation"])
+def test_local_celery_worker_reports_its_role_without_host(role, monkeypatch):
+    monkeypatch.setattr("app.logger.gethostname", lambda: "fixture-host")
+    name = "celery.apps.worker"
+    args = (f"{role}@fixture-host",)
+    assert formatted(name, "%s ready.", args) == f"WARNING {name} {role}@<local> ready."
+    assert formatted("app.example", "%s ready.", args).endswith(
+        "Application diagnostic"
+    )
+
+
+def test_celery_readiness_omits_unrecognized_nodes_and_arguments(monkeypatch):
+    monkeypatch.setattr("app.logger.gethostname", lambda: "fixture-host")
+
+    class Unrenderable:
+        def __str__(self):
+            raise AssertionError("unexpected worker name was rendered")
+
+    for args in (
+        ("worker-default@other-host",),
+        ("other-role@fixture-host",),
+        (Unrenderable(),),
+        (),
+    ):
+        assert formatted("celery.apps.worker", "%s ready.", args) == (
+            "WARNING celery.apps.worker Worker ready."
+        )
+
+
 def test_ordinary_records_do_not_render_private_messages_or_unknown_arguments():
     class Unrenderable:
         def __str__(self):

@@ -115,6 +115,8 @@ def test_csv_failures_resume_without_writing_query_or_provider_text(
     monkeypatch.chdir(tmp_path)
     source = tmp_path / "questions.csv"
     source.write_text("query,reference\nold fixture,example\nnew fixture,example\n")
+    caplog.set_level("DEBUG", logger=evals.logger.name)
+    monkeypatch.setattr(evals.logger, "handlers", [caplog.handler])
     errors = tmp_path / "eval_error.csv"
     errors.write_text("query,error_message\nold fixture,old detail\n")
     errors.chmod(0o644)
@@ -172,6 +174,8 @@ def test_rag_evaluator_retries_without_printing_provider_details(
 ):
     from app.evaluation.evaluators import e2e_rag_evaluator as rag
 
+    caplog.set_level("DEBUG", logger=rag.logger.name)
+    monkeypatch.setattr(rag.logger, "handlers", [caplog.handler])
     runner = rag.E2ERagEvaluator.__new__(rag.E2ERagEvaluator)
     for metric in (
         "_contextual_precision",

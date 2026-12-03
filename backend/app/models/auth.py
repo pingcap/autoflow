@@ -3,6 +3,7 @@ from uuid import UUID
 from datetime import datetime
 
 from pydantic import EmailStr
+from sqlalchemy import Column, String
 from sqlmodel import (
     Field,
     SQLModel,
@@ -28,7 +29,8 @@ class User(UUIDBaseModel, UpdatableBaseModel, table=True):
 
 
 class UserSession(SQLModel, table=True):
-    token: str = Field(max_length=43, primary_key=True)
+    # The FastAPI Users database adapter expects this attribute to be named token.
+    token: str = Field(sa_column=Column("token_digest", String(64), primary_key=True))
     auth_version: int = Field(
         default=0, nullable=False, sa_column_kwargs={"server_default": "0"}
     )

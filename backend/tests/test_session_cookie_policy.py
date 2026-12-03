@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.auth.session_strategy import session_token_digest
 from app.auth import users
 from app.core.config import Settings
 from app.models import User, UserSession
@@ -82,7 +83,7 @@ def test_database_session_cutoff_uses_configured_lifetime(monkeypatch):
                 old = await strategy.write_token(account)
                 await session.execute(
                     update(UserSession)
-                    .where(UserSession.token == old)
+                    .where(UserSession.token == session_token_digest(old))
                     .values(
                         created_at=datetime.now(UTC) - timedelta(seconds=lifetime + 60)
                     )

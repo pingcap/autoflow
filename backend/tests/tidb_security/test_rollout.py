@@ -1,6 +1,9 @@
 """Upgrade populated tables from the observed production schema, using fake data."""
 
+import asyncio
 import base64
+from datetime import UTC, datetime
+import hashlib
 import json
 import os
 import subprocess
@@ -9,8 +12,14 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import MetaData, Table, text
+from sqlalchemy.ext.asyncio import create_async_engine
+from fastapi_users_db_sqlmodel.access_token import SQLModelAccessTokenDatabaseAsync
+from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel import Session
 
+from app.auth.db import RevokingUserDatabase
+from app.auth.users import UserManager, get_database_strategy
+from app.models import User, UserSession
 from app.models.base import get_aes_key
 from app.security.langfuse_settings import read_runtime_configuration
 from app.utils.aes import AESCipher, MAGIC
@@ -48,6 +57,74 @@ def migrate_credentials(database, *args, data_key, expected_exit=0):
         assert "migration did not complete" in result.stdout
     else:
         return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize("database", ["41c3de805729"], indirect=True)
+def test_session_digest_upgrade_resumes_after_an_interrupted_batch(database):
+    owner = uuid4().hex
+    bearers = [f"fixture-session-{i:04d}" for i in range(1003)]
+    issued = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    with database.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (id, email, hashed_password, is_active, is_superuser, is_verified, auth_version) "
+                "VALUES (:id, 'sessions@example.test', 'fixture', true, false, true, 4)"
+            ),
+            {"id": owner},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO user_sessions (token, user_id, created_at, auth_version) "
+                "VALUES (:token, :owner, :issued, 4)"
+            ),
+            [{"token": token, "owner": owner, "issued": issued} for token in bearers],
+        )
+    with database.begin() as conn:
+        conn.execute(
+            text(
+                "ALTER TABLE user_sessions CHANGE token token_digest VARCHAR(64) NOT NULL"
+            )
+        )
+        conn.execute(
+            text(
+                "UPDATE user_sessions SET token_digest = SHA2(token_digest, 256) "
+                "WHERE token_digest = :first"
+            ),
+            {"first": bearers[0]},
+        )
+    migrate(database, "upgrade", "head")
+    with database.connect() as conn:
+        stored = set(
+            conn.execute(text("SELECT token_digest FROM user_sessions")).scalars()
+        )
+        assert stored == {
+            hashlib.sha256(token.encode()).hexdigest() for token in bearers
+        }
+        assert conn.execute(
+            text(
+                "SELECT COUNT(*) FROM user_sessions WHERE user_id = :owner "
+                "AND created_at = :issued AND auth_version = 4"
+            ),
+            {"owner": owner, "issued": issued},
+        ).scalar_one() == len(bearers)
+
+    async def use_migrated_sessions():
+        async_engine = create_async_engine(database.url.set(drivername="mysql+asyncmy"))
+        try:
+            async with AsyncSession(async_engine, expire_on_commit=False) as session:
+                strategy = get_database_strategy(
+                    SQLModelAccessTokenDatabaseAsync(session, UserSession)
+                )
+                manager = UserManager(RevokingUserDatabase(session, User))
+                user = await strategy.read_token(bearers[0], manager)
+                assert user is not None and user.id.hex == owner
+                await strategy.destroy_token(bearers[0], user)
+                assert await strategy.read_token(bearers[0], manager) is None
+                assert (await strategy.read_token(bearers[-1], manager)).id == user.id
+        finally:
+            await async_engine.dispose()
+
+    asyncio.run(use_migrated_sessions())
 
 
 @pytest.mark.parametrize("database", ["04947f9684ab", "14daa70dce43"], indirect=True)
@@ -245,8 +322,10 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(
             text("SELECT is_active FROM api_keys")
         ).scalar_one()
         assert (
-            connection.execute(text("SELECT COUNT(*) FROM user_sessions")).scalar_one()
-            == 1
+            connection.execute(
+                text("SELECT token_digest FROM user_sessions")
+            ).scalar_one()
+            == hashlib.sha256(b"fixture-existing-session").hexdigest()
         )
         visibility = dict(
             connection.execute(text("SELECT id, visibility FROM chats")).all()
@@ -274,6 +353,14 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(
     # Schema rollback cannot reactivate unrestricted keys or republish guests.
     # Credential ciphertext still requires the documented matching data/key
     # restore before running an old application; downgrade does not decrypt it.
+    with pytest.raises(subprocess.CalledProcessError):
+        migrate(database, "downgrade", "41c3de805729")
+    with database.begin() as connection:
+        assert (
+            connection.execute(text("SELECT COUNT(*) FROM user_sessions")).scalar_one()
+            == 1
+        )
+        connection.execute(text("DELETE FROM user_sessions"))
     migrate(database, "downgrade", "04947f9684ab")
     with database.connect() as connection:
         assert not connection.execute(

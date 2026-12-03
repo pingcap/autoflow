@@ -5,6 +5,7 @@ from http import HTTPStatus
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import select
 
+from app.auth.session_strategy import session_token_digest
 from app.api.deps import AsyncSessionDep, CurrentSuperuserDep, SessionDep
 from app.core.config import settings
 from app.models import UserSession
@@ -39,7 +40,7 @@ async def require_recent_site_login(
     if token and len(token) <= 43:
         recent = await session.exec(
             select(UserSession.user_id).where(
-                UserSession.token == token,
+                UserSession.token == session_token_digest(token),
                 UserSession.user_id == user.id,
                 UserSession.auth_version == user.auth_version,
                 UserSession.created_at >= now - timedelta(minutes=10),

@@ -11,6 +11,20 @@ and the server-side token check use `SESSION_COOKIE_MAX_AGE` in seconds. Existin
 sessions older than the configured lifetime require a fresh sign-in after rollout.
 Deployments that explicitly set this option retain their configured lifetime.
 
+Revision `2dc3a8d74255` replaces the primary key in `user_sessions` with a
+64-character SHA-256 digest of the existing bearer. The migration preserves
+the user, issuance time and credential version. The API still issues a fresh
+random cookie at login and stores only its digest. Historical database backups
+may contain usable session cookies until expiry or revocation.
+
+Drain every API replica and pause writers before applying this revision. Wait
+for the migration to finish before deploying the new API. The old and new
+versions use different column names. An interrupted upgrade can be retried.
+For rollback, explicitly end all sessions before downgrading. Signed-in users
+will then need to authenticate again. The legacy column name is restored with
+capacity for 64 characters because TiDB cannot shrink a primary-key column.
+The previous API continues to issue cookies of at most 43 characters.
+
 ## Provider encryption and signing-key rotation
 
 Provider credentials now use AES-GCM with a separate 32-byte key, a fresh nonce,

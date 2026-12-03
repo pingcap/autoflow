@@ -11,7 +11,7 @@ from fastapi_users_db_sqlmodel.access_token import SQLModelAccessTokenDatabaseAs
 from app.auth.db import RevokingUserDatabase
 from app.auth.key_policy import ApiKeyGrant
 from app.auth.api_keys import api_key_manager
-from app.auth.session_strategy import VersionedDatabaseStrategy
+from app.auth.session_strategy import VersionedDatabaseStrategy, session_token_digest
 from app.auth.users import UserManager
 from app.models import User, UserSession, ApiKey
 
@@ -47,6 +47,14 @@ async def scenario(fail_revoke=False, *, database_url=None):
         )
         manager = SimpleNamespace(parse_id=lambda value: value, get=database.get)
         old_token = await strategy.write_token(user)
+        stored = (await session.exec(select(UserSession))).one()
+        assert stored.token == session_token_digest(old_token)
+        assert old_token != stored.token
+        assert await strategy.read_token(stored.token, manager) is None
+        second = await strategy.write_token(user)
+        await strategy.destroy_token(second, user)
+        assert await strategy.read_token(second, manager) is None
+        assert await strategy.read_token(old_token, manager) is not None
         _, old_key = await api_key_manager.acreate_api_key(
             session, user, "before reset", GRANT
         )

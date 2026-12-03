@@ -24,7 +24,9 @@ def test_worker_records_only_a_fixed_failure_message(monkeypatch, caplog, phase)
     session = MagicMock()
     session.return_value.__enter__.return_value.get.return_value = item
     monkeypatch.setattr(worker, "Session", session)
-    monkeypatch.setattr(worker.settings, "EVALUATION_OPENAI_API_KEY", "test-only")
+    monkeypatch.setattr(
+        worker.settings, "EVALUATION_OPENAI_API_KEY", SecretStr("test-only")
+    )
     failing = Mock(side_effect=RuntimeError(marker))
     monkeypatch.setattr(
         worker,

@@ -11,6 +11,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from tests.redis_fixtures import redis_server as redis_server
 
+from app.auth.session_strategy import session_token_digest
 from app.api.main import api_router
 from app.core.config import settings
 from app.core.db import get_db_async_session, get_db_session
@@ -82,7 +83,7 @@ async def check_login_and_edit(path):
             with Session(writer) as db:
                 db.exec(
                     update(UserSession)
-                    .where(UserSession.token == initial)
+                    .where(UserSession.token == session_token_digest(initial))
                     .values(created_at=datetime.now(UTC) - timedelta(minutes=11))
                 )
                 db.commit()

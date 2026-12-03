@@ -1,7 +1,9 @@
 """Apply the active request's deadline to model transports and streamed reads."""
 
-import httpx
+from contextlib import contextmanager
 import time
+
+import httpx
 from app.security.generation import current_generation
 from app.security.generation_limits import GenerationExpired
 
@@ -21,6 +23,16 @@ class RequestBudget:
         if remaining <= 0:
             raise GenerationExpired("Generation deadline exceeded")
         return remaining
+
+    @contextmanager
+    def check_socket_timeout(self):
+        try:
+            yield
+        except httpx.TimeoutException:
+            # A budget-limited socket can time out before another chunk arrives.
+            # Keep a shorter, provider-specific timeout when time still remains.
+            self.check()
+            raise
 
 
 def prepare(request):
@@ -49,12 +61,13 @@ class LimitedStream(httpx.SyncByteStream):
     def __iter__(self):
         total = 0
         try:
-            for chunk in self.stream:
-                self.scope.check()
-                total += len(chunk)
-                if total > MAX_RESPONSE_BYTES:
-                    raise GenerationExpired("Generation response budget exceeded")
-                yield chunk
+            with self.scope.check_socket_timeout():
+                for chunk in self.stream:
+                    self.scope.check()
+                    total += len(chunk)
+                    if total > MAX_RESPONSE_BYTES:
+                        raise GenerationExpired("Generation response budget exceeded")
+                    yield chunk
         except BaseException:
             self.close()
             raise
@@ -70,12 +83,13 @@ class LimitedAsyncStream(httpx.AsyncByteStream):
     async def __aiter__(self):
         total = 0
         try:
-            async for chunk in self.stream:
-                self.scope.check()
-                total += len(chunk)
-                if total > MAX_RESPONSE_BYTES:
-                    raise GenerationExpired("Generation response budget exceeded")
-                yield chunk
+            with self.scope.check_socket_timeout():
+                async for chunk in self.stream:
+                    self.scope.check()
+                    total += len(chunk)
+                    if total > MAX_RESPONSE_BYTES:
+                        raise GenerationExpired("Generation response budget exceeded")
+                    yield chunk
         except BaseException:
             await self.aclose()
             raise
@@ -87,7 +101,8 @@ class LimitedAsyncStream(httpx.AsyncByteStream):
 class GenerationTransport(httpx.HTTPTransport):
     def handle_request(self, request):
         scope = prepare(request)
-        response = super().handle_request(request)
+        with scope.check_socket_timeout():
+            response = super().handle_request(request)
         if scope:
             if (
                 response.headers.get("content-encoding", "identity").lower()
@@ -102,7 +117,8 @@ class GenerationTransport(httpx.HTTPTransport):
 class GenerationAsyncTransport(httpx.AsyncHTTPTransport):
     async def handle_async_request(self, request):
         scope = prepare(request)
-        response = await super().handle_async_request(request)
+        with scope.check_socket_timeout():
+            response = await super().handle_async_request(request)
         if scope:
             if (
                 response.headers.get("content-encoding", "identity").lower()

@@ -7,6 +7,7 @@ from threading import Event, Thread
 from types import SimpleNamespace
 
 import pytest
+import httpx
 import dspy
 from dspy.lm15 import Message, Request, TextDelta
 from dspy.utils.exceptions import LMUnexpectedError
@@ -16,6 +17,7 @@ from app.rag.llms.dspy import get_dspy_lm_by_llama_llm
 from app.rag.llms.provider import LLMProvider
 from app.rag.llms.resolver import resolve_llm
 from app.security.generation import GenerationScope, current_generation
+from app.security import generation_http
 from app.security.generation_limits import GenerationExpired
 from app.security.provider_config import ProviderConfigurationError
 
@@ -366,6 +368,42 @@ def test_native_stream_preserves_text_usage_and_closes_owned_socket(
     assert provider.disconnected.wait(1)
     assert provider.auth == [provider.expected_auth] * 2
     assert [path for path, _ in provider.calls] == [provider.expected_path] * 2
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("elapsed", [0, 61])
+def test_transport_classifies_socket_timeout_by_elapsed_budget(
+    monkeypatch, asynchronous, elapsed
+):
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(
+        generation_http, "time", SimpleNamespace(monotonic=lambda: clock.now)
+    )
+
+    def timed_out(self, request):
+        clock.now += elapsed
+        raise httpx.ReadTimeout("fixture timeout")
+
+    async def async_timed_out(self, request):
+        timed_out(self, request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", timed_out)
+    monkeypatch.setattr(
+        httpx.AsyncHTTPTransport, "handle_async_request", async_timed_out
+    )
+    request = httpx.Request("GET", "https://example.test")
+    expected = GenerationExpired if elapsed else httpx.ReadTimeout
+    with pytest.raises(expected):
+        if asynchronous:
+
+            async def send():
+                async with generation_http.GenerationAsyncTransport() as transport:
+                    await transport.handle_async_request(request)
+
+            asyncio.run(send())
+        else:
+            with generation_http.GenerationTransport() as transport:
+                transport.handle_request(request)
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])

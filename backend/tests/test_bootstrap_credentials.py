@@ -6,8 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import yaml
 from click.testing import CliRunner
-from dotenv import dotenv_values
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 from sqlmodel import select
@@ -18,10 +18,13 @@ from app.auth import users
 from app.models import ApiKey, User, UserSession
 
 
-def test_e2e_environment_file_has_no_shared_application_key():
-    fixture = Path(__file__).resolve().parents[2] / "e2e" / ".env.backend"
-    has_shared_key = bool(dotenv_values(fixture, interpolate=False).get("SECRET_KEY"))
-    assert not has_shared_key
+def test_e2e_services_take_their_signing_key_from_the_test_run():
+    compose = Path(__file__).resolve().parents[2] / "e2e" / "docker-compose.yml"
+    services = yaml.safe_load(compose.read_text())["services"]
+    for name in ("backend", "background"):
+        assert (
+            services[name]["environment"]["SECRET_KEY"] == "${E2E_BACKEND_SECRET_KEY:-}"
+        )
 
 
 def test_create_and_reset_keep_password_out_of_output(monkeypatch, capsys):

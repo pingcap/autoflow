@@ -358,6 +358,9 @@ def test_rag_evaluator_retries_without_printing_provider_details(
 def test_regression_runner_uses_the_requested_provider_and_dataset(
     provider, monkeypatch
 ):
+    monkeypatch.setattr(
+        evals.settings, "TIDB_AI_CHAT_ENDPOINT", "http://127.0.0.1/chat"
+    )
     tracking = Mock()
     tracking.get_dataset.return_value = SimpleNamespace(items=[])
     monkeypatch.setattr(evals, "Langfuse", lambda: tracking)
@@ -388,16 +391,97 @@ def test_chat_requests_use_the_configured_credential(credential, monkeypatch):
         evals.settings, "TIDB_AI_CHAT_ENDPOINT", "https://example.test/chat"
     )
     post = Mock()
+    post.return_value.status_code = 200
     post.return_value.json.return_value = {"content": "Example", "trace": None}
     post.return_value.text = "Example"
     monkeypatch.setattr(evals.requests, "post", post)
     runner = evals.Evaluation.__new__(evals.Evaluation)
+    runner.chat_endpoint = evals.evaluation_chat_endpoint(allow_remote=True)
     runner.tidb_ai_chat_engine = "example"
     assert runner._generate_answer_by_tidb_ai([]) == ("Example", None)
     assert runner.generate_answer_by_tidb_ai([]) == "Example"
     for request in post.call_args_list:
+        assert request.args == ("https://example.test/chat",)
+        assert request.kwargs["allow_redirects"] is False
         headers = request.kwargs["headers"]
         if credential:
             assert headers["Authorization"] == f"Bearer {credential}"
         else:
             assert "Authorization" not in headers
+
+
+@pytest.mark.parametrize(
+    "command", ["runeval", "runeval-dataset", "generate-answer-by-tidb-ai"]
+)
+def test_chat_cli_without_destination_stops_before_reading_data(command, monkeypatch):
+    from click.testing import CliRunner
+    from main import cli
+
+    assert (
+        evals.settings.__class__.model_fields["TIDB_AI_CHAT_ENDPOINT"].default is None
+    )
+    monkeypatch.setattr(evals.settings, "TIDB_AI_CHAT_ENDPOINT", None)
+    constructor = Mock(side_effect=AssertionError("dataset client initialized"))
+    post = Mock(side_effect=AssertionError("HTTP client called"))
+    monkeypatch.setattr(evals, "Langfuse", constructor)
+    monkeypatch.setattr(evals.requests, "post", post)
+    result = CliRunner().invoke(cli, [command])
+    assert result.exit_code == 2
+    assert "Set TIDB_AI_CHAT_ENDPOINT" in result.output
+    with pytest.raises(ValueError, match="Set TIDB_AI_CHAT_ENDPOINT"):
+        evals.Evaluation("fixture")
+    constructor.assert_not_called()
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url", ["http://localhost:8000/chat", "http://127.0.0.1/chat", "http://[::1]/chat"]
+)
+def test_evaluation_accepts_explicit_loopback_destinations(url, monkeypatch):
+    monkeypatch.setattr(evals.settings, "TIDB_AI_CHAT_ENDPOINT", url)
+    assert evals.evaluation_chat_endpoint() == url
+
+
+def test_remote_chat_destination_requires_explicit_consent(monkeypatch):
+    from click.testing import CliRunner
+    from main import cli
+
+    url = "https://chat.example.test/api/v1/chats"
+    monkeypatch.setattr(evals.settings, "TIDB_AI_CHAT_ENDPOINT", url)
+    constructor = Mock()
+    monkeypatch.setattr(evals, "Evaluation", constructor)
+    command = ["generate-answer-by-tidb-ai", "--query", "fixture"]
+    refused = CliRunner().invoke(cli, command)
+    assert refused.exit_code == 2 and "--allow-remote-endpoint" in refused.output
+    constructor.assert_not_called()
+    approved = CliRunner().invoke(cli, [*command, "--allow-remote-endpoint"])
+    assert approved.exit_code == 0
+    assert "Evaluation chat destination: https://chat.example.test" in approved.output
+    assert constructor.call_args.kwargs["allow_remote_endpoint"] is True
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://service.example.test/chat",
+        "https://user@example.test/chat",
+        "https://example.test/chat?q=fixture",
+        "https://example.test/chat#section",
+    ],
+)
+def test_evaluation_rejects_inappropriate_destinations(url, monkeypatch):
+    monkeypatch.setattr(evals.settings, "TIDB_AI_CHAT_ENDPOINT", url)
+    with pytest.raises(ValueError):
+        evals.evaluation_chat_endpoint(allow_remote=True)
+
+
+def test_evaluation_chat_redirects_are_refused(monkeypatch):
+    post = Mock()
+    post.return_value.status_code = 307
+    monkeypatch.setattr(evals.requests, "post", post)
+    runner = evals.Evaluation.__new__(evals.Evaluation)
+    runner.chat_endpoint = "http://localhost/chat"
+    runner.tidb_ai_chat_engine = "fixture"
+    with pytest.raises(ValueError, match="redirect"):
+        runner.generate_answer_by_tidb_ai([{"role": "user", "content": "fixture"}])
+    assert post.call_count == 1 and post.call_args.kwargs["allow_redirects"] is False

@@ -2,6 +2,7 @@ import logging
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
+from urllib.parse import urlsplit
 from tempfile import NamedTemporaryFile
 import os
 
@@ -19,6 +20,7 @@ from llama_index.llms.google_genai import GoogleGenAI
 from llama_index.llms.openai import OpenAI
 
 from app.core.config import settings
+from app.security.chat_origin import chat_origin
 from app.evaluation.evaluators import (
     LanguageEvaluator,
     ToxicityEvaluator,
@@ -61,6 +63,25 @@ def query_fingerprint(query):
     return sha256(str(query).encode("utf-8")).hexdigest()
 
 
+def evaluation_chat_endpoint(allow_remote: bool = False) -> str:
+    endpoint = settings.TIDB_AI_CHAT_ENDPOINT
+    if not endpoint:
+        raise ValueError("Set TIDB_AI_CHAT_ENDPOINT before using chat evaluation.")
+    origin = chat_origin(endpoint)
+    if origin == "unknown" or any(c in endpoint for c in ("?", "#", "\\")):
+        raise ValueError("Set TIDB_AI_CHAT_ENDPOINT to an exact HTTP(S) chat URL.")
+    url = urlsplit(endpoint)
+    if url.hostname not in {"localhost", "127.0.0.1", "::1"}:
+        if url.scheme != "https":
+            raise ValueError("Remote evaluation chat endpoints require HTTPS.")
+        if not allow_remote:
+            raise ValueError(
+                "Sending evaluation data to a remote chat endpoint requires "
+                "--allow-remote-endpoint (allow_remote_endpoint=True in Python)."
+            )
+    return endpoint
+
+
 class Evaluation:
     """
     Evaluate a dataset using TiDB AI and Langfuse.
@@ -84,7 +105,10 @@ class Evaluation:
         run_name: typing.Optional[str] = None,
         llm_provider: typing.Literal["openai", "gemini"] = "openai",
         tidb_ai_chat_engine: typing.Optional[str] = DEFAULT_TIDB_AI_CHAT_ENGINE,
+        *,
+        allow_remote_endpoint: bool = False,
     ) -> None:
+        self.chat_endpoint = evaluation_chat_endpoint(allow_remote_endpoint)
         self.langfuse = Langfuse()
         self.dataset_name = dataset_name
         self.is_customize_dataset = dataset_name == "customize"
@@ -307,19 +331,29 @@ class Evaluation:
             )
         return headers
 
-    @retry(stop=stop_after_attempt(2), wait=wait_fixed(5))
-    def _generate_answer_by_tidb_ai(self, messages: list) -> (str, str):
+    def _post_chat(self, messages: list, *, evaluation_origin: bool = False):
+        headers = self._chat_request_headers()
+        if evaluation_origin:
+            headers["Origin"] = "evaluation"
         response = requests.post(
-            settings.TIDB_AI_CHAT_ENDPOINT,
-            headers={**self._chat_request_headers(), "Origin": "evaluation"},
+            self.chat_endpoint,
+            headers=headers,
             json={
                 "messages": messages,
                 "index": "default",
                 "chat_engine": self.tidb_ai_chat_engine,
                 "stream": False,
             },
+            allow_redirects=False,
         )
+        if 300 <= response.status_code < 400:
+            raise ValueError("The evaluation chat endpoint returned a redirect.")
         response.raise_for_status()
+        return response
+
+    @retry(stop=stop_after_attempt(2), wait=wait_fixed(5))
+    def _generate_answer_by_tidb_ai(self, messages: list) -> (str, str):
+        response = self._post_chat(messages, evaluation_origin=True)
         data = response.json()
         if data["trace"] is None:
             trace_id = None
@@ -331,20 +365,7 @@ class Evaluation:
         return answer, trace_id
 
     def generate_answer_by_tidb_ai(self, messages: list) -> str:
-        response = requests.post(
-            settings.TIDB_AI_CHAT_ENDPOINT,
-            headers=self._chat_request_headers(),
-            json={
-                "messages": messages,
-                "index": "default",
-                "chat_engine": self.tidb_ai_chat_engine,
-                "stream": False,
-            },
-        )
-        response.raise_for_status()
-        data = response.text
-
-        return data
+        return self._post_chat(messages).text
 
 
 def parse_langfuse_trace_id_from_url(trace_url: str) -> str:

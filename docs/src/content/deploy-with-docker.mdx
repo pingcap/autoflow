@@ -66,7 +66,7 @@ Each API worker runs one password derivation at a time and allows one additional
 
     New and replacement account passwords must contain 16 to 1024 characters, including at least one non-whitespace character. Spaces and Unicode passphrases are supported. Existing accounts apply this rule at their next password change.
 
-    To reset an existing administrator password, run `docker compose run --rm backend python bootstrap.py -r`.
+    To reset an existing administrator password, run `docker compose run --rm backend python bootstrap.py -r --email admin@example.com` with that administrator’s email. You can omit `--email` when exactly one administrator exists. A missing or ambiguous reset target stops the command before any account is changed. To create the first administrator, use the bootstrap command above.
     For automation, pass a password from your secret store on standard input:
 
     ```bash

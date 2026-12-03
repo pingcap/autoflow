@@ -1,0 +1,41 @@
+name: External chat stream
+on:
+  pull_request:
+    paths:
+      - 'backend/app/rag/chat/external_stream.py'
+      - 'backend/app/rag/chat/chat_flow.py'
+      - 'backend/app/rag/chat/source_visibility.py'
+      - 'backend/tests/test_external_chat_stream.py'
+      - '.github/workflows/external-chat-stream.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'backend/app/rag/chat/external_stream.py'
+      - 'backend/app/rag/chat/chat_flow.py'
+      - 'backend/app/rag/chat/source_visibility.py'
+      - 'backend/tests/test_external_chat_stream.py'
+      - '.github/workflows/external-chat-stream.yml'
+permissions:
+  contents: read
+jobs:
+  external-stream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: '0.13.6'
+      - run: uv sync --frozen --python 3.11
+      - name: Verify the stream reader and chat response policy
+        env:
+          TIDB_DATABASE: test
+          LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+        run: |
+          export SECRET_KEY="$(uv run --no-sync python -c 'import secrets;print(secrets.token_hex(32))')"
+          uv run --no-sync python -m pytest -q tests/test_external_chat_stream.py tests/test_chat_source_visibility.py tests/test_chat_verification_persistence.py

@@ -5042,6 +5042,7 @@ version = "0.2.9"
 source = { virtual = "." }
 dependencies = [
     { name = "alembic" },
+    { name = "anyio" },
     { name = "asyncmy" },
     { name = "celery" },
     { name = "click" },
@@ -5058,6 +5059,7 @@ dependencies = [
     { name = "flower" },
     { name = "gunicorn" },
     { name = "httpcore" },
+    { name = "httpx" },
     { name = "httpx-oauth" },
     { name = "jinja2" },
     { name = "langchain-openai" },
@@ -5114,6 +5116,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.14.0" },
+    { name = "anyio", specifier = ">=4.4,<5" },
     { name = "asyncmy", specifier = ">=0.2.9" },
     { name = "celery", specifier = ">=5.4.0" },
     { name = "click", specifier = ">=8.1.7" },
@@ -5130,6 +5133,7 @@ requires-dist = [
     { name = "flower", specifier = ">=2.0.1" },
     { name = "gunicorn", specifier = ">=22.0.0" },
     { name = "httpcore", specifier = ">=1.0.9,<2" },
+    { name = "httpx", specifier = ">=0.28,<1" },
     { name = "httpx-oauth", specifier = ">=0.14.1" },
     { name = "jinja2", specifier = ">=3.1.4" },
     { name = "langchain-openai", specifier = ">=0.2.9" },

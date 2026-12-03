@@ -1,0 +1,42 @@
+name: Core storage
+on:
+  pull_request:
+    paths:
+      - 'core/**'
+      - '.github/workflows/core-storage.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'core/**'
+      - '.github/workflows/core-storage.yml'
+permissions:
+  contents: read
+jobs:
+  graph-storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: '0.13.6'
+      - run: uv sync --frozen --python 3.12
+      - name: Start isolated TiDB
+        run: |
+          docker run --detach --rm -p 127.0.0.1:4000:4000 -p 127.0.0.1:10080:10080 \
+            pingcap/tidb@sha256:a40b5b4fe4c08ed9dae0ccf7c7d15f50aae9aa5613189e8991ec55e22b55717c \
+            --store=unistore --path=/tmp/graph-test --host=0.0.0.0
+          curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:10080/status > /dev/null
+      - name: Check namespaces and graph degrees
+        env:
+          TIDB_HOST: '127.0.0.1'
+          TIDB_PORT: '4000'
+          TIDB_USERNAME: root
+          TIDB_DATABASE: test
+          LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+        run: uv run --no-sync python -m pytest -q tests/storage/test_store_namespace.py

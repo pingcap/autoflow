@@ -23,6 +23,7 @@ from autoflow.models.llms.dspy import get_dspy_lm_by_llm
 from autoflow.models.rerank_models import RerankModel
 from autoflow.types import BaseComponent, SearchMode
 from autoflow.storage.doc_store import DocumentSearchResult, Document
+from autoflow.storage.namespace import namespace_suffix
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,8 @@ class KnowledgeBase(BaseComponent):
         from autoflow.storage.graph_store.tidb_graph_store import TiDBGraphStore
         from pytidb import TiDBClient
 
+        # The graph tables have the longest names. Validate before either store creates tables.
+        namespace_suffix(self.namespace, "relationships")
         self._tidb_client = TiDBClient(self._db_engine)
         self._doc_store = TiDBDocumentStore(
             client=self._tidb_client,

@@ -60,7 +60,17 @@ class Settings(BaseSettings):
 
     LANGFUSE_ALLOWED_ORIGINS: list[str] = Field(default_factory=list, max_length=100)
 
-    @field_validator("CRAWLER_ALLOWED_PRIVATE_ORIGINS", "LANGFUSE_ALLOWED_ORIGINS")
+    VERIFICATION_ALLOWED_ORIGINS: list[str] = Field(
+        default_factory=list, max_length=100
+    )
+    RERANKER_ALLOWED_ORIGINS: list[str] = Field(default_factory=list, max_length=100)
+
+    @field_validator(
+        "CRAWLER_ALLOWED_PRIVATE_ORIGINS",
+        "LANGFUSE_ALLOWED_ORIGINS",
+        "VERIFICATION_ALLOWED_ORIGINS",
+        "RERANKER_ALLOWED_ORIGINS",
+    )
     @classmethod
     def validate_exact_origins(cls, values):
         for value in values:

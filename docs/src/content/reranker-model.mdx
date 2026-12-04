@@ -25,6 +25,10 @@ To learn more about JinaAI reranking, please visit [Jina AI Reranker](https://ji
 
 To learn more about Cohere reranking, please visit [Cohere Rerank](https://cohere.com/rerank/).
 
+### Baisheng and vLLM destinations
+
+Set `RERANKER_ALLOWED_ORIGINS` on the API and worker to a JSON list of exact service origins before configuring or upgrading either adapter. For example, use `["https://rank.example.org"]`, restart the processes, and select the endpoint under that origin in the model settings. Use HTTPS for remote providers and for any bearer credential. For a vLLM service on the same host, explicitly registering `http://localhost:8000` also supports the local example below.
+
 ### vLLM
 
 To use vLLM rerankers, you need to provide the **base_url** of the reranker API as the following JSON format in **Advanced Settings**:

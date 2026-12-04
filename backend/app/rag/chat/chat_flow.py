@@ -1,10 +1,12 @@
 import logging
 from datetime import datetime, UTC
 from typing import List, Optional, Generator, Tuple, Any
-from urllib.parse import urljoin
 from uuid import UUID
 
-import requests
+from app.security.service_http import (
+    post_service_json,
+    verification_result_url,
+)
 from app.security.langfuse_settings import read_runtime_configuration
 from app.utils.langfuse_instrumentor import BoundLangfuseInstrumentor
 from langfuse.llama_index._context import langfuse_instrumentor_context
@@ -533,25 +535,18 @@ class ChatFlow:
                 name="post_verification",
                 input={"external_request_id": external_request_id},
             ) as span:
-                resp = requests.post(
+                receipt = post_service_json(
                     post_verification_url,
-                    json={
+                    {
                         "external_request_id": external_request_id,
                         "qa_content": qa_content,
                     },
-                    headers=(
-                        {
-                            "Authorization": f"Bearer {post_verification_token}",
-                        }
-                        if post_verification_token
-                        else {}
-                    ),
-                    timeout=10,
+                    allowed_origins=settings.VERIFICATION_ALLOWED_ORIGINS,
+                    token=post_verification_token,
+                    seconds=10,
                 )
-                resp.raise_for_status()
-                job_id = resp.json()["job_id"]
-                post_verification_link = urljoin(
-                    f"{post_verification_url}/", str(job_id)
+                post_verification_link = verification_result_url(
+                    post_verification_url, receipt.get("job_id")
                 )
 
                 span.end(output={"submitted": True})

@@ -116,7 +116,7 @@ datasets==2.14.7
     # via ragas
 decorator==5.1.1
     # via retry
-deepdiff==7.0.1
+deepdiff==8.6.2
 deepeval==0.21.73
 deprecated==1.2.14
     # via llama-index-core
@@ -475,7 +475,7 @@ opentelemetry-semantic-conventions==0.45b0
     # via opentelemetry-sdk
 optuna==3.6.1
     # via dspy-ai
-ordered-set==4.1.0
+orderly-set==5.5.0
     # via deepdiff
 orjson==3.10.4
     # via langsmith

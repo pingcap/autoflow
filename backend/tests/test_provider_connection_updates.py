@@ -207,12 +207,20 @@ def test_legacy_configuration_can_be_repaired_with_fresh_credentials(profile):
     )
 
 
-def test_keyless_models_can_change_connections_without_a_stored_secret(profile):
+def test_keyless_models_can_change_connections_without_a_stored_secret(
+    profile, monkeypatch
+):
     db, row, _, save = profile
     row.provider = "vllm" if isinstance(row, RerankerModel) else "ollama"
     row.credentials = None
     db.commit()
-    save(config={"base_url": "http://local.example.test"})
+    endpoint = "http://local.example.test"
+    if isinstance(row, RerankerModel):
+        endpoint = "https://secondary.example.test"
+        with pytest.raises(HTTPException):
+            save(config={"base_url": endpoint})
+        monkeypatch.setattr(settings, "RERANKER_ALLOWED_ORIGINS", [endpoint])
+    save(config={"base_url": endpoint})
     assert row.credentials is None
 
 

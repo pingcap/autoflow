@@ -21,7 +21,7 @@ from app.security.provider_http import ProviderSession
 
 
 @contextmanager
-def service():
+def service(tls_files=None):
     calls = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -53,10 +53,21 @@ def service():
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    if tls_files is not None:
+        import ssl
+
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(*tls_files)
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+    origin = (
+        f"https://localhost:{server.server_port}"
+        if tls_files
+        else f"http://127.0.0.1:{server.server_port}"
+    )
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{server.server_port}", calls
+        yield origin, calls
     finally:
         server.shutdown()
         server.server_close()
@@ -161,7 +172,11 @@ def test_standalone_timeout_and_active_generation_deadline_bound_real_reads():
         assert len(calls) == count
 
 
-def test_verification_uses_explicit_token_and_preserves_result(monkeypatch):
+def test_verification_uses_explicit_token_and_preserves_result(
+    monkeypatch, localhost_certificate
+):
+    import httpx
+    import ssl
     from unittest.mock import Mock
     from contextlib import nullcontext
     from sqlmodel import Session, create_engine
@@ -173,8 +188,13 @@ def test_verification_uses_explicit_token_and_preserves_result(monkeypatch):
         conn.exec_driver_sql(
             "CREATE TABLE site_settings (name TEXT PRIMARY KEY, value JSON)"
         )
-    with service() as (origin, calls), Session(db) as session:
-        monkeypatch.setattr(settings, "EXTERNAL_ENGINE_ALLOWED_ORIGINS", [origin])
+    ca = ssl.create_default_context(cafile=str(localhost_certificate[0]))
+    transport = httpx.AsyncHTTPTransport
+    monkeypatch.setattr(
+        httpx, "AsyncHTTPTransport", lambda **kw: transport(verify=ca, **kw)
+    )
+    with service(localhost_certificate) as (origin, calls), Session(db) as session:
+        monkeypatch.setattr(settings, "VERIFICATION_ALLOWED_ORIGINS", [origin])
         flow = ChatFlow.__new__(ChatFlow)
         flow.db_session = session
         flow.internal_evaluation = False

@@ -3,7 +3,6 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-import requests
 from sqlalchemy import text
 from sqlmodel import Session, create_engine
 
@@ -49,28 +48,21 @@ def test_completed_answer_is_saved_when_verification_is_optional(
     chat_id = uuid4()
     verifier_url = "https://verifier.example.test/jobs"
     provider = Mock()
-    response = Mock()
-    provider.return_value = nullcontext(response)
-    response.json.return_value = {"job_id": 42}
+    provider.return_value = {"job_id": 42}
     if outcome == "timeout":
-        provider.side_effect = requests.Timeout("private-provider-detail")
+        provider.side_effect = TimeoutError("private-provider-detail")
     elif outcome == "http":
-        response.raise_for_status.side_effect = requests.HTTPError(
-            "private-provider-detail"
-        )
+        provider.side_effect = ValueError("private-provider-detail")
     elif outcome == "invalid-json":
-        response.json.side_effect = ValueError("private-provider-detail")
+        provider.side_effect = ValueError("private-provider-detail")
     elif outcome == "missing-id":
-        response.json.return_value = {}
-    monkeypatch.setattr(
-        settings, "EXTERNAL_ENGINE_ALLOWED_ORIGINS", ["https://verifier.example.test"]
-    )
-    transport = Mock(post=provider)
-    monkeypatch.setattr(
-        chat_flow, "external_engine_session", lambda *_a, **_kw: nullcontext(transport)
-    )
+        provider.return_value = {}
+    monkeypatch.setattr(chat_flow, "post_service_json", provider)
 
     flow = chat_flow.ChatFlow.__new__(chat_flow.ChatFlow)
+    monkeypatch.setattr(
+        settings, "VERIFICATION_ALLOWED_ORIGINS", ["https://verifier.example.test"]
+    )
     flow.api_key_id = None
     flow.user = None
     flow.internal_evaluation = False

@@ -110,6 +110,8 @@ class Settings(BaseSettings):
     PROVIDER_ALLOWED_ORIGINS: list[str] = []
     LANGFUSE_ALLOWED_ORIGINS: list[str] = []
     EXTERNAL_ENGINE_ALLOWED_ORIGINS: list[str] = []
+    VERIFICATION_ALLOWED_ORIGINS: list[str] = []
+    RERANKER_ALLOWED_ORIGINS: list[str] = []
     CRAWLER_ALLOWED_PRIVATE_ORIGINS: list[str] = []
 
     @field_validator(
@@ -117,6 +119,8 @@ class Settings(BaseSettings):
         "CRAWLER_ALLOWED_PRIVATE_ORIGINS",
         "LANGFUSE_ALLOWED_ORIGINS",
         "EXTERNAL_ENGINE_ALLOWED_ORIGINS",
+        "VERIFICATION_ALLOWED_ORIGINS",
+        "RERANKER_ALLOWED_ORIGINS",
     )
     @classmethod
     def provider_origins_must_be_exact(cls, values):

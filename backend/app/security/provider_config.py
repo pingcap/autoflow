@@ -280,8 +280,25 @@ def prepare_provider_config(kind, provider, model, config, credentials):
         "azure_endpoint" if provider == "azure_openai" else "api_url"
     ):
         raise ProviderConfigurationError("An explicit provider endpoint is required")
+    if kind == "reranker" and provider in {"vllm", "baisheng"}:
+        from app.security.service_http import registered_service_url
+
+        endpoint = result["base_url"] if provider == "vllm" else result["api_url"]
+        try:
+            registered_service_url(
+                endpoint,
+                settings.RERANKER_ALLOWED_ORIGINS,
+                local_http=provider == "vllm",
+            )
+        except ValueError:
+            raise ProviderConfigurationError(
+                "Register a valid service in RERANKER_ALLOWED_ORIGINS"
+            ) from None
+        configured_origins = settings.RERANKER_ALLOWED_ORIGINS
+    else:
+        configured_origins = settings.PROVIDER_ALLOWED_ORIGINS
     allowed = PUBLIC_ORIGINS.get(provider, set()) | {
-        endpoint_origin(origin) for origin in settings.PROVIDER_ALLOWED_ORIGINS
+        endpoint_origin(origin) for origin in configured_origins
     }
     if (
         provider == "local"

@@ -3,6 +3,13 @@
 from app.core.config import settings
 from app.security.provider_config import endpoint_origin, ProviderConfigurationError
 from app.security.provider_http import ProviderSession
+from app.security.service_http import registered_service_url
+
+
+def validate_verification_endpoint(value):
+    if value:
+        registered_service_url(value, settings.VERIFICATION_ALLOWED_ORIGINS)
+    return value
 
 
 def validate_external_endpoint(value):

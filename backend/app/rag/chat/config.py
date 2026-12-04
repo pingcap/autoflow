@@ -1,5 +1,8 @@
 from app.security.prompt_template import validate_prompt
-from app.security.external_engine import validate_external_endpoint
+from app.security.external_engine import (
+    validate_external_endpoint,
+    validate_verification_endpoint,
+)
 from pydantic import Field, field_validator
 from app.security.verification_credentials import (
     open_options,
@@ -97,7 +100,7 @@ class ChatEngineConfig(BaseModel):
     hide_sources: bool = False
 
     _validate_verification = field_validator("post_verification_url")(
-        validate_external_endpoint
+        validate_verification_endpoint
     )
 
     _db_chat_engine: Optional[DBChatEngine] = None
@@ -147,6 +150,13 @@ class ChatEngineConfig(BaseModel):
         ):
             raise HTTPException(status_code=404, detail="Chat engine not found")
         options = db_chat_engine.engine_options or {}
+        try:
+            validate_verification_endpoint(options.get(URL))
+        except ValueError:
+            # Removing a verifier from deployment policy disables this optional step.
+            options = {
+                k: v for k, v in options.items() if k not in (URL, SEALED_TOKEN, TOKEN)
+            }
         if options.get(TOKEN) or SEALED_TOKEN in options:
             try:
                 options = open_options(db_chat_engine.id, options)

@@ -21,7 +21,10 @@ def configured_options(monkeypatch):
     monkeypatch.setattr(
         settings,
         "EXTERNAL_ENGINE_ALLOWED_ORIGINS",
-        ["https://stream.example.test", "https://verifier.example.test"],
+        ["https://stream.example.test"],
+    )
+    monkeypatch.setattr(
+        settings, "VERIFICATION_ALLOWED_ORIGINS", ["https://verifier.example.test"]
     )
     return {
         "hide_sources": True,

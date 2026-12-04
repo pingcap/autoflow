@@ -35,7 +35,7 @@ def test_saved_verification_token_is_write_only_across_engine_routes(
     database, monkeypatch
 ):
     monkeypatch.setattr(
-        settings, "EXTERNAL_ENGINE_ALLOWED_ORIGINS", ["https://verify.example.test"]
+        settings, "VERIFICATION_ALLOWED_ORIGINS", ["https://verify.example.test"]
     )
     app = FastAPI()
     app.include_router(admin.router)
@@ -162,7 +162,7 @@ def test_stale_engine_update_uses_latest_stored_verification_token(
     database, monkeypatch
 ):
     monkeypatch.setattr(
-        settings, "EXTERNAL_ENGINE_ALLOWED_ORIGINS", ["https://verify.example.test"]
+        settings, "VERIFICATION_ALLOWED_ORIGINS", ["https://verify.example.test"]
     )
     old, replacement = uuid4().hex, uuid4().hex
     with Session(database) as first, Session(database) as second:
@@ -202,7 +202,7 @@ def test_tokens_never_enter_engine_write_parameters_and_corrupt_tokens_can_be_re
     database, monkeypatch
 ):
     url = "https://verify.example.test"
-    monkeypatch.setattr(settings, "EXTERNAL_ENGINE_ALLOWED_ORIGINS", [url])
+    monkeypatch.setattr(settings, "VERIFICATION_ALLOWED_ORIGINS", [url])
     token = uuid4().hex
 
     def inspect_sql(connection, cursor, statement, parameters, context, executemany):
@@ -241,3 +241,24 @@ def test_tokens_never_enter_engine_write_parameters_and_corrupt_tokens_can_be_re
             assert engine.engine_options["post_verification_url"] == url
     finally:
         event.remove(database, "before_cursor_execute", inspect_sql)
+
+
+def test_revoking_verifier_origin_disables_only_verification(monkeypatch):
+    url = "https://verify.example.test/jobs"
+    engine = ChatEngine(
+        id=7,
+        name="sample",
+        is_public=True,
+        engine_options={"post_verification_url": url, "hide_sources": True},
+    )
+    monkeypatch.setattr(settings, "VERIFICATION_ALLOWED_ORIGINS", [])
+    config = ChatEngineConfig.from_engine(engine, need_public=True)
+    assert config.hide_sources and config.post_verification_url is None
+    assert engine.engine_options["post_verification_url"] == url
+    monkeypatch.setattr(
+        settings, "VERIFICATION_ALLOWED_ORIGINS", ["https://verify.example.test"]
+    )
+    assert (
+        ChatEngineConfig.from_engine(engine, need_public=True).post_verification_url
+        == url
+    )

@@ -1,10 +1,10 @@
 import { jest } from '@jest/globals';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
-jest.unstable_mockModule('@/components/chat-engine/hooks', () => ({
+jest.unstable_mockModule('../chat-engine/hooks', () => ({
   useAllChatEngines: () => ({ data: [], isLoading: false }),
 }));
-const { Conversation } = await import('@/components/chat/conversation');
+const { Conversation } = await import('./conversation');
 
 test('disables sending until the input contains non-whitespace text', async () => {
   const { unmount } = render(<Conversation chat={undefined} history={[]} open />);

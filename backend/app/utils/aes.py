@@ -9,7 +9,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 MAGIC = b"AFGCM2\x00"
-MAX_PLAINTEXT_BYTES = 60 * 1024
+# The legacy MySQL BLOB could hold credentials just below 64 KiB.
+MAX_PLAINTEXT_BYTES = 64 * 1024
 
 
 def validate_separate_keys(data_key: bytes, signing_secret: bytes) -> None:

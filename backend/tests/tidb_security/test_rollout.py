@@ -466,3 +466,17 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(
             "snapshots_cleaned": 0,
         },
     }
+
+
+@pytest.mark.parametrize("database", ["a5bf19d73012", "7ce3a6161b27"], indirect=True)
+def test_provider_storage_join_preserves_each_previously_stamped_lineage(database):
+    migrate(database, "upgrade", "head")
+    with database.connect() as connection:
+        for table in ("llms", "embedding_models", "reranker_models"):
+            column_type = connection.execute(
+                text(
+                    "SELECT DATA_TYPE FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=:table AND column_name='credentials'"
+                ),
+                {"table": table},
+            ).scalar_one()
+            assert column_type.lower() in ("mediumblob", "longblob")

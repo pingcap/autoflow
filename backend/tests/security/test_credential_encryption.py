@@ -179,3 +179,37 @@ def test_private_key_files_reject_world_readability_and_symlinks(tmp_path):
     link.symlink_to(path)
     with pytest.raises(ValueError, match="private regular"):
         read_private_file(link)
+
+
+@pytest.mark.parametrize("table", ["llms", "embedding_models", "reranker_models"])
+def test_largest_legacy_values_survive_the_model_column_and_migration(table):
+    from app.models import LLM, EmbeddingModel, RerankerModel
+    from app.models.base import get_aes_key
+    from sqlalchemy.dialects.mysql import dialect
+
+    model = {m.__tablename__: m for m in (LLM, EmbeddingModel, RerankerModel)}[table]
+    column_type = model.__table__.c.credentials.type
+    assert column_type.compile(dialect=dialect()) == "MEDIUMBLOB"
+
+    legacy_key = os.urandom(48)
+    value = "a" * 65501
+    old_blob = legacy_encrypt(value, legacy_key)
+    assert len(old_blob) <= 65535
+    engine = fixture_database([])
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(f"INSERT INTO {table} VALUES (:id, :data)"),
+                {"id": -1, "data": old_blob},
+            )
+            counts = migrate_connection(
+                connection, get_aes_key(), legacy_secret=legacy_key, apply=True
+            )
+            assert counts == {"checked": 1, "needs_migration": 1, "migrated": 1}
+            new_blob = connection.execute(
+                text(f"SELECT credentials FROM {table}")
+            ).scalar_one()
+            assert len(new_blob) > 65535
+            assert column_type.process_result_value(new_blob, dialect()) == value
+    finally:
+        engine.dispose()

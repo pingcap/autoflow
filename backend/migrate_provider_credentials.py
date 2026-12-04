@@ -8,6 +8,7 @@ from private files. All writes commit together or roll back together.
 import argparse
 import base64
 import json
+import os
 from pathlib import Path
 import stat
 
@@ -21,14 +22,22 @@ TABLES = ("llms", "embedding_models", "reranker_models")
 
 
 def read_private_file(path: Path) -> bytes:
-    info = path.lstat()
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or info.st_mode & 0o077
-        or info.st_size > 64 * 1024
-    ):
-        raise ValueError("Key files must be private regular files (chmod 600)")
-    return path.read_bytes().rstrip(b"\r\n")
+    # Inspect and read the same opened file. A renamed path or symbolic link
+    # cannot replace the contents between the permission check and the read.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise ValueError(
+            "Key files must be private regular files (chmod 600)"
+        ) from None
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+            raise ValueError("Key files must be private regular files (chmod 600)")
+        data = stream.read(64 * 1024 + 1)
+        if len(data) > 64 * 1024:
+            raise ValueError("Key file is too large")
+        return data.rstrip(b"\r\n")
 
 
 def migrate_connection(

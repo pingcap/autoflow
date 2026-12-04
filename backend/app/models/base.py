@@ -4,6 +4,7 @@ from uuid import UUID
 from datetime import datetime
 from typing import Optional
 from sqlmodel import Field, DateTime, func, SQLModel
+from sqlalchemy.dialects.mysql import MEDIUMBLOB
 from sqlalchemy.types import TypeDecorator, LargeBinary, Integer
 
 from app.utils.uuid6 import uuid7
@@ -41,7 +42,7 @@ def get_aes_key() -> bytes:
 
 
 class AESEncryptedColumn(TypeDecorator):
-    impl = LargeBinary
+    impl = LargeBinary().with_variant(MEDIUMBLOB(), "mysql", "mariadb")
     cache_ok = True
 
     def __init__(self, context: str = "provider.credentials"):

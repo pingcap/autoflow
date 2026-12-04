@@ -16,7 +16,7 @@ from llama_index.core.base.llms.types import ChatMessage
 from app.auth.api_keys import api_key_manager
 from app.auth.key_policy import ApiKeyGrant
 from app.core.config import settings
-from app.models import User, UserSession, ApiKey, Chat
+from app.models import StaffActionLog, User, UserSession, ApiKey, Chat
 from app.rag.chat.chat_flow import ChatFlow
 from app.rag.chat import chat_flow
 
@@ -47,7 +47,12 @@ async def scoped_chat_scenario():
         await conn.run_sync(
             lambda connection: SQLModel.metadata.create_all(
                 connection,
-                tables=[User.__table__, UserSession.__table__, ApiKey.__table__],
+                tables=[
+                    User.__table__,
+                    UserSession.__table__,
+                    ApiKey.__table__,
+                    StaffActionLog.__table__,
+                ],
             )
         )
         await conn.execute(

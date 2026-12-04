@@ -1,7 +1,12 @@
+from typing import Annotated
+from uuid import UUID, uuid4
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlmodel import select
+
 from app.auth.key_policy import ApiKeyGrant
+from app.security.audit import audit_context
 from fastapi_pagination import Params, Page
 
 from app.api.deps import AdminSessionDep, AsyncSessionDep
@@ -9,6 +14,16 @@ from app.auth.api_keys import api_key_manager
 from app.models import ChatEngine, KnowledgeBase, PublicApiKey
 
 router = APIRouter()
+
+
+def key_request_id(response: Response) -> UUID:
+    context = audit_context.get()
+    request_id = UUID(context.request_id) if context else uuid4()
+    response.headers["X-Request-ID"] = str(request_id)
+    return request_id
+
+
+KeyRequestId = Annotated[UUID, Depends(key_request_id)]
 
 
 class CreateApiKeyRequest(ApiKeyGrant):
@@ -24,6 +39,7 @@ async def create_api_key(
     session: AsyncSessionDep,
     user: AdminSessionDep,
     request: CreateApiKeyRequest,
+    request_id: KeyRequestId,
     response: Response,
 ) -> CreateApiKeyResponse:
     result = await session.exec(
@@ -43,7 +59,7 @@ async def create_api_key(
         raise HTTPException(status_code=400, detail="Select existing chat engines")
     grant = ApiKeyGrant.model_validate(request.model_dump(exclude={"description"}))
     _, raw_api_key = await api_key_manager.acreate_api_key(
-        session, user, request.description, grant
+        session, user, request.description, grant, request_id=request_id
     )
     response.headers["Cache-Control"] = "private, no-store"
     return CreateApiKeyResponse(api_key=raw_api_key)
@@ -62,6 +78,11 @@ async def list_api_keys(
 
 @router.delete("/api-keys/{api_key_id}")
 async def delete_api_key(
-    session: AsyncSessionDep, user: AdminSessionDep, api_key_id: int
+    session: AsyncSessionDep,
+    user: AdminSessionDep,
+    api_key_id: int,
+    request_id: KeyRequestId,
 ):
-    return await api_key_manager.delete_api_key(session, user, api_key_id)
+    return await api_key_manager.delete_api_key(
+        session, user, api_key_id, request_id=request_id
+    )

@@ -1,17 +1,20 @@
 import asyncio
+from datetime import UTC, datetime
+from uuid import UUID
 
 from fastapi import FastAPI
 from fastapi_users.password import PasswordHelper
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
-from sqlmodel import SQLModel
+from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.api.routes import api_key, user
 from app.auth.users import auth_backend, fastapi_users
 from app.core.db import get_db_async_session
-from app.models import ApiKey, User, UserSession
+from app.security.audit import AuditMiddleware
+from app.models import ApiKey, StaffActionLog, User, UserSession
 
 
 def test_key_management_requires_an_administrator_session():
@@ -21,7 +24,12 @@ def test_key_management_requires_an_administrator_session():
             async with db.begin() as conn:
                 await conn.run_sync(
                     SQLModel.metadata.create_all,
-                    tables=[User.__table__, UserSession.__table__, ApiKey.__table__],
+                    tables=[
+                        User.__table__,
+                        UserSession.__table__,
+                        ApiKey.__table__,
+                        StaffActionLog.__table__,
+                    ],
                 )
                 # Key issuance only reads IDs and deletion status from these catalogs.
                 for table in ("knowledge_bases", "chat_engines"):
@@ -50,6 +58,7 @@ def test_key_management_requires_an_administrator_session():
                     yield session
 
             app = FastAPI()
+            app.add_middleware(AuditMiddleware)
             app.include_router(
                 fastapi_users.get_auth_router(auth_backend), prefix="/auth"
             )
@@ -79,6 +88,7 @@ def test_key_management_requires_an_administrator_session():
                         "scopes": ["retrieve:chunks"],
                         "knowledge_base_ids": [7],
                     },
+                    headers={"X-Request-ID": "incoming-fixture"},
                 )
                 assert issued.status_code == 200
                 assert issued.headers["cache-control"] == "private, no-store"
@@ -113,7 +123,68 @@ def test_key_management_requires_an_administrator_session():
                 assert (await client.delete(item)).is_success
                 await login("owner")
                 assert (await client.get("/api-keys")).json()["total"] == 1
+                removed = await client.delete(
+                    item, headers={"X-Request-ID": "incoming-fixture"}
+                )
+                assert removed.is_success
                 assert (await client.delete(item)).is_success
+                issue_id = str(UUID(issued.headers["X-Request-ID"]))
+                revoke_id = str(UUID(removed.headers["X-Request-ID"]))
+                assert issue_id != revoke_id
+
+                async with AsyncSession(db) as history:
+                    events = (
+                        await history.exec(
+                            select(StaffActionLog)
+                            .where(
+                                StaffActionLog.action.in_(
+                                    ["issue_api_key", "revoke_api_key"]
+                                )
+                            )
+                            .order_by(StaffActionLog.id)
+                        )
+                    ).all()
+                    owner = key["user_id"]
+                    assert [
+                        (e.actor_type, e.actor_id, e.request_id) for e in events
+                    ] == [("user", owner, issue_id), ("user", owner, revoke_id)]
+                    assert [
+                        (e.action, e.target_type, e.target_id, e.before, e.after)
+                        for e in events
+                    ] == [
+                        (
+                            "issue_api_key",
+                            "api_keys",
+                            key["id"],
+                            {},
+                            {
+                                "owner_id": owner,
+                                "actor_id": owner,
+                                "source": "admin_session",
+                                "request_id": issue_id,
+                                "account_credential_version": 0,
+                                "permission_mode": "scoped",
+                                "scopes": ["retrieve:chunks"],
+                                "knowledge_base_ids": [7],
+                                "chat_engine_ids": [],
+                                "expires_at": datetime.fromisoformat(key["expires_at"])
+                                .replace(tzinfo=UTC)
+                                .isoformat(),
+                            },
+                        ),
+                        (
+                            "revoke_api_key",
+                            "api_keys",
+                            key["id"],
+                            {},
+                            {
+                                "owner_id": owner,
+                                "actor_id": owner,
+                                "source": "admin_session",
+                                "request_id": revoke_id,
+                            },
+                        ),
+                    ]
                 client.cookies.clear()
                 assert (
                     await client.get("/users/me", headers=bearer)

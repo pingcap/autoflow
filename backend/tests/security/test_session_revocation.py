@@ -13,7 +13,7 @@ from app.auth.key_policy import ApiKeyGrant
 from app.auth.api_keys import api_key_manager
 from app.auth.session_strategy import VersionedDatabaseStrategy, session_token_digest
 from app.auth.users import UserManager
-from app.models import User, UserSession, ApiKey
+from app.models import StaffActionLog, User, UserSession, ApiKey
 
 
 GRANT = ApiKeyGrant(scopes=["retrieve:chunks"], knowledge_base_ids=[1])
@@ -36,7 +36,12 @@ async def scenario(fail_revoke=False, *, database_url=None, db_timezone=None):
             await conn.run_sync(
                 lambda connection: SQLModel.metadata.create_all(
                     connection,
-                    tables=[User.__table__, UserSession.__table__, ApiKey.__table__],
+                    tables=[
+                        User.__table__,
+                        UserSession.__table__,
+                        ApiKey.__table__,
+                        StaffActionLog.__table__,
+                    ],
                 )
             )
     # SQLModel's async session supplies exec, used by the real application adapter.

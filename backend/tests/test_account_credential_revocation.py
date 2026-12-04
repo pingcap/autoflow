@@ -14,7 +14,7 @@ from app.auth.api_keys import api_key_manager
 from app.auth.db import RevokingUserDatabase
 from app.auth.key_policy import ApiKeyGrant
 from app.auth.users import UserManager, get_database_strategy, update_user_password
-from app.models import ApiKey, User, UserSession
+from app.models import ApiKey, StaffActionLog, User, UserSession
 
 
 async def check_reset(*, fail_revoke=False, database_url="sqlite+aiosqlite://"):
@@ -24,7 +24,12 @@ async def check_reset(*, fail_revoke=False, database_url="sqlite+aiosqlite://"):
             await connection.run_sync(
                 lambda bind: SQLModel.metadata.create_all(
                     bind,
-                    tables=[User.__table__, UserSession.__table__, ApiKey.__table__],
+                    tables=[
+                        User.__table__,
+                        UserSession.__table__,
+                        ApiKey.__table__,
+                        StaffActionLog.__table__,
+                    ],
                 )
             )
         async with AsyncSession(engine, expire_on_commit=False) as session:

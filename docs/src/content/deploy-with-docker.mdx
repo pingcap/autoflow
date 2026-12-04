@@ -27,18 +27,26 @@ For an existing installation, drain and stop the API, workers and other writers.
 
 ```bash
 alembic upgrade head
-python migrate_provider_credentials.py --legacy-env-file /run/secrets/previous.env
-python migrate_provider_credentials.py --legacy-env-file /run/secrets/previous.env --apply
-python migrate_provider_credentials.py
+python migrate_provider_credentials.py --include-langfuse --legacy-env-file /run/secrets/previous.env
+python migrate_provider_credentials.py --include-langfuse --legacy-env-file /run/secrets/previous.env --apply
+python migrate_provider_credentials.py --include-langfuse
 ```
 
 To rotate an existing data key, supply its private Base64 file with `--previous-data-key-file` while configuring the new key for the maintenance job. A failure rolls back credential writes. To return to a build that uses legacy encryption, restore the pre-upgrade database and its original configuration together before resuming writes. Legacy encryption provided no authentication of historical records. Review or reissue provider credentials through their issuer if exposure is suspected.
+
+### Langfuse credentials
+
+Use API and worker images containing the encrypted Langfuse settings and the matching frontend. Back up the database and current keys, then stop all API and worker replicas before upgrading or rotating the data key. The provider migration commands above use `--include-langfuse` to check or rewrite both kinds of credential in one transaction. For an existing deployment that has already migrated its model credentials, the tracing-only command is `python migrate_langfuse_credentials.py`. Run it once to preview, once with `--apply`, then once more to verify that zero records need migration. Start the upgraded services together. Restoring the previous release requires restoring its database backup and keys together.
+
+Tracing stays disabled for a legacy plaintext key until it has been migrated or replaced. In **Settings → Integrations → Langfuse**, save the registered host, public key and replacement secret together. A blank secret preserves an existing encrypted key for the same destination. **Remove saved key** stops new traces. If the old key may have been read, revoke it with the Langfuse project and restrict access to historical backups. Older frontends and scripts must upgrade to use the atomic configuration endpoint.
+
 
 
 
 Behind a reverse proxy, configure the ASGI server’s `FORWARDED_ALLOW_IPS` with only the addresses of your trusted proxies. The proxy must replace untrusted forwarded headers before passing requests to the API. Without a trusted proxy, clients behind the same connection source share its limit.
 
 Each API worker runs one password derivation at a time and allows one additional check to wait. When both places are occupied, the API returns HTTP 503 with a retry interval. Password login audit events record the outcome and keyed account and network references. Operators can use those references to correlate failures without retaining submitted credentials, email addresses or source IPs in the login event.
+
 
 
 

@@ -123,6 +123,11 @@ def main():
         action="store_true",
         help="Commit all changes after validation; default is dry-run",
     )
+    parser.add_argument(
+        "--include-langfuse",
+        action="store_true",
+        help="Migrate Langfuse and model credentials in the same transaction",
+    )
     legacy = parser.add_mutually_exclusive_group()
     legacy.add_argument("--legacy-signing-key-file", type=Path)
     legacy.add_argument(
@@ -174,6 +179,15 @@ def main():
                 previous_key=previous,
                 apply=args.apply,
             )
+            if args.include_langfuse:
+                from migrate_langfuse_credentials import migrate_session
+
+                counts = {
+                    "providers": counts,
+                    "langfuse": migrate_session(
+                        session, current, previous_key=previous, apply=args.apply
+                    ),
+                }
     except Exception as error:
         # Database/decoder errors may contain parameters or plaintext fragments.
         print(

@@ -35,23 +35,31 @@ def db(monkeypatch):
     engine.dispose()
 
 
-def save(db, name, value):
-    update_site_setting(
-        db, SimpleNamespace(id=uuid4()), "langfuse_" + name, SettingUpdate(value=value)
+def save(db, host, public_key="test-project", secret_key="test-credential"):
+    from app.api.admin_routes.langfuse import update_langfuse
+    from app.security.langfuse_settings import LangfuseUpdate, read_public_configuration
+    from fastapi import Response
+
+    return update_langfuse(
+        SimpleNamespace(id=uuid4()),
+        db,
+        LangfuseUpdate(
+            host=host,
+            public_key=public_key,
+            secret_key=secret_key,
+            revision=read_public_configuration(db)["revision"],
+        ),
+        Response(),
     )
 
 
 def test_registered_service_and_subpath_work_at_save_and_read(db, monkeypatch):
     host = "https://tracing.example.test:8443"
     monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [host])
-    save(db, "host", host + "/team/")
-    save(db, "public_key", "test-project")
-    save(db, "secret_key", "test-credential")
+    save(db, host + "/team/")
     value = read_runtime_configuration(db)
     assert value.host == host + "/team" and value.enabled
     assert "test-credential" not in repr(value)
-    save(db, "secret_key", "")
-    assert not read_runtime_configuration(db).enabled
 
 
 @pytest.mark.parametrize(
@@ -63,31 +71,21 @@ def test_registered_service_and_subpath_work_at_save_and_read(db, monkeypatch):
     ],
 )
 def test_unregistered_or_invalid_host_leaves_existing_setting_intact(db, host):
-    save(db, "host", DEFAULT_HOST)
+    save(db, DEFAULT_HOST)
     with pytest.raises(HTTPException) as failure:
-        save(db, "host", host)
+        save(db, host)
     assert failure.value.status_code == 400
     assert host not in str(failure.value.detail)
-    assert (
-        db.exec(
-            select(SiteSetting.value).where(SiteSetting.name == "langfuse_host")
-        ).one()
-        == DEFAULT_HOST
-    )
+    assert read_runtime_configuration(db).host == DEFAULT_HOST
 
 
 def test_revoking_an_origin_disables_existing_configuration(db, monkeypatch):
     host = "https://traces.example.test"
     monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [host])
-    for key, value in [
-        ("host", host),
-        ("public_key", "fixture"),
-        ("secret_key", "fixture"),
-    ]:
-        save(db, key, value)
+    save(db, host)
     assert read_runtime_configuration(db).enabled
     monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [])
-    assert read_runtime_configuration(db) == RuntimeConfiguration()
+    assert not read_runtime_configuration(db).enabled
     manager = LangfuseContextManager(None)
     with manager.observe(trace_name="offline") as trace:
         trace.update(input="fixture")
@@ -199,41 +197,34 @@ def test_stream_closes_in_its_own_context_on_disconnect():
     assert closed == ["fixture", "released"] and label.get() == ""
 
 
-def test_sensitive_writes_require_the_verified_session_for_the_same_administrator():
-    from app.api.admin_routes.site_setting import site_setting_editor
-
-    admin = SimpleNamespace(id=uuid4())
-    assert site_setting_editor("langfuse_host", admin, admin) is admin
-    assert site_setting_editor("title", admin, None) is admin
+def test_generic_setting_writer_refuses_individual_tracing_edits(db):
     for name in ("langfuse_host", "langfuse_secret_key", "langfuse_public_key"):
         with pytest.raises(HTTPException) as failure:
-            site_setting_editor(name, admin, None)
-        assert failure.value.status_code == 403
+            update_site_setting(
+                db, SimpleNamespace(id=uuid4()), name, SettingUpdate(value="test")
+            )
+        assert failure.value.status_code == 400
+    assert db.exec(select(SiteSetting)).first() is None
 
 
-def test_operator_view_reports_unregistered_legacy_host_and_audits_repairs(
-    db, monkeypatch
-):
-    from app.site_settings import SiteSettingProxy
+def test_operator_view_reports_unregistered_host_and_audits_repairs(db, monkeypatch):
+    from app.security.langfuse_settings import read_public_configuration
 
     host = "https://previous.example.test"
     monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [host])
-    save(db, "host", host + "/trace")
-    save(db, "secret_key", "fixture-private-value")
+    save(db, host + "/trace")
     monkeypatch.setattr(settings, "LANGFUSE_ALLOWED_ORIGINS", [])
-    view = SiteSettingProxy().get_all_settings(force_check_db_cache=True)[
-        "langfuse_host"
-    ]
-    assert view.value == "" and "Tracing is disabled" in view.description
-    save(db, "host", DEFAULT_HOST)
+    view = read_public_configuration(db)
+    assert view["host"] == "" and not view["registered"]
+    save(db, DEFAULT_HOST)
     rows = db.exec(select(StaffActionLog).order_by(StaffActionLog.id)).all()
-    assert len(rows) == 3
+    assert len(rows) == 2
     assert rows[0].after["origin"] == host
     assert (
-        rows[2].before == {"origin": None} and rows[2].after["origin"] == DEFAULT_HOST
+        rows[1].before == {"origin": None} and rows[1].after["origin"] == DEFAULT_HOST
     )
     assert all(row.after["actor_id"] for row in rows)
-    assert "fixture-private-value" not in str([(row.before, row.after) for row in rows])
+    assert "test-credential" not in str([(row.before, row.after) for row in rows])
 
 
 def test_cloud_collectors_require_pinned_public_addresses():

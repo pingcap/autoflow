@@ -3,11 +3,23 @@ import json
 from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field, SecretStr, ValidationError, WrapValidator
 
-from app.api.deps import CurrentSuperuserDep
-from app.security.langfuse_settings import validate_host
+from app.api.deps import AdminSessionDep, CurrentSuperuserDep, SessionDep
+from sqlmodel import select
+from app.models import SiteSetting
+from app.security.crawl_http import checked_url, origin
+from app.staff_action import create_staff_action_log
+from app.security.langfuse_settings import (
+    CONFIG_NAME,
+    ConfigurationConflict,
+    LangfuseConfigurationError,
+    LangfuseUpdate,
+    read_public_configuration,
+    save_configuration,
+    validate_host,
+)
 
 router = APIRouter()
 
@@ -63,6 +75,59 @@ def validate_settings(value, handler):
     except ValidationError:
         # Keep the typed OpenAPI schema while hiding submitted keys on validation errors.
         raise HTTPException(422, "Invalid Langfuse configuration") from None
+
+
+@router.get("/admin/langfuse")
+def get_langfuse(user: CurrentSuperuserDep, session: SessionDep, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return read_public_configuration(session)
+
+
+@router.put("/admin/langfuse")
+def update_langfuse(
+    user: AdminSessionDep,
+    session: SessionDep,
+    request: Annotated[LangfuseUpdate, WrapValidator(validate_settings)],
+    response: Response,
+):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        previous = read_public_configuration(session)
+        result = save_configuration(session, request)
+        fields = ["host", "public_key"]
+        if request.secret_key is not None or request.clear_secret:
+            fields.append("credentials")
+        setting_id = session.exec(
+            select(SiteSetting.id).where(SiteSetting.name == CONFIG_NAME)
+        ).one()
+        create_staff_action_log(
+            session,
+            "update_tracing_setting",
+            "site_settings",
+            setting_id,
+            {
+                "origin": (
+                    origin(checked_url(previous["host"]))
+                    if previous["registered"]
+                    else None
+                )
+            },
+            {
+                "origin": origin(checked_url(result["host"])),
+                "configured": result["configured"],
+                "actor_id": str(user.id),
+                "fields": fields,
+            },
+            commit=False,
+        )
+        session.commit()
+        return result
+    except ConfigurationConflict as error:
+        session.rollback()
+        raise HTTPException(409, str(error)) from None
+    except LangfuseConfigurationError as error:
+        session.rollback()
+        raise HTTPException(400, str(error)) from None
 
 
 @router.post("/admin/langfuse/test")

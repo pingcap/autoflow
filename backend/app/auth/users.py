@@ -6,7 +6,7 @@ from threading import BoundedSemaphore
 from http import HTTPStatus
 from typing import Optional
 
-from fastapi import Depends, Request, HTTPException
+from fastapi import Depends, Request, Response, HTTPException
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi_users import BaseUserManager, FastAPIUsers, UUIDIDMixin
 from fastapi_users.authentication import (
@@ -155,7 +155,9 @@ def require_admin_role(role: AdminRole | None = None):
     """Require a verified administrator session or the specified delegated role."""
 
     async def authorize(
-        request: Request, user: User | None = Depends(verified_browser_user)
+        request: Request,
+        response: Response,
+        user: User | None = Depends(verified_browser_user),
     ) -> User:
         if user is None:
             raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED)
@@ -165,6 +167,7 @@ def require_admin_role(role: AdminRole | None = None):
         context = audit_context.get()
         if context:
             context.privileged = True
+        response.headers["Cache-Control"] = "private, no-store"
         return user
 
     return authorize

@@ -6,6 +6,7 @@ jest.unstable_mockModule('../api/users', () => ({ getMe }));
 jest.unstable_mockModule('../components/admin-page-layout', () => ({ AdminPageLayout: () => null }));
 jest.unstable_mockModule('../app/(main)/knowledge-base-imports/imports', () => ({ KnowledgeBaseImports: () => null }));
 
+jest.unstable_mockModule('../app/(main)/knowledge-base-imports/imports', () => ({ KnowledgeBaseImports: () => null }));
 const { default: AdminLayout } = await import('../app/(main)/(admin)/layout');
 const { default: UserLayout } = await import('../app/(main)/(user)/layout');
 
@@ -67,4 +68,13 @@ test('the usage role opens the reports while the general administration layout s
   await expect(UsageLayout({ children: 'Reports' })).rejects.toMatchObject(notFound);
   getMe.mockResolvedValue({ ...member, is_superuser: true });
   await expect(UsageLayout({ children: 'Reports' })).resolves.toHaveProperty('props.children', 'Reports');
+});
+
+test('file import access follows its own session grant', async () => {
+  const { default: ImportsPage } = await import('../app/(main)/knowledge-base-imports/page');
+  getMe.mockResolvedValue({ ...member, admin_roles: ['knowledge_base_operator'] });
+  await expect(ImportsPage()).resolves.toBeDefined();
+  await expect(AdminLayout({ children: 'Settings' })).rejects.toMatchObject({ digest: 'NEXT_HTTP_ERROR_FALLBACK;404' });
+  getMe.mockResolvedValue({ ...member, admin_roles: ['usage_analyst'] });
+  await expect(ImportsPage()).rejects.toMatchObject({ digest: 'NEXT_HTTP_ERROR_FALLBACK;404' });
 });

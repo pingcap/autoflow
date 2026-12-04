@@ -94,7 +94,8 @@ def test_registration_validates_all_uploads_before_persisting(
         lambda *args, **kwargs: SimpleNamespace(id=8),
     )
 
-    def add(session, kb, item):
+    def add(session, kb, item, *, actor_id):
+        assert actor_id == owner
         assert item.user_id == owner
         item.id = 9
         return item

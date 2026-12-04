@@ -47,16 +47,27 @@ def create_kb_datasource(
             config=create.config,
         )
         new_data_source = knowledge_base_repo.add_kb_datasource(
-            session, kb, new_data_source
+            session, kb, new_data_source, actor_id=user.id
         )
 
-        import_documents_from_kb_datasource.delay(kb_id, new_data_source.id)
+        source_id = new_data_source.id
+        try:
+            import_documents_from_kb_datasource.delay(kb_id, source_id)
+        except Exception as exc:
+            logger.exception("Queue submission failed for data source %s", source_id)
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Data source #{source_id} was saved in knowledge base #{kb_id}. "
+                    "Ask an administrator to check its import status before resubmitting."
+                ),
+            ) from exc
 
         return new_data_source
     except FileUploadUnavailable as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except KBNotFound as e:
-        raise e
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(
             f"Failed to create data source for knowledge base #{kb_id}: {e}", exc_info=e

@@ -489,21 +489,44 @@ class KnowledgeBaseRepo(BaseRepo):
         return data_source
 
     def add_kb_datasource(
-        self, session: Session, kb: KnowledgeBase, data_source: DataSource
+        self,
+        session: Session,
+        kb: KnowledgeBase,
+        data_source: DataSource,
+        *,
+        actor_id: UUID,
     ) -> DataSource:
-        self.lock_active_ids(session, [kb.id])
-        if data_source.id is not None and self.lock_datasource(session, data_source.id):
-            # Reattaching a source cancels unprocessed retirement of this pair.
-            removal = session.get(
-                PendingDataSourceRemoval, (kb.id, data_source.id), with_for_update=True
+        try:
+            self.lock_active_ids(session, [kb.id])
+            if data_source.id is not None and self.lock_datasource(
+                session, data_source.id
+            ):
+                # Reattaching a source cancels unprocessed retirement of this pair.
+                removal = session.get(
+                    PendingDataSourceRemoval,
+                    (kb.id, data_source.id),
+                    with_for_update=True,
+                )
+                if removal is not None:
+                    session.delete(removal)
+            session.add(data_source)
+            kb.data_sources.append(data_source)
+            session.add(kb)
+            session.flush()
+            entry = record_admin_change(
+                session,
+                "attach_knowledge_base_source",
+                kb.__tablename__,
+                kb.id,
+                actor_id,
+                {"data_source_id"},
             )
-            if removal is not None:
-                session.delete(removal)
-        session.add(data_source)
-        kb.data_sources.append(data_source)
-
-        session.add(kb)
-        session.commit()
+            entry.knowledge_base_id = kb.id
+            entry.after = {"actor_id": entry.actor_id, "data_source_id": data_source.id}
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
         session.refresh(data_source)
 
         return data_source

@@ -46,6 +46,7 @@ jobs:
           AUTOFLOW_TEST_LOGIN_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
         run: |
           SECRET_KEY="$(uv run --no-sync python -c 'import secrets;print(secrets.token_hex(32))')"
-          export SECRET_KEY
+          DATA_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+          export SECRET_KEY DATA_ENCRYPTION_KEY
           # The provider compatibility tests require live models and provider credentials.
           uv run --no-sync python -m pytest -q -o log_cli=false tests --ignore=tests/test_llms.py

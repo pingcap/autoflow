@@ -38,4 +38,6 @@ jobs:
           LITELLM_LOCAL_MODEL_COST_MAP: 'True'
         run: |
           export SECRET_KEY="$(uv run --no-sync python -c 'import secrets;print(secrets.token_hex(32))')"
+          DATA_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+          export DATA_ENCRYPTION_KEY
           uv run --no-sync python -m pytest -q tests/test_external_chat_stream.py tests/test_chat_source_visibility.py tests/test_chat_verification_persistence.py

@@ -19,6 +19,22 @@ Use the same Redis database, `SECRET_KEY`, `GENERATION_QUOTA_NAMESPACE` and `GEN
 
 The recommendations GET endpoint reads saved results. To populate a missing result, the chat owner can POST with `?refresh=false`. Explicit refresh uses POST with the default `refresh=true`. A shared reader supplies the conversation UUID in `X-Chat-Id` when reading cached questions.
 
+### Provider credential encryption
+
+Fresh installations need an independent, persistent `DATA_ENCRYPTION_KEY`. Generate 32 random bytes encoded in Base64 (for example, `openssl rand -base64 32`) and configure the same value on every API, worker and maintenance job. Keep this key in your deployment's secret store. The current signing key can continue serving its existing authentication purposes.
+
+For an existing installation, drain and stop the API, workers and other writers. Keep a restorable database backup and a private copy of the old environment, including the original signing key. With the new backend image and both keys configured, run the normal schema upgrade, then run the commands below in the backend container. Mount a private regular file read-only at the indicated path. Its owner must be the user running the maintenance command (UID 10001 in the bundled image), with permissions such as 0400 or 0600. The first command validates every non-null credential in the chat model, embedding and reranker tables. The second rewrites those needing migration in a single transaction. Check that a final dry run reports zero remaining before restarting the upgraded services.
+
+```bash
+alembic upgrade head
+python migrate_provider_credentials.py --legacy-env-file /run/secrets/previous.env
+python migrate_provider_credentials.py --legacy-env-file /run/secrets/previous.env --apply
+python migrate_provider_credentials.py
+```
+
+To rotate an existing data key, supply its private Base64 file with `--previous-data-key-file` while configuring the new key for the maintenance job. A failure rolls back credential writes. To return to a build that uses legacy encryption, restore the pre-upgrade database and its original configuration together before resuming writes. Legacy encryption provided no authentication of historical records. Review or reissue provider credentials through their issuer if exposure is suspected.
+
+
 
 Behind a reverse proxy, configure the ASGI server’s `FORWARDED_ALLOW_IPS` with only the addresses of your trusted proxies. The proxy must replace untrusted forwarded headers before passing requests to the API. Without a trusted proxy, clients behind the same connection source share its limit.
 

@@ -12,6 +12,7 @@ x-backend-environment: &backend-environment
   TIDB_DATABASE: test
   TIDB_SSL: "false"
   SECRET_KEY: ${E2E_BACKEND_SECRET_KEY:-}
+  DATA_ENCRYPTION_KEY: ${E2E_DATA_ENCRYPTION_KEY:-}
 
 services:
   redis:

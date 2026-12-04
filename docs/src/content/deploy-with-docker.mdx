@@ -143,6 +143,10 @@ the image they install; check that release's runtime user before changing permis
 
 ## Configuration
 
+To grant read-only access to the usage dashboard, set `ADMIN_ROLE_GRANTS` to a JSON object mapping an active, verified account's UUID to `["usage_analyst"]`. The account can find its UUID at `GET /api/v1/users/me`. For example, `ADMIN_ROLE_GRANTS='{"00000000-0000-4000-8000-000000000001":["usage_analyst"]}'` grants the role to that example UUID. The default is an empty object. Apply the same configuration to all API replicas and restart them after changing a grant.
+
+The role uses a signed-in browser session and can read daily chat counts by user category and source origin on the **Dashboard**. Administrators can also use these reports through their browser sessions. Before upgrading, migrate any automation using bearer API keys for the two usage reports. Both endpoints require a session after the upgrade.
+
 Serve the application over HTTPS in staging and production. The login cookie defaults to `Secure` and expires after 24 hours. The backend applies the same lifetime to database sessions, including existing sessions. Users with older sessions will need to sign in again after an upgrade.
 
 The backend defaults to the production environment. Swagger UI, ReDoc and the OpenAPI schema are disabled by default. Set `ENABLE_API_DOCS=true` in the backend environment and restart the service to publish them to everyone with network access to the backend.

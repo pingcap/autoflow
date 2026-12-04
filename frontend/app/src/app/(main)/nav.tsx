@@ -1,6 +1,7 @@
 'use client';
 
 import { logout } from '@/api/auth';
+import { hasAdminRole } from '@/lib/admin-roles';
 import type { PublicWebsiteSettings } from '@/api/site-settings';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { Branding } from '@/components/branding';
@@ -59,11 +60,12 @@ function NavContent () {
     },
   ];
 
+  const dashboard = { href: '/stats/trending', title: 'Dashboard', icon: ActivitySquareIcon };
   if (user?.is_superuser) {
     groups.push({
       title: 'Admin',
       items: [
-        { href: '/stats/trending', title: 'Dashboard', icon: ActivitySquareIcon },
+        dashboard,
         {
           href: '/knowledge-bases',
           title: 'Knowledge Bases',
@@ -111,6 +113,8 @@ function NavContent () {
       ],
       sectionProps: { className: 'mt-auto mb-0' },
     });
+  } else if (hasAdminRole(user, 'usage_analyst')) {
+    groups.push({ title: 'Admin', items: [dashboard], sectionProps: { className: 'mt-auto mb-0' } });
   }
 
   if (user?.is_superuser) {

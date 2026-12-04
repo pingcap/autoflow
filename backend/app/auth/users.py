@@ -23,7 +23,7 @@ from fastapi_users.exceptions import (
 )
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.core.config import settings
+from app.core.config import AdminRole, settings
 from app.core.db import get_db_async_session
 from app.models import User, UserSession
 from app.auth.db import get_user_db, get_user_session_db
@@ -123,16 +123,14 @@ auth_backend = AuthenticationBackend(
 )
 
 fastapi_users = FastAPIUsers[User, uuid.UUID](get_user_manager, [auth_backend])
+verified_session_user = fastapi_users.current_user(
+    optional=True, active=True, verified=True
+)
 
 
-# Following methods are used to get the current user from the request,
-# They all support both session cookies and API keys for authentication,
-# it will first check for a session cookie, if not found, then check for an API key.
 async def current_user(
     request: Request,
-    user: User = Depends(
-        fastapi_users.current_user(optional=True, active=True, verified=True)
-    ),
+    user: User | None = Depends(verified_session_user),
     session: AsyncSession = Depends(get_db_async_session),
 ) -> User:
     if user:
@@ -146,9 +144,20 @@ async def current_user(
     return user
 
 
-verified_session_user = fastapi_users.current_user(
-    optional=True, active=True, verified=True
-)
+def admin_roles(user: User) -> frozenset[AdminRole]:
+    if not user.is_active or not user.is_verified:
+        return frozenset()
+    return settings.ADMIN_ROLE_GRANTS.get(user.id, frozenset())
+
+
+async def usage_analyst(
+    user: User | None = Depends(verified_session_user),
+) -> User:
+    if user is None:
+        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED)
+    if not user.is_superuser and AdminRole.USAGE_ANALYST not in admin_roles(user):
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN)
+    return user
 
 
 async def current_superuser(

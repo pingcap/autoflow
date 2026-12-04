@@ -9,6 +9,7 @@ from app.auth.users import (
     fastapi_users,
     current_user,
     current_superuser,
+    usage_analyst,
     optional_current_user,
 )
 
@@ -22,6 +23,7 @@ OptionalUserDep = Annotated[User | None, Depends(optional_current_user)]
 # Dependencies for current user and superuser, it will return 401 if user is not authenticated
 CurrentUserDep = Annotated[User, Depends(current_user)]
 CurrentSuperuserDep = Annotated[User, Depends(current_superuser)]
+UsageAnalystDep = Annotated[User, Depends(usage_analyst)]
 
 # Sensitive administrative writes require the verified browser session.
 AdminSessionDep = Annotated[

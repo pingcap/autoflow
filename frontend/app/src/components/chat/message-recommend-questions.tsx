@@ -17,7 +17,11 @@ export function MessageRecommendQuestions ({ assistant, canContinue }: { assista
   const finishedAt = useChatMessageField(assistant, 'finished_at');
   const chatId = useChatMessageField(assistant, 'chat_id');
   const shouldPerformRequest = !isNotFinished(state) && !!finishedAt;
-  const { data, mutate, isLoading } = useSWR(assistant && chatId && shouldPerformRequest && `chat.${chatId}.messages.${assistant.id}.recommend-questions`, () => getChatMessageRecommendedQuestions(assistant!.id, chatId), { revalidateOnFocus: false });
+  const { data, mutate, isLoading, error } = useSWR(
+    assistant && chatId && shouldPerformRequest && ['chat-recommendations', chatId, assistant.id, canContinue],
+    () => getChatMessageRecommendedQuestions(assistant!.id, chatId, canContinue),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  );
 
   const [reloading, setReloading] = useState(false);
   const [reloadError, setReloadError] = useState<unknown>();
@@ -26,6 +30,7 @@ export function MessageRecommendQuestions ({ assistant, canContinue }: { assista
     if (!assistant || !shouldPerformRequest) {
       return;
     }
+    setReloadError(undefined);
     setReloading(true);
     reloadChatMessageRecommendedQuestions(assistant.id)
       .then(res => mutate(res, { revalidate: false }), error => setReloadError(error))
@@ -33,6 +38,8 @@ export function MessageRecommendQuestions ({ assistant, canContinue }: { assista
         setReloading(false);
       });
   };
+
+  const requestError = reloadError ?? error;
 
   if (!shouldPerformRequest || (!canContinue && !data?.length)) {
     return null;
@@ -56,10 +63,10 @@ export function MessageRecommendQuestions ({ assistant, canContinue }: { assista
             <RefreshCwIcon className={cn('size-4 repeat-infinite', (isLoading || reloading) && 'animate-spin')} />
           </button>}
         </div>
-        {!!reloadError && (
+        {!!requestError && (
           <Alert>
-            <AlertTitle>Failed to reload recommended questions</AlertTitle>
-            <AlertDescription>{getErrorMessage(reloadError)}</AlertDescription>
+            <AlertTitle>Could not load recommended questions</AlertTitle>
+            <AlertDescription>{getErrorMessage(requestError)}</AlertDescription>
           </Alert>
         )}
         <ul className="">

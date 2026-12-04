@@ -19,14 +19,14 @@ priority_sep=$(printf '\006\026')
 set -- '~default' '~evaluation' '~celery' '~celery-task-meta-*' '~celery-taskset-meta-*' \
     "~default${priority_sep}[369]" "~evaluation${priority_sep}[369]" "~celery${priority_sep}[369]" \
     '~_kombu.binding.*' '~*.celery.pidbox' "~*.celery.pidbox${priority_sep}[369]" '~celeryev.*' \
-    '~unacked' '~unacked_index' '~unacked_mutex' '~af:login:*'
+    '~unacked' '~unacked_index' '~unacked_mutex' '~af:login:*' '~af:gen:*'
 {
     printf 'user default reset on #%s' "${digest%% *}"
     printf ' %s' "$@"
     printf ' %s' +ping +auth +select +multi +exec +discard +watch +unwatch \
-        +get +mget +set +setex +del +exists +incr +expire +pexpire +pttl \
+        +get +mget +set +setex +del +exists +incr +expire +pexpire +pexpireat +pttl +time \
         +lpush +rpush +rpop +brpop +llen +lrange +sadd +srem +smembers \
-        +hset +hget +hdel +zadd +zrem +zrange +zrevrangebyscore +zcount \
+        +hset +hget +hdel +zadd +zrem +zrange +zrevrangebyscore +zremrangebyscore +zcount +zcard \
         +publish +subscribe +unsubscribe +psubscribe +punsubscribe \
         +eval +evalsha '+script|load' '+script|exists'
     printf '\n'

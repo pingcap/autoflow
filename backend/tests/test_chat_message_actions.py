@@ -80,8 +80,20 @@ def test_shared_reader_can_read_cached_questions_without_calling_model(
         req("h2.reader"), response, db, None, 1, message.chat_id
     ) == ["Saved?"]
     assert response.headers["cache-control"] == "private, no-store"
+    assert "X-Recommendations-Cache" not in response.headers
+    args = (req("h2.reader"), response, db, None, 1)
+    for supplied in (None, uuid4()):
+        for refresh in (True, False):
+            with pytest.raises(HTTPException) as missing:
+                routes.refresh_recommended_questions(
+                    *args, refresh=refresh, shared_chat_id=supplied
+                )
+            assert missing.value.status_code == 404
+    assert routes.refresh_recommended_questions(
+        *args, refresh=False, shared_chat_id=message.chat_id
+    ) == ["Saved?"]
     with pytest.raises(HTTPException) as error:
-        routes.refresh_recommended_questions(req("h2.reader"), response, db, None, 1)
+        routes.refresh_recommended_questions(*args, shared_chat_id=message.chat_id)
     assert error.value.status_code == 403
     provider.assert_not_called()
 
@@ -103,14 +115,35 @@ def test_creator_can_generate_and_refresh_without_losing_previous_result(
         chat_service.ChatEngineConfig, "from_engine", lambda *_a, **_kw: config
     )
     args = (req("h2.fixture-one"), Response(), db, None, 1)
+    limiter = Mock()
+    monkeypatch.setattr(
+        "app.security.generation.get_generation_limiter", lambda: limiter
+    )
+    assert routes.get_recommended_questions(*args) == []
+    assert args[1].headers["X-Recommendations-Cache"] == "miss"
+    limiter.acquire.assert_not_called()
+    model.predict.assert_not_called()
+    assert routes.refresh_recommended_questions(*args, refresh=False) == ["First?"]
+    assert routes.refresh_recommended_questions(*args, refresh=False) == ["First?"]
     assert routes.get_recommended_questions(*args) == ["First?"]
-    assert routes.get_recommended_questions(*args) == ["First?"]
+    assert limiter.acquire.call_count == 1
     with pytest.raises(HTTPException):
         routes.refresh_recommended_questions(*args)
     assert chat_service.read_chat_message_recommend_questions(db, 1) == ["First?"]
     assert routes.refresh_recommended_questions(*args) == ["Second?"]
     assert chat_service.read_chat_message_recommend_questions(db, 1) == ["Second?"]
     assert model.predict.call_count == 4
+    assert limiter.acquire.call_count == 3
+    assert limiter.acquire.return_value.close.call_count == 3
+
+
+def test_empty_cached_list_requires_no_generation(db, message):
+    db.add(RecommendQuestion(chat_message_id=1, questions=[]))
+    db.commit()
+    args = (req("h2.fixture-one"), Response(), db, None, 1)
+    assert routes.get_recommended_questions(*args) == []
+    assert "X-Recommendations-Cache" not in args[1].headers
+    assert routes.refresh_recommended_questions(*args, refresh=False) == []
 
 
 @pytest.mark.parametrize("options", [{}, {"further_questions": False}])

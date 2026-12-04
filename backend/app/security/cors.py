@@ -14,4 +14,5 @@ def add_credentialed_cors(app: FastAPI, settings: Settings) -> None:
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
+            expose_headers=["X-Recommendations-Cache"],
         )

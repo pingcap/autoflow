@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from datetime import datetime, UTC
 from typing import List, Optional, Generator, Tuple, Any
 from uuid import UUID
@@ -64,6 +65,7 @@ class ChatFlow:
         engine_name: str = "default",
         chat_id: Optional[UUID] = None,
         trusted_evaluation: bool = False,
+        on_authorized: Callable[[UUID], None] | None = None,
     ) -> None:
         self.chat_id = chat_id
         self.db_session = db_session
@@ -85,6 +87,8 @@ class ChatFlow:
                 self.db_chat_obj.engine, need_public=need_public
             )
             self.db_chat_engine = self.engine_config.get_db_chat_engine()
+            if on_authorized is not None:
+                on_authorized(chat_id)
             logger.info("Initializing an existing chat")
             self.chat_history = [
                 ChatMessage(role=m.role, content=m.content, additional_kwargs={})
@@ -100,17 +104,20 @@ class ChatFlow:
                 ChatMessage(role=MessageRole.USER, content=message.content)
                 for message in chat_messages[:-1]
             ]
+            new_chat = DBChat(
+                title=self.user_question[:100],
+                engine_id=self.db_chat_engine.id,
+                engine_options=self.engine_config.screenshot(),
+                user_id=self.user.id if self.user else None,
+                browser_id=self.browser_id,
+                origin=origin,
+                visibility=ChatVisibility.PRIVATE,
+            )
+            if on_authorized is not None:
+                on_authorized(new_chat.id)
             self.db_chat_obj = chat_repo.create_with_history(
                 self.db_session,
-                DBChat(
-                    title=self.user_question[:100],
-                    engine_id=self.db_chat_engine.id,
-                    engine_options=self.engine_config.screenshot(),
-                    user_id=self.user.id if self.user else None,
-                    browser_id=self.browser_id,
-                    origin=origin,
-                    visibility=ChatVisibility.PRIVATE,
-                ),
+                new_chat,
                 [message.content for message in self.chat_history],
             )
             chat_id = self.db_chat_obj.id

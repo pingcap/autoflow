@@ -32,6 +32,7 @@ services:
     ports:
       - "3001:3000"
     environment:
+      BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:-}
       BASE_URL: http://backend:8080
     depends_on:
       - backend

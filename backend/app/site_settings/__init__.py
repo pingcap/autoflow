@@ -42,10 +42,7 @@ def allow_post_verification(session: Session, *, internal_evaluation: bool) -> b
             )
         ).all()
     values = dict(rows)
-    return all(
-        values.get(name, getattr(default_settings, name).default) is True
-        for name in names
-    )
+    return all(values.get(name) is True for name in names)
 
 
 def get_db_last_updated_at(session: Session):

@@ -47,7 +47,7 @@ Each API worker runs one password derivation at a time and allows one additional
     - `DATA_ENCRYPTION_KEY`: base64 encoding of 32 independently generated random bytes.
       Configure both through your secret store and keep `.env` private (`chmod 600 .env`).
       Never reuse a signing key as an encryption key or commit these values.
-    - `TIDB_HOST`, `TIDB_USER`, `TIDB_PASSWORD` and `TIDB_DATABASE`: you can get these values from the TiDB cluster you set up before.
+    - `TIDB_HOST`, `TIDB_USER`, `TIDB_PASSWORD` and `TIDB_DATABASE`: you can get these values from the TiDB cluster you set up before. Use a dedicated account with a password and privileges on the application database, including the schema changes needed by migrations and knowledge base creation. Before upgrading an existing deployment, configure this account for the API, worker, and migration command. Staging and production refuse to start with a root account or a blank password. Disposable local development environments can select `ENVIRONMENT=local`.
       - Note: if you are using a self-managed TiDB cluster, you need to set `TIDB_SSL=false`.
     - `EMBEDDING_MAX_TOKENS`: set them according to the embedding model you choose before, it can not be changed after the deployment.(We will remove it in the future, and move it to the admin panel)
 
@@ -166,7 +166,11 @@ ADMIN_ROLE_GRANTS='{"00000000-0000-4000-8000-000000000001":["usage_analyst"]}'
 
 The example UUID represents a fixture. Existing superusers retain access to all administration. Use an ordinary account for a delegated role so the account receives only the listed capabilities.
 
+The production frontend sends HSTS for its own host for one year. Its Content Security Policy gives each rendered page a fresh script nonce and prevents other sites from framing the application. Preserve these headers at the reverse proxy and serve dynamic HTML without shared caching. For an embedded chat, use the [JavaScript widget](./javascript.mdx). The policy allows inline styles for the editor and widget, and HTTPS connections for configured verification services and analytics.
+
 The backend defaults to the production environment. Swagger UI, ReDoc and the OpenAPI schema are disabled by default. Set `ENABLE_API_DOCS=true` in the backend environment and restart the service to publish them to everyone with network access to the backend.
+
+Staging and production API responses also send HSTS and disable framing and MIME sniffing. API data and downloaded files use a policy that blocks active content. The optional Swagger and ReDoc pages can still load their documentation assets.
 
 Set `SESSION_COOKIE_MAX_AGE` in seconds to choose a lifetime between one minute and 90 days. A local HTTP development instance can use `ENVIRONMENT=local` and `SESSION_COOKIE_SECURE=false` in its backend environment.
 

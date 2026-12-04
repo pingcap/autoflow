@@ -211,6 +211,14 @@ def test_verification_uses_explicit_token_and_preserves_result(
                     "INSERT INTO site_settings VALUES ('enable_post_verifications_for_widgets', 'true')"
                 )
             )
+        assert flow._post_verification("question", "answer", uuid4(), 1) is None
+        assert calls == []
+        with db.begin() as writer:
+            writer.execute(
+                text(
+                    "INSERT INTO site_settings VALUES ('enable_post_verifications', 'true')"
+                )
+            )
         assert (
             flow._post_verification("question", "answer", uuid4(), 1)
             == origin + "/verify/123"

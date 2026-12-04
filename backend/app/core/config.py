@@ -9,10 +9,8 @@ from pydantic import (
     AnyUrl,
     Field,
     HttpUrl,
-    MySQLDsn,
     SecretStr,
     computed_field,
-    field_serializer,
     field_validator,
     model_validator,
 )
@@ -226,35 +224,24 @@ class Settings(BaseSettings):
 
     EVALUATION_OPENAI_API_KEY: SecretStr | None = None
 
-    @computed_field(repr=False)  # type: ignore[misc]
-    @property
-    def SQLALCHEMY_DATABASE_URI(self) -> MySQLDsn:
+    def _database_uri(self, scheme: str) -> MultiHostUrl:
         return MultiHostUrl.build(
-            scheme="mysql+pymysql",
-            username=self.TIDB_USER,
-            # TODO: remove quote after following issue is fixed:
-            # https://github.com/pydantic/pydantic/issues/8061
-            password=quote(self.TIDB_PASSWORD.get_secret_value()),
+            scheme=scheme,
+            username=quote(self.TIDB_USER, safe=""),
+            password=quote(self.TIDB_PASSWORD.get_secret_value(), safe=""),
             host=self.TIDB_HOST,
             port=self.TIDB_PORT,
             path=self.TIDB_DATABASE,
         )
 
-    @computed_field(repr=False)  # type: ignore[misc]
+    # Connection URIs carry the usable password. Keep them out of settings dumps.
     @property
-    def SQLALCHEMY_ASYNC_DATABASE_URI(self) -> MySQLDsn:
-        return MultiHostUrl.build(
-            scheme="mysql+asyncmy",
-            username=self.TIDB_USER,
-            password=quote(self.TIDB_PASSWORD.get_secret_value()),
-            host=self.TIDB_HOST,
-            port=self.TIDB_PORT,
-            path=self.TIDB_DATABASE,
-        )
+    def SQLALCHEMY_DATABASE_URI(self) -> MultiHostUrl:
+        return self._database_uri("mysql+pymysql")
 
-    @field_serializer("SQLALCHEMY_DATABASE_URI", "SQLALCHEMY_ASYNC_DATABASE_URI")
-    def redact_database_uri(self, value):
-        return "<redacted database connection>"
+    @property
+    def SQLALCHEMY_ASYNC_DATABASE_URI(self) -> MultiHostUrl:
+        return self._database_uri("mysql+asyncmy")
 
     @model_validator(mode="after")
     def _validate_secrets(self) -> Self:

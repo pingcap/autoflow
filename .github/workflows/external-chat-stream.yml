@@ -35,9 +35,12 @@ jobs:
       - name: Verify the stream reader and chat response policy
         env:
           ENVIRONMENT: local
+          TIDB_USER: test_service
           TIDB_DATABASE: test
           LITELLM_LOCAL_MODEL_COST_MAP: 'True'
         run: |
           export SECRET_KEY="$(uv run --no-sync python -c 'import secrets;print(secrets.token_hex(32))')"
-          export DATA_ENCRYPTION_KEY="$(uv run --no-sync python -c 'import base64,secrets;print(base64.b64encode(secrets.token_bytes(32)).decode())')"
+          DATA_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+          TIDB_PASSWORD="$(openssl rand -hex 32)"
+          export DATA_ENCRYPTION_KEY TIDB_PASSWORD
           uv run --no-sync python -m pytest -q tests/security/test_external_engine.py tests/test_external_chat_stream.py tests/test_chat_source_visibility.py tests/test_chat_verification_persistence.py

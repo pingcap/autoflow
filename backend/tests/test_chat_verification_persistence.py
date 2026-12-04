@@ -116,31 +116,66 @@ def test_completed_answer_is_saved_when_verification_is_optional(
         assert "private-provider-detail" not in caplog.text
 
 
-def test_verification_uses_committed_settings_and_server_side_context(tmp_path):
-    from app.site_settings import allow_post_verification
-
+def test_verification_uses_committed_settings_and_server_side_context(
+    tmp_path, monkeypatch
+):
     db = create_engine(f"sqlite:///{tmp_path / 'settings.db'}")
     with db.begin() as conn:
         conn.exec_driver_sql(
             "CREATE TABLE site_settings (name TEXT PRIMARY KEY, value JSON)"
         )
+    verifier_url = "https://verifier.example.test/jobs"
+    provider = Mock(return_value={"job_id": 42})
+    monkeypatch.setattr(
+        settings, "VERIFICATION_ALLOWED_ORIGINS", ["https://verifier.example.test"]
+    )
+    monkeypatch.setattr(chat_flow, "post_service_json", provider)
+    flow = chat_flow.ChatFlow.__new__(chat_flow.ChatFlow)
+    flow.engine_config = ChatEngineConfig(post_verification_url=verifier_url)
+    flow._trace_manager = Mock()
+    flow._trace_manager.span.return_value = nullcontext(Mock())
+    chat_id = uuid4()
+
+    def check_dispatch(*, evaluations, public):
+        for internal, expected in ((True, evaluations), (False, public)):
+            flow.internal_evaluation = internal
+            provider.reset_mock()
+            result = flow._post_verification(
+                "Sample question", "Sample answer", chat_id, 1
+            )
+            if expected:
+                provider.assert_called_once()
+                assert result == f"{verifier_url}/42"
+            else:
+                provider.assert_not_called()
+                assert result is None
+
     with Session(db) as chat:
-        assert not allow_post_verification(chat, internal_evaluation=False)
-        assert allow_post_verification(chat, internal_evaluation=True)
+        flow.db_session = chat
+        check_dispatch(evaluations=False, public=False)
         with db.begin() as writer:
             writer.exec_driver_sql(
                 "INSERT INTO site_settings VALUES ('enable_post_verifications_for_widgets','true')"
             )
-        assert allow_post_verification(chat, internal_evaluation=False)
+        check_dispatch(evaluations=False, public=False)
         with db.begin() as writer:
             writer.exec_driver_sql(
-                "INSERT INTO site_settings VALUES ('enable_post_verifications','false')"
+                "INSERT INTO site_settings VALUES ('enable_post_verifications','true')"
             )
-        assert not allow_post_verification(chat, internal_evaluation=False)
-        assert not allow_post_verification(chat, internal_evaluation=True)
+        check_dispatch(evaluations=True, public=True)
+        with db.begin() as writer:
+            writer.exec_driver_sql(
+                "DELETE FROM site_settings WHERE name='enable_post_verifications_for_widgets'"
+            )
+        check_dispatch(evaluations=True, public=False)
+        with db.begin() as writer:
+            writer.exec_driver_sql(
+                "UPDATE site_settings SET value='false' WHERE name='enable_post_verifications'"
+            )
+        check_dispatch(evaluations=False, public=False)
         with db.begin() as writer:
             writer.exec_driver_sql(
                 """UPDATE site_settings SET value='"true"' WHERE name='enable_post_verifications'"""
             )
-        assert not allow_post_verification(chat, internal_evaluation=True)
+        check_dispatch(evaluations=False, public=False)
     db.dispose()

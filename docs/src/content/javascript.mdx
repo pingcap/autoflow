@@ -13,7 +13,7 @@ If you want to embed the JavaScript snippet into your other website, you need to
 BACKEND_CORS_ORIGINS=https://your-domain.com
 ```
 
-List each trusted browser origin, separated by commas. Include the scheme and any non-default port. Remove the legacy `BACKEND_CORS_ORIGIN_REGEXP` setting before starting the service. Both API entrypoints require exact origins.
+List each trusted browser origin, separated by commas. Include the scheme and any non-default port. The frontend uses the same list for widget feature discovery. On separate frontend and backend deployments, set `BACKEND_CORS_ORIGINS` on both services. With no registered origin, feature discovery is available to same-origin pages only. Widgets can still start with optional features disabled if feature discovery is unavailable. Remove the legacy `BACKEND_CORS_ORIGIN_REGEXP` setting before starting the service. Both API entrypoints require exact origins.
 
 * Step 2: Restart your service
 

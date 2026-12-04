@@ -10,6 +10,7 @@ from sqlmodel import Session, SQLModel, create_engine
 
 from app.api.routes import index
 from app.api.routes.models import OptionalConfigStatus, RequiredConfigStatus
+from app.auth.session_strategy import session_token_digest
 from app.core.config import settings
 from app.core.db import get_db_async_session, get_db_session
 from app.models import ChatEngine, LLM, RerankerModel, User, UserSession
@@ -72,7 +73,11 @@ def test_bootstrap_only_exposes_private_migration_ids_to_verified_admin_sessions
                 )
                 session.add(user)
                 session.flush()
-                session.add(UserSession(token="local-session", user_id=user.id))
+                session.add(
+                    UserSession(
+                        token=session_token_digest("local-session"), user_id=user.id
+                    )
+                )
             session.commit()
         required = RequiredConfigStatus(
             default_llm=True,

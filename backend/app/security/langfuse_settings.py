@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 
+from sqlalchemy import String, cast
 from sqlmodel import Session, select
 
 from app.core.config import settings
@@ -19,6 +20,20 @@ CLOUD_ORIGINS = {
 
 TRACING_SETTINGS = {"langfuse_host", "langfuse_public_key", "langfuse_secret_key"}
 INVALID_HOST_NOTICE = "Tracing is disabled. Register this Langfuse origin in LANGFUSE_ALLOWED_ORIGINS or choose a supported Langfuse Cloud region."
+
+
+def has_saved_secret(session: Session) -> bool:
+    # A nonempty JSON string has at least one character between its quotes.
+    # Only the row ID leaves the database.
+    return (
+        session.exec(
+            select(SiteSetting.id).where(
+                SiteSetting.name == "langfuse_secret_key",
+                cast(SiteSetting.value, String).like('"_%"'),
+            )
+        ).first()
+        is not None
+    )
 
 
 class LangfuseConfigurationError(ValueError):

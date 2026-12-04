@@ -1,0 +1,64 @@
+name: Verify 0.4 tracing settings
+
+on:
+  pull_request:
+    branches: [v0.4.1]
+    paths:
+      - '.github/workflows/verify-04-tracing.yml'
+      - 'backend/app/api/admin_routes/site_setting.py'
+      - 'backend/app/site_settings/**'
+      - 'backend/tests/test_tracing_settings.py'
+      - 'frontend/**'
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend on ${{ matrix.runner }} with ${{ matrix.release.version }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        release:
+          - version: '0.4.0'
+            digest: sha256:45f361ac0fe01b255c516b8824285263307cf4d7efcfa769826f5f4979937721
+          - version: '0.4.1'
+            digest: sha256:00901457701c0c7965f06534506a8912e1665df8310e369a611b0554ec0f998a
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Exercise the patched settings in the release image
+        env:
+          IMAGE: tidbai/backend:${{ matrix.release.version }}@${{ matrix.release.digest }}
+        run: |
+          docker run --rm --network none --entrypoint python -w /app \
+            -e ENVIRONMENT=staging -e SECRET_KEY=offline-test-configuration-for-compatibility \
+            -e TIDB_DATABASE=test -e TIDB_SSL=false -e PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+            -v "$PWD/backend/app/api/admin_routes/site_setting.py:/app/app/api/admin_routes/site_setting.py:ro" \
+            -v "$PWD/backend/app/site_settings/__init__.py:/app/app/site_settings/__init__.py:ro" \
+            -v "$PWD/backend/app/site_settings/types.py:/app/app/site_settings/types.py:ro" \
+            -v "$PWD/backend/tests:/app/tests:ro" \
+            "$IMAGE" -m pytest -q -p no:cacheprovider tests/test_tracing_settings.py
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: frontend/.nvmrc
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter app test --runInBand --coverage=false --runTestsByPath src/components/settings/IntegrationsSettings.test.tsx

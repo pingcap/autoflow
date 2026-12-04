@@ -208,11 +208,11 @@ export function CreateChatEngineForm ({ defaultChatEngineOptions }: { defaultCha
                 </field.Basic>
               </SubSection>
               <SubSection title="Post Verification">
-                <field.Basic name="engine_options.post_verification_url" label="Post Verifycation Service URL" fallbackValue={defaultChatEngineOptions.post_verification_url ?? ''}>
+                <field.Basic name="engine_options.post_verification_url" label="Post-verification service URL" fallbackValue={defaultChatEngineOptions.post_verification_url ?? ''}>
                   <FormInput />
                 </field.Basic>
-                <field.Basic name="engine_options.post_verification_token" label="Post Verifycation Service Token" fallbackValue={defaultChatEngineOptions.post_verification_token ?? ''}>
-                  <FormInput />
+                <field.Basic name="engine_options.post_verification_token" label="Post-verification service token" fallbackValue="">
+                  <FormInput type="password" autoComplete="new-password" />
                 </field.Basic>
               </SubSection>
             </Section>

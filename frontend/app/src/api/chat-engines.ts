@@ -38,6 +38,7 @@ export interface ChatEngineOptions {
   llm?: ChatEngineLLMOptions | null;
   post_verification_url?: string | null;
   post_verification_token?: string | null;
+  post_verification_token_configured?: boolean;
   hide_sources?: boolean | null;
 }
 
@@ -118,6 +119,7 @@ const chatEngineOptionsSchema = z.object({
   llm: llmOptionsSchema.nullable().optional(),
   post_verification_url: z.string().nullable().optional(),
   post_verification_token: z.string().nullable().optional(),
+  post_verification_token_configured: z.boolean().optional(),
   hide_sources: z.boolean().nullable().optional(),
 }).passthrough()
   .refine(option => {
@@ -131,6 +133,13 @@ const chatEngineOptionsSchema = z.object({
       }
     }
     return option;
+  })
+  .transform(({ post_verification_token, ...options }) => {
+    // Discard token values from older backends before serializing page props.
+    if (post_verification_token != null) {
+      options.post_verification_token_configured ??= Boolean(post_verification_token);
+    }
+    return options;
   }) satisfies ZodType<ChatEngineOptions, any>;
 
 const chatEngineSchema = z.object({
@@ -149,6 +158,7 @@ const chatEngineSchema = z.object({
 
 export async function getDefaultChatEngineOptions (): Promise<ChatEngineOptions> {
   return await fetch(requestUrl('/api/v1/admin/chat-engines-default-config'), {
+    cache: 'no-store',
     headers: await authenticationHeaders(),
   })
     .then(handleResponse(chatEngineOptionsSchema));
@@ -156,6 +166,7 @@ export async function getDefaultChatEngineOptions (): Promise<ChatEngineOptions>
 
 export async function listChatEngines ({ page = 1, size = 10 }: PageParams = {}): Promise<Page<ChatEngine>> {
   return await fetch(requestUrl('/api/v1/admin/chat-engines', { page, size }), {
+    cache: 'no-store',
     headers: await authenticationHeaders(),
   })
     .then(handleResponse(zodPage(chatEngineSchema)));
@@ -163,9 +174,18 @@ export async function listChatEngines ({ page = 1, size = 10 }: PageParams = {})
 
 export async function getChatEngine (id: number): Promise<ChatEngine> {
   return await fetch(requestUrl(`/api/v1/admin/chat-engines/${id}`), {
+    cache: 'no-store',
     headers: await authenticationHeaders(),
   })
     .then(handleResponse(chatEngineSchema));
+}
+
+export async function patchEngineOptions (id: number, options: ChatEngineOptions, expectedVerificationUrl?: string | null): Promise<void> {
+  await fetch(requestUrl(`/api/v1/admin/chat-engines/${id}/options`), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...await authenticationHeaders() },
+    body: JSON.stringify({ options, expected_verification_url: expectedVerificationUrl }),
+  }).then(handleErrors);
 }
 
 export async function updateChatEngine (id: number, partial: Partial<Pick<ChatEngine, 'name' | 'llm_id' | 'fast_llm_id' | 'reranker_id' | 'engine_options' | 'is_default'>>): Promise<void> {

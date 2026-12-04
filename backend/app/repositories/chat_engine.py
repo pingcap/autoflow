@@ -11,10 +11,52 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from app.models.chat_engine import ChatEngine, ChatEngineUpdate, KnowledgeBaseOption
+from app.models.chat_engine import (
+    ChatEngine,
+    ChatEngineOptionsPatch,
+    ChatEngineUpdate,
+    KnowledgeBaseOption,
+)
 from app.repositories.knowledge_base import knowledge_base_repo
 from app.repositories.base_repo import BaseRepo
 from app.staff_action import record_admin_change
+
+
+def verification_options(
+    stored: dict, incoming: dict, patch: ChatEngineOptionsPatch | None = None
+):
+    # PUT replaces ordinary options. PATCH changes only the submitted option groups.
+    result = {**stored, **incoming} if patch else dict(incoming)
+    result.pop("post_verification_token_configured", None)
+    url_key, token_key = "post_verification_url", "post_verification_token"
+    previous_url, previous_token = stored.get(url_key), stored.get(token_key)
+    if patch and (token_key in incoming or url_key in incoming):
+        if (patch.expected_verification_url or "") != (previous_url or ""):
+            raise HTTPException(
+                409, "Verification settings changed. Reload before saving."
+            )
+    token = incoming.get(token_key)
+    if token is not None and not isinstance(token, str):
+        raise HTTPException(422, "The verification token must be a string.")
+    # An omitted token keeps its saved destination. An explicit empty string removes it.
+    if previous_token and url_key not in incoming:
+        result[url_key] = previous_url
+    url = result.get(url_key)
+    if url is not None and not isinstance(url, str):
+        raise HTTPException(422, "The verification service URL must be a string.")
+    if previous_token and url != previous_url and token in (None, previous_token):
+        raise HTTPException(
+            409, "Replace or remove the saved token when changing the verification URL."
+        )
+    token = previous_token if token is None else token
+    if token and not url and (token != previous_token or url != previous_url):
+        raise HTTPException(
+            422, "Set the verification service URL before saving a token."
+        )
+    result.pop(token_key, None)
+    if token:
+        result[token_key] = token
+    return result
 
 
 class ChatEngineRepo(BaseRepo):
@@ -111,8 +153,10 @@ class ChatEngineRepo(BaseRepo):
     def create(
         self, session: Session, obj: ChatEngine, *, actor_id: UUID | None = None
     ):
-        supplied = obj.model_fields_set & ChatEngineUpdate.model_fields.keys()
-        obj.engine_options = _validate_options(obj.engine_options)
+        changed_fields = obj.model_fields_set & ChatEngineUpdate.model_fields.keys()
+        obj.engine_options = _validate_options(
+            verification_options({}, obj.engine_options or {})
+        )
         self.lock_linked_knowledge_bases(session, obj.engine_options)
         if obj.is_default:
             session.exec(
@@ -126,7 +170,7 @@ class ChatEngineRepo(BaseRepo):
             obj,
             actor_id,
             "create_chat_engine",
-            supplied,
+            changed_fields,
         )
 
     def update(
@@ -136,14 +180,33 @@ class ChatEngineRepo(BaseRepo):
         chat_engine_update: ChatEngineUpdate,
         *,
         actor_id: UUID | None = None,
+        options_patch: ChatEngineOptionsPatch | None = None,
     ) -> ChatEngine:
-        self.lock_linked_knowledge_bases(session, chat_engine_update.engine_options)
-        set_default = chat_engine_update.is_default
-        if "engine_options" in chat_engine_update.model_fields_set:
-            chat_engine_update.engine_options = _validate_options(
-                chat_engine_update.engine_options
+        changes = chat_engine_update.model_dump(exclude_unset=True)
+        if "engine_options" in changes:
+            # Use the current options even if this session loaded the engine before a rotation.
+            query = (
+                select(ChatEngine)
+                .where(
+                    ChatEngine.id == chat_engine.id,
+                    ChatEngine.deleted_at.is_(None),
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
-        for field, value in chat_engine_update.model_dump(exclude_unset=True).items():
+            current = session.exec(query).first()
+            if current is None:
+                raise ChatEngineNotFound(chat_engine.id)
+            chat_engine = current
+            incoming = changes["engine_options"] or {}
+            self.lock_linked_knowledge_bases(session, incoming)
+            changes["engine_options"] = _validate_options(
+                verification_options(
+                    current.engine_options or {}, incoming, options_patch
+                )
+            )
+        set_default = chat_engine_update.is_default
+        for field, value in changes.items():
             setattr(chat_engine, field, value)
             flag_modified(chat_engine, field)
 

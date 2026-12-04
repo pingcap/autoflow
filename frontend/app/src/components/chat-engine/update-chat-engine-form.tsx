@@ -1,6 +1,7 @@
 'use client';
 
-import { type ChatEngine, type ChatEngineKnowledgeGraphOptions, type ChatEngineLLMOptions, type ChatEngineOptions, updateChatEngine } from '@/api/chat-engines';
+import { type ChatEngine, type ChatEngineKnowledgeGraphOptions, type ChatEngineLLMOptions, type ChatEngineOptions, patchEngineOptions, updateChatEngine } from '@/api/chat-engines';
+import { VerificationSettingsForm } from './verification-settings-form';
 import { KBListSelect } from '@/components/chat-engine/kb-list-select';
 import { LLMSelect, RerankerSelect } from '@/components/form/biz';
 import { FormCheckbox, FormInput, FormSwitch } from '@/components/form/control-widget';
@@ -28,8 +29,13 @@ export function UpdateChatEngineForm ({ chatEngine, defaultChatEngineOptions }: 
       loading={transitioning}
       onUpdate={async (data, path) => {
         if (updatableFields.includes(path[0] as any)) {
-          const partial = shallowPick(data, path as [(typeof updatableFields)[number], ...any[]]);
-          await updateChatEngine(chatEngine.id, partial);
+          if (path[0] === 'engine_options') {
+            const group = path[1] as keyof ChatEngineOptions;
+            await patchEngineOptions(chatEngine.id, { [group]: data.engine_options[group] });
+          } else {
+            const partial = shallowPick(data, path as [(typeof updatableFields)[number], ...any[]]);
+            await updateChatEngine(chatEngine.id, partial);
+          }
           startTransition(() => {
             router.refresh();
           });
@@ -210,16 +216,7 @@ export function UpdateChatEngineForm ({ chatEngine, defaultChatEngineOptions }: 
             </GeneralSettingsField>
           </SubSection>
           <SubSection title="Post Verification">
-            <GeneralSettingsField accessor={postVerificationUrlAccessor} schema={postVerificationUrlSchema}>
-              <field.Basic name="value" label="Post Verifycation Service URL" fallbackValue={defaultChatEngineOptions.post_verification_url ?? ''}>
-                <FormInput />
-              </field.Basic>
-            </GeneralSettingsField>
-            <GeneralSettingsField accessor={postVerificationTokenAccessor} schema={postVerificationTokenSchema}>
-              <field.Basic name="value" label="Post Verifycation Service Token" fallbackValue={defaultChatEngineOptions.post_verification_token ?? ''}>
-                <FormInput />
-              </field.Basic>
-            </GeneralSettingsField>
+            <VerificationSettingsForm key={JSON.stringify([chatEngine.id, chatEngine.engine_options.post_verification_url, chatEngine.engine_options.post_verification_token_configured])} engineId={chatEngine.id} savedUrl={chatEngine.engine_options.post_verification_url ?? ''} configured={!!chatEngine.engine_options.post_verification_token_configured} />
           </SubSection>
         </Section>
       </SecondaryNavigatorLayout>
@@ -326,7 +323,7 @@ const fastLlmIdAccessor = getIdAccessor('fast_llm_id');
 const rerankerIdAccessor = getIdAccessor('reranker_id');
 
 const kbAccessor: GeneralSettingsFieldAccessor<ChatEngine, number[] | null> = {
-  path: ['engine_options'],
+  path: ['engine_options', 'knowledge_base'],
   get (data) {
     console.log(data.engine_options.knowledge_base?.linked_knowledge_bases?.map(kb => kb.id) ?? null);
     return data.engine_options.knowledge_base?.linked_knowledge_bases?.map(kb => kb.id) ?? null;
@@ -377,14 +374,8 @@ const llmPromptFields = [
 const llmAccessor: { [P in (typeof llmPromptFields[number])]: GeneralSettingsFieldAccessor<ChatEngine, string | null> } = Object.fromEntries(llmPromptFields.map(name => [name, llmOptionAccessor(name)])) as never;
 const llmSchema = z.string().nullable();
 
-const postVerificationUrlAccessor = optionAccessor('post_verification_url');
-const postVerificationUrlSchema = z.string().nullable();
-
-const postVerificationTokenAccessor = optionAccessor('post_verification_token');
-const postVerificationTokenSchema = z.string().nullable();
-
 const externalEngineAccessor: GeneralSettingsFieldAccessor<ChatEngine, string | null> = {
-  path: ['engine_options'],
+  path: ['engine_options', 'external_engine_config'],
   get (engine) {
     return engine.engine_options.external_engine_config?.stream_chat_api_url ?? null;
   },

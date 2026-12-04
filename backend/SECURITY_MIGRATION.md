@@ -51,6 +51,9 @@ python migrate_provider_credentials.py --include-langfuse --legacy-env-file /run
 
 The private environment backup supplies the *old* signing key used by CFB. A file
 containing only that key can be supplied with `--legacy-signing-key-file` instead.
+Generate a fresh data key even when you replace the signing key at the same time.
+Startup and the migration check for reuse of signing-key material, including
+its Base64 and hexadecimal representations.
 The command reports separate counts for provider and Langfuse records. They
 share one transaction. A rejected Langfuse configuration rolls back earlier
 provider updates. Invalid ciphertext or a concurrent edit also aborts the

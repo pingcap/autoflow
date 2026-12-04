@@ -14,7 +14,7 @@ import stat
 from sqlalchemy import text
 from sqlmodel import Session
 
-from app.utils.aes import AESCipher, MAGIC
+from app.utils.aes import AESCipher, MAGIC, validate_separate_keys
 from app.utils.legacy_cipher import decrypt_legacy_credentials
 
 TABLES = ("llms", "embedding_models", "reranker_models")
@@ -34,6 +34,8 @@ def read_private_file(path: Path) -> bytes:
 def migrate_connection(
     connection, current_key, *, legacy_secret=None, previous_key=None, apply=False
 ):
+    if legacy_secret is not None:
+        validate_separate_keys(current_key, legacy_secret)
     counts = {"checked": 0, "needs_migration": 0, "migrated": 0}
     for table in TABLES:
         current = AESCipher(current_key, context=f"{table}.credentials")
@@ -42,15 +44,17 @@ def migrate_connection(
             if previous_key
             else None
         )
-        last_id = 0
+        last_id = None
         lock = " FOR UPDATE" if apply and connection.dialect.name != "sqlite" else ""
         while True:
+            after_last = " AND id > :last_id" if last_id is not None else ""
             rows = (
                 connection.execute(
                     text(
-                        f"SELECT id, credentials FROM {table} WHERE id > :last_id AND credentials IS NOT NULL ORDER BY id LIMIT 100{lock}"
+                        f"SELECT id, credentials FROM {table} WHERE credentials IS NOT NULL"
+                        f"{after_last} ORDER BY id LIMIT 100{lock}"
                     ),
-                    {"last_id": last_id},
+                    {"last_id": last_id} if last_id is not None else {},
                 )
                 .mappings()
                 .all()

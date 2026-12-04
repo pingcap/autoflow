@@ -156,8 +156,15 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(
     previous_key = os.urandom(32)
     current_key = get_aes_key()
     providers = ("llms", "embedding_models", "reranker_models")
+    model_ids = {"llms": 1, "embedding_models": 0, "reranker_models": -1}
     original = {}
     with database.begin() as connection:
+        # Preserve an explicitly assigned zero when importing older catalog rows.
+        sql_mode = connection.scalar(text("SELECT @@SESSION.sql_mode"))
+        connection.execute(
+            text("SET SESSION sql_mode = :mode"),
+            {"mode": ",".join(filter(None, (sql_mode, "NO_AUTO_VALUE_ON_ZERO")))},
+        )
         for name in providers:
             original[name] = legacy_encrypt({"api_key": "fixture-" + name}, legacy_key)
             extra = {"vector_dimension": 3} if name == "embedding_models" else {}
@@ -167,7 +174,7 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(
                 tables[name]
                 .insert()
                 .values(
-                    id=1,
+                    id=model_ids[name],
                     name="legacy fixture",
                     provider="openai",
                     model="fixture",
@@ -177,6 +184,8 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(
                     **extra,
                 )
             )
+            assert connection.scalar(text(f"SELECT id FROM {name}")) == model_ids[name]
+        connection.execute(text("SET SESSION sql_mode = :mode"), {"mode": sql_mode})
         connection.execute(
             tables["users"]
             .insert()

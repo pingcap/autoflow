@@ -145,6 +145,28 @@ def test_configuration_representations_hide_signing_provider_and_database_secret
     assert database_password in str(config.SQLALCHEMY_DATABASE_URI)
 
 
+def test_data_key_must_be_independent_of_current_and_retired_signing_keys():
+    key = os.urandom(32)
+    encoded = base64.b64encode(key).decode()
+    engine = fixture_database([])
+    for signing in (
+        encoded,
+        base64.urlsafe_b64encode(key).decode().rstrip("="),
+        key.hex(),
+    ):
+        with pytest.raises(ValueError, match="separate signing") as failure:
+            Settings(_env_file=None, SECRET_KEY=signing, DATA_ENCRYPTION_KEY=encoded)
+        assert signing not in str(failure.value)
+        with (
+            engine.begin() as connection,
+            pytest.raises(ValueError, match="separate signing"),
+        ):
+            migrate_connection(
+                connection, key, legacy_secret=signing.encode(), apply=True
+            )
+    engine.dispose()
+
+
 def test_private_key_files_reject_world_readability_and_symlinks(tmp_path):
     path = tmp_path / "secret"
     path.write_bytes(b"fixture")

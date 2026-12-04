@@ -1,5 +1,6 @@
 """Versioned, authenticated encryption for provider credentials."""
 
+import base64
 import os
 
 from cryptography.exceptions import InvalidTag
@@ -9,6 +10,18 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 MAGIC = b"AFGCM2\x00"
 MAX_PLAINTEXT_BYTES = 60 * 1024
+
+
+def validate_separate_keys(data_key: bytes, signing_secret: bytes) -> None:
+    # The old provider cipher used the first 32 signing bytes. Operators can
+    # also copy the same generated key between settings in encoded form.
+    signing_base64 = signing_secret.replace(b"-", b"+").replace(b"_", b"/").rstrip(b"=")
+    if (
+        data_key == signing_secret[:32]
+        or signing_base64 == base64.b64encode(data_key).rstrip(b"=")
+        or signing_secret.lower() == data_key.hex().encode("ascii")
+    ):
+        raise ValueError("Use separate signing and data-encryption keys")
 
 
 class AESCipher:

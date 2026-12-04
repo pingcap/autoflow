@@ -5,7 +5,7 @@ x-backend-environment: &backend-environment
   ENVIRONMENT: local
   SESSION_COOKIE_SECURE: "false"
   DSP_CACHEBOOL: "false"
-  BACKEND_CORS_ORIGINS: http://localhost:4001
+  BACKEND_CORS_ORIGINS: &widget-origins http://localhost:4001
   TIDB_HOST: host.docker.internal
   TIDB_USER: autoflow_e2e
   TIDB_PASSWORD: ${E2E_TIDB_PASSWORD:-}
@@ -56,6 +56,7 @@ services:
     ports:
       - "3000:3000"
     environment:
+      BACKEND_CORS_ORIGINS: *widget-origins
       BASE_URL: http://backend:${E2E_BACKEND_PORT:-8080}
       EXPERIMENTAL_MESSAGE_VERIFY_SERVICE: https://verify.tidb.ai
     logging:

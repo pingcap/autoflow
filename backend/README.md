@@ -37,6 +37,37 @@ When `SENTRY_DSN` is configured outside local development, error reports preserv
 make migrate
 ```
 
+### Review historical guest chat visibility
+
+Revision `8093333c0d87` introduced chat visibility. Its original implementation
+made all pre-existing guest chats public. Upgrades that first cross that revision
+with this release give existing chats private visibility. Alembic skips revisions
+already recorded on a deployment.
+
+For an already-upgraded database, count the guest chats that currently have public
+links with this read-only query:
+
+```sql
+SELECT COUNT(*) FROM chats WHERE user_id IS NULL AND visibility = 1;
+```
+
+That count includes intentional shares. The chats table has no record of who
+published a link. Review the IDs against a pre-upgrade backup and subsequent
+sharing records. Where provenance is unavailable, have the data owner decide
+which links to withdraw. Keep the resulting list in a restricted file with one
+chat UUID per line. From the backend directory, preview its effect:
+
+```bash
+uv run python repair_chat_visibility.py reviewed-chat-ids.txt
+```
+
+Before applying, take a backup and drain chat traffic and writers so that sharing
+decisions cannot change during the repair. Run the command with `--apply` and
+then preview the same file again. The final count should be zero. If interrupted,
+rerun with the same file before reopening traffic. The command changes only the
+visibility of selected public guest chats. A rollback to an older application
+keeps these chats private.
+
 ### Run development server
 
 ```bash

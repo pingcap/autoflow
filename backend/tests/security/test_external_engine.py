@@ -181,9 +181,12 @@ def test_verification_uses_explicit_token_and_preserves_result(
     from contextlib import nullcontext
     from sqlmodel import Session, create_engine
     from sqlalchemy import text
+    from app.models import ChatEngine
     from app.rag.chat.chat_flow import ChatFlow
+    from app.security.verification_credentials import TOKEN, URL, seal_options
 
     db = create_engine("sqlite://")
+    ChatEngine.__table__.create(db)
     with db.begin() as conn:
         conn.exec_driver_sql(
             "CREATE TABLE site_settings (name TEXT PRIMARY KEY, value JSON)"
@@ -198,10 +201,16 @@ def test_verification_uses_explicit_token_and_preserves_result(
         flow = ChatFlow.__new__(ChatFlow)
         flow.db_session = session
         flow.internal_evaluation = False
-        flow.engine_config = ChatEngineConfig(
-            post_verification_url=origin + "/verify",
-            post_verification_token="fixture-token",
+        engine = ChatEngine(name="Fixture", engine_options={})
+        session.add(engine)
+        session.flush()
+        engine.engine_options = seal_options(
+            engine.id, {URL: origin + "/verify", TOKEN: "fixture-token"}
         )
+        session.add(engine)
+        session.commit()
+        flow.db_chat_engine = engine
+        flow.engine_config = ChatEngineConfig.from_engine(engine, need_public=False)
         flow._trace_manager = SimpleNamespace(span=lambda **kwargs: nullcontext(Mock()))
         assert flow._post_verification("question", "answer", uuid4(), 1) is None
         assert calls == []

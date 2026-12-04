@@ -66,3 +66,8 @@ class ChatEngineUpdate(BaseModel):
     engine_options: Optional[dict] = None
     is_default: Optional[bool] = None
     is_public: Optional[bool] = None
+
+
+class ChatEngineOptionsPatch(BaseModel):
+    options: dict
+    expected_verification_url: str | None = None

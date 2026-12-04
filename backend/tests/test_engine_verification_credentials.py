@@ -1,0 +1,172 @@
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from fastapi_pagination import add_pagination
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, create_engine, select
+
+from app.api.admin_routes import chat_engine as admin
+from app.api.routes import chat_engine as public
+from app.auth.users import current_superuser
+from app.core.db import get_db_session
+from app.models import ChatEngine, ChatEngineUpdate, StaffActionLog
+from app.rag.chat.config import ChatEngineConfig
+from app.repositories import chat_engine_repo
+
+
+@pytest.fixture
+def database():
+    db = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    ChatEngine.__table__.create(db)
+    StaffActionLog.__table__.create(db)
+    yield db
+    db.dispose()
+
+
+def test_saved_verification_token_is_write_only_across_engine_routes(database):
+    app = FastAPI()
+    app.include_router(admin.router)
+    app.include_router(public.router)
+    add_pagination(app)
+    actor = SimpleNamespace(id=uuid4())
+    app.dependency_overrides[current_superuser] = lambda: actor
+
+    def sessions():
+        with Session(database) as session:
+            yield session
+
+    app.dependency_overrides[get_db_session] = sessions
+    url_key, token_key = "post_verification_url", "post_verification_token"
+    flag = "post_verification_token_configured"
+    url = "https://verify.example.test/one"
+    new_url = "https://verify.example.test/two"
+    old, new = uuid4().hex, uuid4().hex
+    with TestClient(app) as client:
+
+        def checked(response, status=200):
+            assert response.status_code == status
+            assert all(value not in response.text for value in (old, new))
+            assert response.headers["cache-control"] == "private, no-store"
+            return response.json()
+
+        def runtime():
+            with Session(database) as session:
+                engine = chat_engine_repo.must_get(session, ident)
+                assert flag not in engine.engine_options
+                return ChatEngineConfig.model_validate(engine.engine_options)
+
+        item = checked(
+            client.post(
+                "/admin/chat-engines",
+                json={
+                    "name": "Test verifier",
+                    "is_public": True,
+                    "engine_options": {
+                        url_key: url,
+                        token_key: old,
+                        "hide_sources": True,
+                    },
+                },
+            )
+        )
+        ident = item["id"]
+        detail = f"/admin/chat-engines/{ident}"
+        options = detail + "/options"
+        for value in (
+            item,
+            checked(client.get(detail)),
+            checked(client.get("/admin/chat-engines"))["items"][0],
+        ):
+            assert token_key not in value["engine_options"]
+            assert value["engine_options"][flag] is True
+        assert token_key not in checked(
+            client.get("/admin/chat-engines-default-config")
+        )
+        for path in ("/chat-engines", f"/chat-engines/{ident}"):
+            response = client.get(path)
+            assert (
+                response.status_code == 200
+                and old not in response.text
+                and flag not in response.text
+            )
+
+        # Old clients can round-trip the returned options without overwriting the saved key.
+        checked(client.put(detail, json={"engine_options": item["engine_options"]}))
+        checked(client.patch(options, json={"options": {"hide_sources": False}}))
+        assert runtime().post_verification_token == old and not runtime().hide_sources
+        for update in ({url_key: new_url}, {url_key: new_url, token_key: old}):
+            response = client.put(detail, json={"engine_options": update})
+            assert response.status_code == 409 and old not in response.text
+        checked(
+            client.patch(
+                options,
+                json={
+                    "options": {url_key: new_url, token_key: new},
+                    "expected_verification_url": url,
+                },
+            )
+        )
+        assert (
+            runtime().post_verification_url == new_url
+            and runtime().post_verification_token == new
+        )
+        stale = client.patch(
+            options, json={"options": {token_key: ""}, "expected_verification_url": url}
+        )
+        assert stale.status_code == 409 and runtime().post_verification_token == new
+        cleared = checked(
+            client.patch(
+                options,
+                json={"options": {token_key: ""}, "expected_verification_url": new_url},
+            )
+        )
+        assert (
+            cleared["engine_options"][flag] is False
+            and runtime().post_verification_token is None
+        )
+        checked(
+            client.put(detail, json={"engine_options": {url_key: url, token_key: old}})
+        )
+        assert checked(client.delete(detail))["engine_options"][flag] is True
+        with Session(database) as session:
+            audit = session.exec(
+                select(StaffActionLog).where(StaffActionLog.target_id == ident)
+            ).all()
+            assert audit and all(
+                value not in str([(r.before, r.after) for r in audit])
+                for value in (old, new)
+            )
+
+
+def test_stale_engine_update_uses_latest_stored_verification_token(database):
+    old, replacement = uuid4().hex, uuid4().hex
+    with Session(database) as first, Session(database) as second:
+        engine = chat_engine_repo.create(
+            first,
+            ChatEngine(
+                name="Legacy",
+                engine_options={
+                    "post_verification_url": "https://verify.example.test",
+                    "post_verification_token": old,
+                },
+            ),
+        )
+        other = chat_engine_repo.must_get(second, engine.id)
+        chat_engine_repo.update(
+            second,
+            other,
+            ChatEngineUpdate(engine_options={"post_verification_token": replacement}),
+        )
+        chat_engine_repo.update(
+            first, engine, ChatEngineUpdate(engine_options={"hide_sources": True})
+        )
+        assert engine.engine_options["post_verification_token"] == replacement
+        assert (
+            engine.engine_options["post_verification_url"]
+            == "https://verify.example.test"
+        )

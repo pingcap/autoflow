@@ -40,6 +40,7 @@ services:
     ports:
       - 3000:3000
     environment:
+      BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:-}
       BASE_URL: http://backend
     logging:
       driver: json-file

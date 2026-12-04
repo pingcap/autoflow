@@ -16,6 +16,7 @@ from llama_index.core.base.llms.types import ChatMessage, MessageRole
 from llama_index.core.schema import NodeWithScore
 from llama_index.core.prompts.rich import RichPromptTemplate
 
+from fastapi import HTTPException
 from sqlmodel import Session
 from app.auth.chat_access import can_continue_chat
 from app.auth.chat_engines import can_use_private_engines
@@ -65,9 +66,12 @@ class ChatFlow:
         engine_name: str = "default",
         chat_id: Optional[UUID] = None,
         trusted_evaluation: bool = False,
+        api_key_id: int | None = None,
+        allowed_engine_ids: tuple[int, ...] | None = None,
         on_authorized: Callable[[UUID], None] | None = None,
     ) -> None:
         self.chat_id = chat_id
+        self.api_key_id = api_key_id
         self.db_session = db_session
         self.user = user
         self.browser_id = browser_id
@@ -81,6 +85,13 @@ class ChatFlow:
             self.db_chat_obj = chat_repo.get(self.db_session, chat_id)
             if not self.db_chat_obj or not can_continue_chat(
                 self.db_chat_obj, user, browser_id
+            ):
+                raise ChatNotFound(chat_id)
+            if api_key_id is not None and (
+                not user
+                or self.db_chat_obj.user_id != user.id
+                or self.db_chat_obj.api_key_id != api_key_id
+                or self.db_chat_obj.engine_id not in (allowed_engine_ids or ())
             ):
                 raise ChatNotFound(chat_id)
             self.engine_config = ChatEngineConfig.from_engine(
@@ -99,6 +110,10 @@ class ChatFlow:
                 db_session, engine_name, need_public=need_public
             )
             self.db_chat_engine = self.engine_config.get_db_chat_engine()
+            if api_key_id is not None and self.db_chat_engine.id not in (
+                allowed_engine_ids or ()
+            ):
+                raise HTTPException(status_code=404, detail="Chat engine not found")
             # Initial context belongs to the caller, including any quoted replies.
             self.chat_history = [
                 ChatMessage(role=MessageRole.USER, content=message.content)
@@ -109,6 +124,7 @@ class ChatFlow:
                 engine_id=self.db_chat_engine.id,
                 engine_options=self.engine_config.screenshot(),
                 user_id=self.user.id if self.user else None,
+                api_key_id=api_key_id,
                 browser_id=self.browser_id,
                 origin=origin,
                 visibility=ChatVisibility.PRIVATE,
@@ -246,6 +262,7 @@ class ChatFlow:
     ) -> ChatEvent:
         show_verification = bool(
             assistant_message.post_verification_result_url
+            and self.api_key_id is None
             and can_read_verification(self.db_session, self.user)
         )
         return ChatEvent(

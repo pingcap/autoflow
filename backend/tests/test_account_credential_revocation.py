@@ -12,6 +12,7 @@ from fastapi_users_db_sqlmodel.access_token import SQLModelAccessTokenDatabaseAs
 
 from app.auth.api_keys import api_key_manager
 from app.auth.db import UserDatabase
+from app.auth.key_policy import ApiKeyGrant
 from app.auth.users import UserManager, get_database_strategy, update_user_password
 from app.models import ApiKey, StaffActionLog, User, UserSession
 
@@ -33,6 +34,7 @@ async def check_reset(*, fail_revoke=False, database_url="sqlite+aiosqlite://"):
             )
         async with AsyncSession(engine, expire_on_commit=False) as session:
             manager = UserManager(UserDatabase(session, User))
+            grant = ApiKeyGrant(scopes=["retrieve:chunks"], knowledge_base_ids=[1])
             strategy = get_database_strategy(
                 SQLModelAccessTokenDatabaseAsync(session, UserSession)
             )
@@ -51,11 +53,11 @@ async def check_reset(*, fail_revoke=False, database_url="sqlite+aiosqlite://"):
             owner_id = owner.id
             token = await strategy.write_token(owner)
             key, bearer = await api_key_manager.acreate_api_key(
-                session, owner, "primary"
+                session, owner, "primary", grant
             )
             other_token = await strategy.write_token(other)
             _, other_key = await api_key_manager.acreate_api_key(
-                session, other, "independent"
+                session, other, "independent", grant
             )
 
             async with AsyncSession(engine, expire_on_commit=False) as writer:
@@ -98,7 +100,7 @@ async def check_reset(*, fail_revoke=False, database_url="sqlite+aiosqlite://"):
 
             late_token = await strategy.write_token(old_version)
             _, late_key = await api_key_manager.acreate_api_key(
-                session, old_version, "in flight"
+                session, old_version, "in flight", grant
             )
             assert await strategy.read_token(late_token, manager) is None
             assert (
@@ -116,7 +118,7 @@ async def check_reset(*, fail_revoke=False, database_url="sqlite+aiosqlite://"):
                 await strategy.read_token(await strategy.write_token(owner), manager)
             ).id == owner_id
             _, fresh = await api_key_manager.acreate_api_key(
-                session, owner, "new credentials"
+                session, owner, "new credentials", grant
             )
             assert (
                 await api_key_manager.get_active_user_by_raw_api_key(session, fresh)

@@ -21,6 +21,7 @@ class ChatVisibility(int, enum.Enum):
 
 
 class Chat(UUIDBaseModel, UpdatableBaseModel, table=True):
+    api_key_id: Optional[int] = Field(default=None, exclude=True)
     title: str = Field(max_length=256)
     engine_id: int = Field(foreign_key="chat_engines.id", nullable=True)
     engine: "ChatEngine" = SQLRelationship(  # noqa:F821

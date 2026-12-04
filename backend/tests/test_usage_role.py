@@ -14,6 +14,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.api.admin_routes import stats, user as admin_user
 from app.api.routes import api_key, user
 from app.auth.api_keys import api_key_manager
+from app.auth.key_policy import ApiKeyGrant
 from app.auth.users import auth_backend, fastapi_users
 from app.core.config import AdminRole, Settings, settings
 from app.core.db import get_db_async_session, get_db_session
@@ -49,7 +50,10 @@ async def test_session_can_read_only_the_granted_reports(monkeypatch):
             session.add_all([analyst, admin])
             await session.commit()
             _, bearer = await api_key_manager.acreate_api_key(
-                session, analyst, "fixture"
+                session,
+                analyst,
+                "fixture",
+                ApiKeyGrant(scopes=["chat:write"], chat_engine_ids=[1]),
             )
 
         async def database_session():
@@ -112,7 +116,7 @@ async def test_session_can_read_only_the_granted_reports(monkeypatch):
 
             client.cookies.clear()
             client.headers["Authorization"] = f"Bearer {bearer}"
-            assert (await client.get("/users/me")).json()["admin_roles"] == []
+            assert (await client.get("/users/me")).status_code == 403
             await check_reports(401)
             del client.headers["Authorization"]
             await login(admin)

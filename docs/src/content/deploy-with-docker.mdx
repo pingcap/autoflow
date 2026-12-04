@@ -102,6 +102,22 @@ The background service runs the default and evaluation queues. To open Flower fo
 
 `docker compose logs background` shows the default worker and Supervisor lifecycle events. Docker retains up to six 50 MB log files for this service. Evaluation output can contain user data. Supervisor keeps it in `$HOME/evaluation_worker.log` inside the background container, with owner-only permissions and up to five rotated files of 50 MB each. The current file and its backups are local to the container and expire when it is replaced.
 
+## Source-built backend images
+
+The source-built API and worker run as UID and GID 10001. The API listens on
+8080 inside the container. The development Compose file still serves it on host
+port 8006. When updating a custom deployment to these images, point its proxy
+and container port mapping at 8080. The combined image can also run the worker
+with the existing Supervisor configuration path.
+
+New development installations use a Docker volume shared by the API and workers.
+Existing development environments without `AUTOFLOW_DEV_DATA_MOUNT` continue to
+mount `./data`. Before switching images, back up an existing mount, drain the
+writers and grant UID 10001 access to its existing files and directories. Verify
+that the API can save an upload and a worker can read it before restoring traffic.
+Keep the same mount when rolling back. The versioned release Compose files name
+the image they install; check that release's runtime user before changing permissions.
+
 ## Configuration
 
 Serve the application over HTTPS in staging and production. The login cookie defaults to `Secure` and expires after 24 hours. The backend applies the same lifetime to database sessions, including existing sessions. Users with older sessions will need to sign in again after an upgrade.

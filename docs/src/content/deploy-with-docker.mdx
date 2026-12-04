@@ -2,7 +2,7 @@
 
 import { Callout } from 'nextra/components'
 
-This document provides instructions for deploying the entire Autoflow application using Docker Compose.
+The default and regional Compose files use published application images. The API, worker, frontend and database migrations come from those images. Pulling a newer Git revision updates the Compose files and documentation. To use changes that have only reached the source branch, select the source build in the deployment steps below. For a tagged release, use the deployment guide from that same release.
 
 ## Broker credentials
 
@@ -88,13 +88,26 @@ Each API worker runs one password derivation at a time and allows one additional
       - Note: if you are using a self-managed TiDB cluster, you need to set `TIDB_SSL=false`.
     - `EMBEDDING_MAX_TOKENS`: set them according to the embedding model you choose before, it can not be changed after the deployment.(We will remove it in the future, and move it to the admin panel)
 
-3. Migrate the database schema:
+3. Select the application images before running migrations.
+
+    For a release deployment, run `docker compose config --images` after configuring `.env` and check the backend and frontend tags against the release you intend to install.
+
+    For a new installation or an isolated upgrade rehearsal built from your checkout, run these commands from the repository root in the same shell as the remaining steps:
+
+    ```bash
+    export COMPOSE_FILE=docker-compose.dev.yml
+    docker compose build backend background frontend
+    ```
+
+    The source build has a different default Compose project name. Give a rehearsal its own database, Redis data directory and upload storage. For an existing installation, follow the backup and migration instructions above and check [volume ownership and the API port](#source-built-backend-images) before switching images.
+
+4. Migrate the database schema with the selected backend:
 
     ```bash
     docker compose run backend /bin/sh -c "alembic upgrade head"
     ```
 
-4. Bootstrap the database with initial data:
+5. Bootstrap the database with initial data:
 
     ```bash
     # Create the initial administrator. Enter and confirm the password at the hidden prompt.
@@ -110,7 +123,7 @@ Each API worker runs one password derivation at a time and allows one additional
     docker compose run --rm -T backend python bootstrap.py --password-stdin < /path/to/private/password-file
     ```
 
-5. Start the services:
+6. Start the services:
 
     If you are using a SaaS embedding model, start the services with the following command:
 
@@ -131,7 +144,7 @@ Each API worker runs one password derivation at a time and allows one additional
 
     The optional image downloads two pinned model revisions during the build. Build on a host with access to the Python package index and Hugging Face. Inference uses the bundled weights offline. Recreate existing model containers after building. If you use a custom model, review its files, pin its revision in the appropriate table in `backend/local_embedding_reranker/model_manifest.py`, and rebuild before switching over.
 
-6. Done! Now you can open your browser and visit [http://localhost:3000](http://localhost:3000) locally
+7. Open the frontend on the published host port. The release configuration uses `http://localhost:3000` and the source build uses `http://localhost:3001`. Run `docker compose port frontend 3000` to check your deployment.
 
 ## Monitoring Celery workers
 

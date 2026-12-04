@@ -33,5 +33,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends supervisor liba
 COPY . /app/
 COPY supervisord.conf /etc/supervisor/supervisord.conf
 # Existing single-image worker deployments use this path.
-RUN mkdir -p /usr/etc && ln -s /etc/supervisor/supervisord.conf /usr/etc/supervisord.conf
+COPY supervisord.conf /usr/etc/supervisord.conf
 USER 10001:10001

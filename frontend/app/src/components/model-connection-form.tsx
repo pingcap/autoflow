@@ -8,19 +8,20 @@ import { getErrorMessage } from '@/lib/errors';
 import { modelConnectionUpdate, type ModelConnectionUpdate } from '@/lib/model-connection-update';
 import { useEffect, useId, useState } from 'react';
 
-export function ModelConnectionForm ({ config, provider, disabled = false, onSave }: {
+export function ModelConnectionForm ({ config, withheldConfigRevision, provider, disabled = false, onSave }: {
   config: unknown;
+  withheldConfigRevision?: string | null;
   provider?: Pick<ProviderOption, 'credentials_type' | 'credentials_description' | 'config_description'>;
   disabled?: boolean;
   onSave: (value: ModelConnectionUpdate) => Promise<unknown>;
 }) {
   const id = useId();
-  const original = JSON.stringify(config ?? {}, undefined, 2);
+  const original = withheldConfigRevision ? '' : JSON.stringify(config ?? {}, undefined, 2);
   const [configText, setConfigText] = useState(original);
   const [credential, setCredential] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => { setConfigText(original); setCredential(''); setError(''); }, [original]);
+  useEffect(() => { setConfigText(original); setCredential(''); setError(''); }, [original, withheldConfigRevision]);
   const locked = disabled || saving || !provider;
 
   return (
@@ -32,7 +33,10 @@ export function ModelConnectionForm ({ config, provider, disabled = false, onSav
       try {
         const replacingLegacyCredentials = configText === original && Array.isArray(config);
         const update = modelConnectionUpdate(replacingLegacyCredentials ? undefined : configText, credential, provider.credentials_type);
-        await onSave({ ...update, expected_config: config ?? null });
+        const expected = withheldConfigRevision
+          ? { expected_config_revision: withheldConfigRevision }
+          : { expected_config: config ?? null };
+        await onSave({ ...update, ...expected });
         setCredential('');
       } catch (error) {
         setError(getErrorMessage(error));
@@ -43,7 +47,8 @@ export function ModelConnectionForm ({ config, provider, disabled = false, onSav
       <div className="space-y-2">
         <label htmlFor={`${id}-config`} className="text-sm font-medium">Model configuration</label>
         {provider?.config_description && <p className="text-sm text-muted-foreground">{provider.config_description}</p>}
-        <Textarea id={`${id}-config`} value={configText} onChange={event => setConfigText(event.target.value)} rows={8} maxLength={65536} disabled={locked} className="font-mono" />
+        {withheldConfigRevision && <p className="text-sm text-muted-foreground">The stored settings may contain private values. Enter a complete replacement configuration to update this connection.</p>}
+        <Textarea required={Boolean(withheldConfigRevision)} id={`${id}-config`} value={configText} onChange={event => setConfigText(event.target.value)} rows={8} maxLength={65536} disabled={locked} className="font-mono" />
       </div>
       <div className="space-y-2">
         <label htmlFor={`${id}-credentials`} className="text-sm font-medium">New credentials</label>
@@ -54,7 +59,7 @@ export function ModelConnectionForm ({ config, provider, disabled = false, onSav
           : <Input id={`${id}-credentials`} type="password" value={credential} onChange={event => setCredential(event.target.value)} maxLength={65536} disabled={locked} autoComplete="new-password" />}
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <Button type="submit" disabled={locked || (configText === original && !credential)}>{saving ? 'Saving' : 'Save model connection'}</Button>
+      <Button type="submit" disabled={locked || (Boolean(withheldConfigRevision) && !configText.trim()) || (configText === original && !credential)}>{saving ? 'Saving' : 'Save model connection'}</Button>
     </form>
   );
 }

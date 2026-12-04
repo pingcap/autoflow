@@ -1,5 +1,6 @@
 import { type ProviderOption, providerOptionSchema } from '@/api/providers';
 import { authenticationHeaders, handleErrors, handleResponse, type Page, type PageParams, requestUrl, zodPage } from '@/lib/request';
+import type { ModelConnectionUpdate } from '@/lib/model-connection-update';
 import { zodJsonDate } from '@/lib/zod';
 import { z, type ZodType } from 'zod';
 
@@ -13,6 +14,7 @@ export interface LLMSummary {
 
 export interface LLM extends LLMSummary {
   config?: any;
+  withheld_config_revision?: string | null;
   created_at: Date | null;
   updated_at: Date | null;
 }
@@ -31,7 +33,7 @@ export interface CreateLLM {
   credentials: string | object;
 }
 
-export interface UpdateLLM {
+export interface UpdateLLM extends Pick<ModelConnectionUpdate, 'expected_config' | 'expected_config_revision'> {
   name?: string;
   config?: any;
   credentials?: string | object;
@@ -47,6 +49,7 @@ export const llmSummarySchema = z.object({
 
 const llmSchema = llmSummarySchema.extend({
   config: z.any().optional(),
+  withheld_config_revision: z.string().nullable().optional(),
   created_at: zodJsonDate().nullable(),
   updated_at: zodJsonDate().nullable(),
 }) satisfies ZodType<LLM, any>;

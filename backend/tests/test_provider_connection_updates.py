@@ -6,17 +6,44 @@ from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, create_engine, select
 
-from app.api.admin_routes.embedding_model.models import EmbeddingModelUpdate
+from app.api.admin_routes.embedding_model.models import (
+    EmbeddingModelDetail,
+    EmbeddingModelUpdate,
+)
 from app.api.admin_routes.embedding_model.routes import update_embedding_model
 from app.api.admin_routes.llm.routes import update_llm
 from app.api.admin_routes.reranker_model.routes import update_reranker_model
 from app.core.config import settings
-from app.models import EmbeddingModel, LLM, LLMUpdate, RerankerModel, StaffActionLog
+from app.models import (
+    AdminLLM,
+    AdminRerankerModel,
+    EmbeddingModel,
+    LLM,
+    LLMUpdate,
+    RerankerModel,
+    StaffActionLog,
+)
 from app.models.reranker_model import RerankerModelUpdate
 
 
 def endpoint_field(row):
     return "base_url" if isinstance(row, RerankerModel) else "api_base"
+
+
+def model_view(row):
+    schema = {
+        LLM: AdminLLM,
+        EmbeddingModel: EmbeddingModelDetail,
+        RerankerModel: AdminRerankerModel,
+    }
+    return schema[type(row)].model_validate(row, from_attributes=True)
+
+
+def expected_configuration(row):
+    view = model_view(row)
+    if view.withheld_config_revision:
+        return {"expected_config_revision": view.withheld_config_revision}
+    return {"expected_config": view.config}
 
 
 @pytest.fixture(
@@ -180,13 +207,13 @@ def test_dictionary_provider_replaces_the_entire_credential_object(profile):
     row.credentials = {"profile": "old", "previous": "old"}
     db.commit()
     with pytest.raises(HTTPException):
-        save(config={}, credentials="wrong type")
+        save(config={}, credentials="wrong type", **expected_configuration(row))
     replacement = {
         "aws_access_key_id": "fixture",
         "aws_secret_access_key": "fixture-key",
         "aws_region_name": "us-west-2",
     }
-    save(config={}, credentials=replacement)
+    save(config={}, credentials=replacement, **expected_configuration(row))
     assert row.credentials == replacement
 
 
@@ -218,9 +245,9 @@ def test_keyless_models_can_change_connections_without_a_stored_secret(
     if isinstance(row, RerankerModel):
         endpoint = "https://secondary.example.test"
         with pytest.raises(HTTPException):
-            save(config={"base_url": endpoint})
+            save(config={"base_url": endpoint}, **expected_configuration(row))
         monkeypatch.setattr(settings, "RERANKER_ALLOWED_ORIGINS", [endpoint])
-    save(config={"base_url": endpoint})
+    save(config={"base_url": endpoint}, **expected_configuration(row))
     assert row.credentials is None
 
 
@@ -263,3 +290,86 @@ def test_rotation_from_a_stale_settings_screen_leaves_current_profile_intact(pro
     assert current.items() <= row.config.items()
     assert row.credentials == "fixture-secondary"
     assert len(db.exec(select(StaffActionLog)).all()) == 1
+
+
+@pytest.mark.parametrize(
+    "legacy",
+    [
+        {"default_headers": {"x-profile": "private-fixture"}},
+        {"additional_kwargs": {"stop": [{"label": "private-fixture"}]}},
+        {"api_base": "https://example.test/v1?profile=private-fixture"},
+        ["private-fixture"],
+    ],
+)
+def test_legacy_config_can_be_replaced_without_disclosure(profile, legacy):
+    db, row, _, save = profile
+    row.config = legacy
+    db.commit()
+    view = model_view(row)
+    revision = view.withheld_config_revision
+    assert view.config is None and len(revision) == 64
+    assert "private-fixture" not in view.model_dump_json()
+    assert row.config == legacy
+    for guard in (
+        {},
+        {"expected_config": legacy},
+        {"expected_config_revision": "0" * 64},
+    ):
+        with pytest.raises(HTTPException) as failure:
+            save(config={}, credentials="new-fixture", **guard)
+        assert failure.value.status_code == 409
+    assert row.config == legacy and db.exec(select(StaffActionLog)).all() == []
+    save(config={}, credentials="new-fixture", expected_config_revision=revision)
+    assert model_view(row).config == row.config
+    assert model_view(row).withheld_config_revision is None
+    with pytest.raises(HTTPException) as failure:
+        save(config={}, credentials="stale-fixture", expected_config_revision=revision)
+    assert failure.value.status_code == 409
+    event = db.exec(select(StaffActionLog)).one()
+    assert event.changed_fields == ["config", "credentials"]
+    assert "private-fixture" not in str((event.before, event.after))
+    assert row.credentials == "new-fixture"
+
+
+def test_hidden_configuration_revision_is_scoped_to_current_row_and_settings(profile):
+    db, row, _, save = profile
+    from app.security.model_config_view import withheld_config_revision
+
+    row.config = {"custom": "old-fixture"}
+    db.commit()
+    original = model_view(row)
+    foreign = withheld_config_revision(
+        original.config_kind, row.provider, row.id + 1, row.config
+    )
+    with Session(db.get_bind()) as other:
+        latest = other.get(type(row), row.id)
+        latest.config = {"custom": "newer-fixture"}
+        other.commit()
+    for revision in (foreign, original.withheld_config_revision):
+        with pytest.raises(HTTPException) as failure:
+            save(
+                config={}, credentials="new-fixture", expected_config_revision=revision
+            )
+        assert failure.value.status_code == 409
+    db.refresh(row)
+    assert row.config == {"custom": "newer-fixture"}
+    assert db.exec(select(StaffActionLog)).all() == []
+
+
+def test_supported_generation_settings_remain_visible():
+    row = LLM(
+        id=1,
+        name="Example",
+        provider="openai",
+        model="fixture",
+        config={
+            "temperature": 0.2,
+            "max_tokens": 100,
+            "additional_kwargs": {
+                "stop": ["end"],
+                "response_format": {"type": "json_object"},
+            },
+        },
+    )
+    view = model_view(row)
+    assert view.config == row.config and view.withheld_config_revision is None

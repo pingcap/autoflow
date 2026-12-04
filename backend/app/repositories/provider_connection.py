@@ -1,3 +1,4 @@
+import hmac
 import json
 from typing import TypeVar
 from urllib.parse import urlsplit
@@ -11,6 +12,7 @@ from sqlmodel import Session, select
 from app.models import EmbeddingModel, LLM, RerankerModel
 from app.staff_action import record_admin_change
 from app.security.audit import make_audit_record
+from app.security.model_config_view import withheld_config_revision
 from app.security.provider_config import (
     prepare_provider_config,
     ProviderConfigurationError,
@@ -131,6 +133,26 @@ def update_provider_model(
 
     changes = update.model_dump(exclude_unset=True)
     original = current.config
+    kind = {LLM: "llm", EmbeddingModel: "embedding", RerankerModel: "reranker"}[
+        model_type
+    ]
+    revision = withheld_config_revision(kind, current.provider, current.id, original)
+    if "expected_config_revision" in changes:
+        expected_revision = changes.pop("expected_config_revision")
+        if (
+            not revision
+            or not expected_revision
+            or not expected_revision.isascii()
+            or not hmac.compare_digest(revision, expected_revision)
+            or "expected_config" in changes
+        ):
+            raise HTTPException(
+                409, "Model configuration changed. Reload before saving."
+            )
+    elif revision and ("config" in changes or "expected_config" in changes):
+        raise HTTPException(
+            409, "Reload the model before replacing its private configuration."
+        )
     if "expected_config" in changes:
         expected = changes.pop("expected_config")
         if json.dumps(expected, sort_keys=True) != json.dumps(original, sort_keys=True):
@@ -159,9 +181,6 @@ def update_provider_model(
                 400, "Changing provider connection settings requires fresh credentials"
             )
 
-    kind = {LLM: "llm", EmbeddingModel: "embedding", RerankerModel: "reranker"}[
-        model_type
-    ]
     try:
         validated = prepare_provider_config(
             kind,

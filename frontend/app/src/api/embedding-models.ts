@@ -1,5 +1,6 @@
 import { type ProviderOption, providerOptionSchema } from '@/api/providers';
 import { authenticationHeaders, handleNullableResponse, handleResponse, type PageParams, requestUrl, zodPage } from '@/lib/request';
+import type { ModelConnectionUpdate } from '@/lib/model-connection-update';
 import { zodJsonDate } from '@/lib/zod';
 import { z, type ZodType } from 'zod';
 
@@ -14,6 +15,7 @@ export interface EmbeddingModelSummary {
 
 export interface EmbeddingModel extends EmbeddingModelSummary {
   config?: any;
+  withheld_config_revision?: string | null;
   created_at?: Date | null;
   updated_at?: Date | null;
 }
@@ -32,7 +34,7 @@ export interface CreateEmbeddingModel {
   credentials: string | object;
 }
 
-export interface UpdateEmbeddingModel {
+export interface UpdateEmbeddingModel extends Pick<ModelConnectionUpdate, 'expected_config' | 'expected_config_revision'> {
   name?: string;
   config?: any;
   credentials?: string | object;
@@ -49,6 +51,7 @@ export const embeddingModelSummarySchema = z.object({
 
 const embeddingModelSchema = embeddingModelSummarySchema.extend({
   config: z.any().optional(),
+  withheld_config_revision: z.string().nullable().optional(),
   created_at: zodJsonDate().nullable().optional(),
   updated_at: zodJsonDate().nullable().optional(),
 }) satisfies ZodType<EmbeddingModel, any>;

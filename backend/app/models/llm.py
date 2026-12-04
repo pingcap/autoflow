@@ -1,8 +1,9 @@
-from typing import Optional, Any
+from typing import Any, ClassVar, Optional
 from sqlmodel import Field, Column, JSON, String
 from pydantic import BaseModel
 from app.rag.llms.provider import LLMProvider
 from .base import UpdatableBaseModel, AESEncryptedColumn
+from app.security.model_config_view import PrivateConfigView
 
 
 class BaseLLM(UpdatableBaseModel):
@@ -22,7 +23,8 @@ class LLM(BaseLLM, table=True):
     __tablename__ = "llms"
 
 
-class AdminLLM(BaseLLM):
+class AdminLLM(PrivateConfigView, BaseLLM):
+    config_kind: ClassVar[str] = "llm"
     id: int
 
 
@@ -30,4 +32,5 @@ class LLMUpdate(BaseModel):
     name: Optional[str] = None
     config: Optional[dict] = None
     expected_config: dict | list | None = None
+    expected_config_revision: str | None = None
     credentials: Optional[str | dict] = None

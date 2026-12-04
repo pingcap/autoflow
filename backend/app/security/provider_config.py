@@ -132,6 +132,19 @@ GENERATION_FIELDS = {
 }
 
 
+def config_fields(kind, provider):
+    allowed_fields = COMMON[kind] | PROVIDER_FIELDS[provider]
+    if kind == "embedding":
+        allowed_fields |= EMBEDDING_FIELDS.get(provider, set())
+    return allowed_fields
+
+
+def generation_fields(kind, provider):
+    if kind == "embedding" and provider == "bedrock":
+        return {"dimensions", "normalize"}
+    return GENERATION_FIELDS
+
+
 def endpoint_origin(value):
     if (
         not isinstance(value, str)
@@ -219,20 +232,14 @@ def prepare_provider_config(kind, provider, model, config, credentials):
         if "base_url" in result:
             raise ProviderConfigurationError("Specify only one Ollama endpoint")
         result["base_url"] = result.pop("api_base")
-    allowed_fields = COMMON[kind] | PROVIDER_FIELDS[provider]
-    if kind == "embedding":
-        allowed_fields |= EMBEDDING_FIELDS.get(provider, set())
-    if set(result) - allowed_fields:
+    if set(result) - config_fields(kind, provider):
         raise ProviderConfigurationError("Unsupported model configuration fields")
     for field in ("additional_kwargs", "ollama_additional_kwargs"):
         if field in result:
             value = result[field]
-            allowed_options = (
-                {"dimensions", "normalize"}
-                if kind == "embedding" and provider == "bedrock"
-                else GENERATION_FIELDS
-            )
-            if not isinstance(value, dict) or set(value) - allowed_options:
+            if not isinstance(value, dict) or set(value) - generation_fields(
+                kind, provider
+            ):
                 raise ProviderConfigurationError("Unsupported generation options")
             if "dimensions" in value and (
                 type(value["dimensions"]) is not int

@@ -98,7 +98,7 @@ def create_reranker_model(
     user: ModelOperatorDep,
     reranker_model: RerankerModel,
 ) -> AdminRerankerModel:
-    return reranker_model_repo.create(db_session, reranker_model)
+    return reranker_model_repo.create(db_session, reranker_model, actor_id=user.id)
 
 
 @router.get("/admin/reranker-models/{model_id}")
@@ -128,7 +128,7 @@ def delete_reranker_model(
     model_id: int,
 ) -> None:
     reranker_model = reranker_model_repo.must_get(db_session, model_id)
-    reranker_model_repo.delete(db_session, reranker_model)
+    reranker_model_repo.delete(db_session, reranker_model, actor_id=user.id)
 
 
 @router.put("/admin/reranker-models/{model_id}/set_default")
@@ -136,4 +136,4 @@ def set_default_reranker_model(
     db_session: SessionDep, user: ModelOperatorDep, model_id: int
 ) -> AdminRerankerModel:
     reranker_model = reranker_model_repo.must_get(db_session, model_id)
-    return reranker_model_repo.set_default(db_session, reranker_model)
+    return reranker_model_repo.set_default(db_session, reranker_model, actor_id=user.id)

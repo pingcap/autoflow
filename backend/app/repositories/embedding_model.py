@@ -21,7 +21,12 @@ from app.exceptions import (
 from app.models import EmbeddingModel
 from app.models.knowledge_base import KnowledgeBase
 from app.repositories.base_repo import BaseRepo
-from app.repositories.provider_connection import update_provider_model
+from app.repositories.provider_connection import (
+    lock_model_defaults,
+    record_model_action,
+    record_model_creation,
+    update_provider_model,
+)
 
 
 class EmbeddingModelRepo(BaseRepo):
@@ -46,20 +51,16 @@ class EmbeddingModelRepo(BaseRepo):
             raise EmbeddingModelNotFound(model_id)
         return db_embed_model
 
-    def _lock_model_defaults(self, session: Session) -> dict[int, bool]:
-        # Both default writers acquire the catalog rows in primary key order.
-        stmt = (
-            select(EmbeddingModel.id, EmbeddingModel.is_default)
-            .order_by(EmbeddingModel.id)
-            .with_for_update()
-        )
-        return dict(session.exec(stmt).all())
-
-    def create(self, session: Session, create: EmbeddingModelCreate):
+    def create(
+        self,
+        session: Session,
+        create: EmbeddingModelCreate,
+        actor_id: UUID | None = None,
+    ):
         create.config = validate_provider_write("embedding", create)
         # If there is currently no model, the first model will be
         # set as the default model.
-        defaults = self._lock_model_defaults(session)
+        defaults = lock_model_defaults(session, EmbeddingModel)
         is_default = not defaults or bool(create.is_default)
         if is_default:
             self._unset_other_defaults(session, defaults)
@@ -74,6 +75,7 @@ class EmbeddingModelRepo(BaseRepo):
             is_default=is_default,
         )
         session.add(embed_model)
+        record_model_creation(session, embed_model, actor_id, create.model_fields_set)
         session.commit()
         session.refresh(embed_model)
 
@@ -88,7 +90,9 @@ class EmbeddingModelRepo(BaseRepo):
     ) -> EmbeddingModel:
         return update_provider_model(session, embed_model, partial_update, actor_id)
 
-    def delete(self, session: Session, model: EmbeddingModel):
+    def delete(
+        self, session: Session, model: EmbeddingModel, actor_id: UUID | None = None
+    ):
         model_id = model.id
         referenced = (
             select(KnowledgeBase.id)
@@ -120,6 +124,7 @@ class EmbeddingModelRepo(BaseRepo):
                 if session.scalar(model_exists) is None:
                     raise EmbeddingModelNotFound(model_id)
                 raise EmbeddingModelInUse(model_id)
+            record_model_action(session, model, "delete_model", actor_id)
             session.commit()
         except IntegrityError as exc:
             session.rollback()
@@ -168,9 +173,11 @@ class EmbeddingModelRepo(BaseRepo):
             .where(EmbeddingModel.id.in_(displaced))
         )
 
-    def set_default(self, session: Session, model: EmbeddingModel):
+    def set_default(
+        self, session: Session, model: EmbeddingModel, actor_id: UUID | None = None
+    ):
         model_id = model.id
-        defaults = self._lock_model_defaults(session)
+        defaults = lock_model_defaults(session, EmbeddingModel)
         if model_id not in defaults:
             session.rollback()
             raise EmbeddingModelNotFound(model_id)
@@ -178,6 +185,9 @@ class EmbeddingModelRepo(BaseRepo):
         if not defaults[model_id]:
             model.is_default = True
             flag_modified(model, "is_default")
+        record_model_action(
+            session, model, "set_default_model", actor_id, ["is_default"]
+        )
         session.commit()
         session.refresh(model)
         return model

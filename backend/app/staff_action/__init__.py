@@ -42,3 +42,4 @@ def record_admin_change(
     else:
         record.after["setting"] = setting
     session.add(record)
+    return record

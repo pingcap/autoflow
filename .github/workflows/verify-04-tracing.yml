@@ -1,4 +1,4 @@
-name: Verify 0.4 tracing settings
+name: Verify 0.4 compatibility
 
 on:
   pull_request:
@@ -61,8 +61,24 @@ jobs:
         with:
           node-version-file: frontend/.nvmrc
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter app run test --runInBand --coverage=false --runTestsByPath src/components/settings/IntegrationsSettings.test.tsx
+      - run: pnpm --filter app run test --runInBand --coverage=false
       - name: Build the standalone application used in the release image
         run: pnpm run build:docker
         env:
           NEXT_TELEMETRY_DISABLED: '1'
+      - name: Verify documentation navigation and application routes
+        run: |
+          grep -Fq 'href="/docs/quick-start"' app/.next/server/pages/docs/deploy-with-docker.html
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const app = require('./app/.next/server/app-paths-manifest.json');
+          const pages = require('./app/.next/server/pages-manifest.json');
+          assert('/api/[[...fallback_placeholder]]/route' in app);
+          assert(Object.keys(app).some(path => path.endsWith('/experimental-features/route')));
+          assert('/docs/deploy-with-docker' in pages);
+          assert(!Object.keys(pages).some(path => path.endsWith('/_meta')));
+          JS
+      - name: Build Storybook
+        run: pnpm --filter app run build-storybook
+        env:
+          STORYBOOK_DISABLE_TELEMETRY: '1'

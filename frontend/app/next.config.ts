@@ -4,6 +4,8 @@ import { NextConfig } from 'next';
 import nextra from 'nextra';
 
 const nextConfig: NextConfig = {
+  // Nextra adds the Markdown pages and imports _meta.js as navigation data.
+  pageExtensions: ['tsx', 'ts', 'jsx'],
   output: process.env.STANDALONE ? 'standalone' : undefined,
   transpilePackages: ['monaco-editor'],
   experimental: {

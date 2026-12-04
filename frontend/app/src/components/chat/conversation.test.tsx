@@ -1,33 +1,21 @@
-import { Conversation } from '@/components/chat/conversation';
-import { trigger } from '@/lib/react';
-import { act, render, screen } from '@testing-library/react';
+import { jest } from '@jest/globals';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
-test('should disabled when input is empty', async () => {
-  render(<Conversation chat={undefined} history={[]} open />);
+jest.unstable_mockModule('../chat-engine/hooks', () => ({
+  useAllChatEngines: () => ({ data: [], isLoading: false }),
+}));
+const { Conversation } = await import('./conversation');
 
-  const { button, textarea } = await act(async () => {
-    const textarea = await screen.findByPlaceholderText('Input your question here...') as HTMLTextAreaElement;
-    const button = await screen.findByRole('button') as HTMLButtonElement;
-
-    return { button, textarea };
-  });
-  act(() => {
-    trigger(textarea as HTMLTextAreaElement, textarea.constructor as any, '');
-  });
+test('disables sending until the input contains non-whitespace text', async () => {
+  const { unmount } = render(<Conversation chat={undefined} history={[]} open />);
+  const textarea = await screen.findByPlaceholderText('Input your question here...');
+  const button = screen.getByRole<HTMLButtonElement>('button');
   expect(button.disabled).toBe(true);
 
-  act(() => {
-    trigger(textarea as HTMLTextAreaElement, textarea.constructor as any, ' ');
-  });
-  expect(button.disabled).toBe(true);
+  for (const value of [' ', ' \t', 'foo', '']) {
+    await act(async () => { fireEvent.change(textarea, { target: { value } }); });
+    expect(button.disabled).toBe(!value.trim());
+  }
 
-  act(() => {
-    trigger(textarea as HTMLTextAreaElement, textarea.constructor as any, ' \t');
-  });
-  expect(button.disabled).toBe(true);
-
-  act(() => {
-    trigger(textarea as HTMLTextAreaElement, textarea.constructor as any, 'foo');
-  });
-  expect(button.disabled).toBe(false);
+  await act(async () => { unmount(); });
 });

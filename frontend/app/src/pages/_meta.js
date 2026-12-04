@@ -1,6 +1,6 @@
-import { Meta } from 'nextra';
-
-export default {
+// @ts-check
+/** @satisfies {import('nextra').Meta} */
+const meta = {
   "docs": {
     "type": "page",
     "title": "Docs"
@@ -19,4 +19,6 @@ export default {
     "href": "/",
     "newWindow": true
   }
-} satisfies Meta
+};
+
+export default meta;

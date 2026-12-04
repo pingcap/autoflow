@@ -34,9 +34,9 @@ def batch(tmp_path, monkeypatch):
         with Session(engine) as session:
             yield session
 
-    user = SimpleNamespace(id=uuid4())
+    user = SimpleNamespace(id=uuid4(), is_superuser=True)
     app.dependency_overrides[deps.get_db_session] = get_session
-    app.dependency_overrides[deps.current_superuser] = lambda: user
+    app.dependency_overrides[deps.knowledge_base_operator] = lambda: user
     with TestClient(app) as client:
         yield client, engine, tmp_path
     engine.dispose()
@@ -182,7 +182,7 @@ def test_authorization_precedes_multipart_parsing(batch, monkeypatch):
     async def unexpected_parse(parser):
         pytest.fail("multipart parser ran before authorization")
 
-    client.app.dependency_overrides[deps.current_superuser] = deny
+    client.app.dependency_overrides[deps.knowledge_base_operator] = deny
     monkeypatch.setattr(upload.UploadParser, "parse", unexpected_parse)
     assert (
         client.post("/admin/uploads", files={"files": ("a.txt", b"ok")}).status_code

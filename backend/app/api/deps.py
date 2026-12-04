@@ -10,6 +10,7 @@ from app.auth.users import (
     current_user,
     current_superuser,
     usage_analyst,
+    knowledge_base_operator,
     optional_current_user,
 )
 
@@ -24,6 +25,7 @@ OptionalUserDep = Annotated[User | None, Depends(optional_current_user)]
 CurrentUserDep = Annotated[User, Depends(current_user)]
 CurrentSuperuserDep = Annotated[User, Depends(current_superuser)]
 UsageAnalystDep = Annotated[User, Depends(usage_analyst)]
+KnowledgeBaseOperatorDep = Annotated[User, Depends(knowledge_base_operator)]
 
 # Sensitive administrative writes require the verified browser session.
 AdminSessionDep = Annotated[

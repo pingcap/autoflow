@@ -161,6 +161,8 @@ To grant read-only access to the usage dashboard, set `ADMIN_ROLE_GRANTS` to a J
 
 The role uses a signed-in browser session and can read daily chat counts by user category and source origin on the **Dashboard**. Administrators can also use these reports through their browser sessions. Before upgrading, migrate any automation using bearer API keys for the two usage reports. Both endpoints require a session after the upgrade.
 
+To delegate file imports, grant the `knowledge_base_operator` role using the same account-UUID mapping. **Knowledge Base Imports** lets a signed-in operator create a knowledge base with the default vector indexing settings, upload files, and attach their uploads to a knowledge base they created. Listing and pagination include only their own knowledge bases. Site administrators retain responsibility for external sources, deletion, and knowledge bases with no recorded creator. Review existing creator assignments before enabling the role. Importing files uses the configured models and can incur provider and storage charges.
+
 Serve the application over HTTPS in staging and production. The login cookie defaults to `Secure` and expires after 24 hours. The backend applies the same lifetime to database sessions, including existing sessions. Users with older sessions will need to sign in again after an upgrade.
 
 The backend defaults to the production environment. Swagger UI, ReDoc and the OpenAPI schema are disabled by default. Set `ENABLE_API_DOCS=true` in the backend environment and restart the service to publish them to everyone with network access to the backend.

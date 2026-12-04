@@ -57,29 +57,49 @@ class KnowledgeBaseRepo(BaseRepo):
     model_cls = KnowledgeBase
 
     def paginate(
-        self, session: Session, params: Params | None = Params()
+        self,
+        session: Session,
+        params: Params | None = Params(),
+        *,
+        created_by: UUID | None = None,
     ) -> Page[KnowledgeBase]:
         query = (
             select(KnowledgeBase)
             .where(KnowledgeBase.deleted_at == None)
             .order_by(KnowledgeBase.created_at.desc())
         )
+        if created_by is not None:
+            query = query.where(KnowledgeBase.created_by == created_by)
         return paginate(session, query, params)
 
     def get(
-        self, session: Session, knowledge_base_id: int, show_soft_deleted: bool = False
+        self,
+        session: Session,
+        knowledge_base_id: int,
+        show_soft_deleted: bool = False,
+        *,
+        created_by: UUID | None = None,
     ) -> Optional[KnowledgeBase]:
         stmt = select(KnowledgeBase).where(KnowledgeBase.id == knowledge_base_id)
 
+        if created_by is not None:
+            stmt = stmt.where(KnowledgeBase.created_by == created_by)
         if not show_soft_deleted:
             stmt = stmt.where(KnowledgeBase.deleted_at == None)
 
         return session.exec(stmt).first()
 
     def must_get(
-        self, session: Session, knowledge_base_id: int, show_soft_deleted: bool = False
-    ) -> Optional[KnowledgeBase]:
-        kb = self.get(session, knowledge_base_id, show_soft_deleted)
+        self,
+        session: Session,
+        knowledge_base_id: int,
+        show_soft_deleted: bool = False,
+        *,
+        created_by: UUID | None = None,
+    ) -> KnowledgeBase:
+        kb = self.get(
+            session, knowledge_base_id, show_soft_deleted, created_by=created_by
+        )
         if kb is None:
             raise KBNotFound(knowledge_base_id)
         return kb
@@ -460,21 +480,43 @@ class KnowledgeBaseRepo(BaseRepo):
         return data_source
 
     def add_kb_datasource(
-        self, session: Session, kb: KnowledgeBase, data_source: DataSource
+        self,
+        session: Session,
+        kb: KnowledgeBase,
+        data_source: DataSource,
+        *,
+        actor_id: UUID,
     ) -> DataSource:
-        self.lock_active_ids(session, [kb.id])
-        if data_source.id is not None and self.lock_datasource(session, data_source.id):
-            # Reattaching a source cancels unprocessed retirement of this pair.
-            removal = session.get(
-                PendingDataSourceRemoval, (kb.id, data_source.id), with_for_update=True
+        try:
+            self.lock_active_ids(session, [kb.id])
+            if data_source.id is not None and self.lock_datasource(
+                session, data_source.id
+            ):
+                # Reattaching a source cancels unprocessed retirement of this pair.
+                removal = session.get(
+                    PendingDataSourceRemoval,
+                    (kb.id, data_source.id),
+                    with_for_update=True,
+                )
+                if removal is not None:
+                    session.delete(removal)
+            session.add(data_source)
+            kb.data_sources.append(data_source)
+            session.add(kb)
+            session.flush()
+            create_staff_action_log(
+                session,
+                "attach_knowledge_base_source",
+                kb.__tablename__,
+                kb.id,
+                before={},
+                after={"actor_id": str(actor_id), "data_source_id": data_source.id},
+                commit=False,
             )
-            if removal is not None:
-                session.delete(removal)
-        session.add(data_source)
-        kb.data_sources.append(data_source)
-
-        session.add(kb)
-        session.commit()
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
         session.refresh(data_source)
 
         return data_source

@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - 'e2e/utils/tiup.sh'
+      - 'e2e/test_file_import.py'
+      - 'backend/app/api/admin_routes/knowledge_base/**'
+      - 'backend/app/api/admin_routes/upload.py'
       - 'e2e/prepare-test.sh'
       - 'e2e/start-test.sh'
       - '.github/workflows/e2e-bootstrap.yml'
@@ -12,6 +15,9 @@ on:
     branches: [main]
     paths:
       - 'e2e/utils/tiup.sh'
+      - 'e2e/test_file_import.py'
+      - 'backend/app/api/admin_routes/knowledge_base/**'
+      - 'backend/app/api/admin_routes/upload.py'
       - 'e2e/prepare-test.sh'
       - 'e2e/start-test.sh'
       - '.github/workflows/e2e-bootstrap.yml'
@@ -35,3 +41,50 @@ jobs:
           install_e2e_tiup
           "$tiup_binary" install "playground:$tiup_version"
           "$tiup_binary" "playground:$tiup_version" --help >/dev/null
+
+  file-import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ENVIRONMENT: local
+      TIDB_HOST: '127.0.0.1'
+      TIDB_PORT: '4000'
+      TIDB_USER: root
+      TIDB_DATABASE: test
+      TIDB_SSL: 'false'
+      LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+      OTEL_SDK_DISABLED: 'true'
+      DEEPEVAL_TELEMETRY_OPT_OUT: 'YES'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: '0.13.6'
+      - name: Start a disposable TiDB cluster with one TiFlash replica
+        run: |
+          source e2e/utils/tiup.sh
+          install_e2e_tiup
+          "$tiup_binary" "playground:$tiup_version" "$TIDB_VERSION" --tag file-import --without-monitor \
+            --db 1 --pd 1 --kv 1 --tiflash 1 --host 127.0.0.1 > "$RUNNER_TEMP/file-import-cluster.log" 2>&1 &
+          cluster_pid=$!
+          for attempt in {1..120}; do
+            if curl -fsS 'http://127.0.0.1:2379/pd/api/v1/stores' 2>/dev/null | \
+              jq -e 'any(.stores[]?.store; .state_name == "Up" and any(.labels[]?; .key == "engine" and .value == "tiflash"))' >/dev/null; then
+              exit 0
+            fi
+            if ! kill -0 "$cluster_pid" 2>/dev/null; then break; fi
+            sleep 5
+          done
+          tail -60 "$RUNNER_TEMP/file-import-cluster.log"
+          exit 1
+      - name: Exercise the owner import and administrator read paths
+        working-directory: backend
+        run: |
+          uv sync --frozen --python 3.11
+          SECRET_KEY="$(openssl rand -hex 32)"
+          DATA_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+          export SECRET_KEY DATA_ENCRYPTION_KEY
+          uv run --no-sync alembic upgrade head
+          PYTHONPATH=. uv run --no-sync python -m pytest -q -o log_cli=false ../e2e/test_file_import.py

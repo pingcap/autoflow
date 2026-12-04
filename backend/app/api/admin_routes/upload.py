@@ -4,11 +4,12 @@ from contextlib import ExitStack
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel
 from python_multipart.exceptions import MultipartParseError
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from app.api.deps import SessionDep, CurrentSuperuserDep
+from app.api.deps import SessionDep, KnowledgeBaseOperatorDep
 from app.core.config import settings
 from app.file_storage import default_file_storage
 from app.utils.uuid6 import uuid7
@@ -27,6 +28,13 @@ SUPPORTED_FILE_TYPES = {
     ".xlsx": MimeTypes.XLSX,
     ".csv": MimeTypes.CSV,
 }
+
+
+class UploadReceipt(BaseModel):
+    id: int
+    name: str
+    size: int
+    mime_type: MimeTypes
 
 
 class UploadTooLarge(MultiPartException):
@@ -121,9 +129,9 @@ async def upload_parts(request: Request):
 )
 def upload_files(
     session: SessionDep,
-    user: CurrentSuperuserDep,
+    user: KnowledgeBaseOperatorDep,
     files: Annotated[list[UploadFile], Depends(upload_parts)],
-) -> list[Upload]:
+) -> list[Upload] | list[UploadReceipt]:
     uploads = []
     max_size = SiteSetting.max_upload_file_size
     for file in files:
@@ -159,4 +167,8 @@ def upload_files(
         cleanup.pop_all()
     for upload in uploads:
         session.refresh(upload)
-    return uploads
+    if user.is_superuser:
+        return uploads
+    return [
+        UploadReceipt.model_validate(item, from_attributes=True) for item in uploads
+    ]

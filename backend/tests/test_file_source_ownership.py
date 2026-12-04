@@ -85,12 +85,15 @@ def test_registration_validates_all_uploads_before_persisting(
             yield s
 
     app.dependency_overrides[deps.get_db_session] = session
-    app.dependency_overrides[deps.current_superuser] = lambda: SimpleNamespace(id=owner)
+    app.dependency_overrides[deps.knowledge_base_operator] = lambda: SimpleNamespace(
+        id=owner, is_superuser=True
+    )
     monkeypatch.setattr(
-        sources.knowledge_base_repo, "must_get", lambda *_: SimpleNamespace(id=8)
+        sources.knowledge_base_repo, "must_get", lambda *_, **__: SimpleNamespace(id=8)
     )
 
-    def add(session, kb, item):
+    def add(session, kb, item, *, actor_id):
+        assert actor_id == owner
         assert item.user_id == owner
         item.id = 9
         return item

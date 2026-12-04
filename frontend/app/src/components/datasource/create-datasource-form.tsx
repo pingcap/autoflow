@@ -23,7 +23,7 @@ const fileField = formFieldLayout<CreateDatasourceFormParams & { data_source_typ
 const sitemapField = formFieldLayout<CreateDatasourceFormParams & { data_source_type: 'web_sitemap' }>();
 const pagesField = formFieldLayout<CreateDatasourceFormParams & { data_source_type: 'web_single_page' }>();
 
-export function CreateDatasourceForm ({ knowledgeBaseId, transitioning, onCreated }: { knowledgeBaseId: number, transitioning?: boolean, onCreated?: () => void }) {
+export function CreateDatasourceForm ({ knowledgeBaseId, transitioning, onCreated, filesOnly = false }: { knowledgeBaseId: number, filesOnly?: boolean, transitioning?: boolean, onCreated?: () => void }) {
   const usp = useSearchParams()!;
   const uType = usp.get('type');
 
@@ -37,10 +37,11 @@ export function CreateDatasourceForm ({ knowledgeBaseId, transitioning, onCreate
       data_source_type: 'file',
       name: '',
       files: [],
-    }, isType(uType) ? uType : 'file'),
+    }, !filesOnly && isType(uType) ? uType : 'file'),
     onSubmit: onSubmitHelper(createDatasourceSchema, async (data) => {
       const createParams = await preCreate(data);
       await createDatasource(knowledgeBaseId, createParams);
+      if (filesOnly) form.reset();
       onCreated?.();
     }, setSubmissionError),
   });
@@ -48,7 +49,7 @@ export function CreateDatasourceForm ({ knowledgeBaseId, transitioning, onCreate
   return (
     <Form form={form} disabled={transitioning} submissionError={submissionError}>
       <form className="max-w-screen-sm space-y-4" {...formDomEventHandlers(form, transitioning)}>
-        <DataSourceTypeField />
+        {!filesOnly && <DataSourceTypeField />}
         <DataSourceTypeSpecFields />
         <field.Basic name="name" label="Datasource Name" required>
           <FormInput />

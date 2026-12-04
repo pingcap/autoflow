@@ -3,7 +3,9 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi_pagination import Params, Page
 from app.rag.datasource.file import FileUploadUnavailable
-from app.api.deps import SessionDep, CurrentSuperuserDep
+from app.api.deps import SessionDep, CurrentSuperuserDep, KnowledgeBaseOperatorDep
+from app.models.data_source import DataSourceType
+from app.models.knowledge_base import GeneralChunkingConfig, IndexMethod
 from app.rag.knowledge_base.index_store import (
     init_kb_tidb_vector_store,
     init_kb_tidb_graph_store,
@@ -45,8 +47,21 @@ logger = logging.getLogger(__name__)
 
 @router.post("/admin/knowledge_bases")
 def create_knowledge_base(
-    session: SessionDep, user: CurrentSuperuserDep, create: KnowledgeBaseCreate
-) -> KnowledgeBaseDetail:
+    session: SessionDep, user: KnowledgeBaseOperatorDep, create: KnowledgeBaseCreate
+) -> KnowledgeBaseDetail | KnowledgeBaseItem:
+    if not user.is_superuser and (
+        create.llm_id is not None
+        or create.embedding_model_id is not None
+        or create.index_methods != [IndexMethod.VECTOR]
+        or create.chunking_config != GeneralChunkingConfig()
+        or any(
+            source.data_source_type != DataSourceType.FILE
+            for source in create.data_sources
+        )
+    ):
+        raise HTTPException(
+            status_code=403, detail="File imports require the default indexing settings"
+        )
     try:
         for source in create.data_sources:
             source.check_uploads(session, user.id)
@@ -84,13 +99,27 @@ def create_knowledge_base(
         )
         knowledge_base = knowledge_base_repo.create(session, knowledge_base)
 
-        # Ensure the knowledge-base corresponding table schema are initialized.
-        init_kb_tidb_vector_store(session, knowledge_base)
-        init_kb_tidb_graph_store(session, knowledge_base)
+        # The repository has already committed this ID and its audit record.
+        knowledge_base_id = knowledge_base.id
+        try:
+            init_kb_tidb_vector_store(session, knowledge_base)
+            init_kb_tidb_graph_store(session, knowledge_base)
+            import_documents_for_knowledge_base.delay(knowledge_base_id)
+        except Exception as exc:
+            logger.exception("Setup failed for knowledge base %s", knowledge_base_id)
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Knowledge base #{knowledge_base_id} was created. "
+                    "Ask an administrator to check its index setup and import status "
+                    "before submitting more files."
+                ),
+            ) from exc
 
-        # Trigger import and index documents for knowledge base
-        import_documents_for_knowledge_base.delay(knowledge_base.id)
-
+        if not user.is_superuser:
+            return KnowledgeBaseItem.model_validate(
+                knowledge_base, from_attributes=True
+            )
         return knowledge_base
     except FileUploadUnavailable as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -104,20 +133,29 @@ def create_knowledge_base(
 @router.get("/admin/knowledge_bases")
 def list_knowledge_bases(
     session: SessionDep,
-    user: CurrentSuperuserDep,
+    user: KnowledgeBaseOperatorDep,
     params: Params = Depends(),
 ) -> Page[KnowledgeBaseItem]:
-    return knowledge_base_repo.paginate(session, params)
+    return knowledge_base_repo.paginate(
+        session, params, created_by=None if user.is_superuser else user.id
+    )
 
 
 @router.get("/admin/knowledge_bases/{knowledge_base_id}")
 def get_knowledge_base(
     session: SessionDep,
-    user: CurrentSuperuserDep,
+    user: KnowledgeBaseOperatorDep,
     knowledge_base_id: int,
-) -> KnowledgeBaseDetail:
+) -> KnowledgeBaseDetail | KnowledgeBaseItem:
     try:
-        return knowledge_base_repo.must_get(session, knowledge_base_id)
+        kb = knowledge_base_repo.must_get(
+            session,
+            knowledge_base_id,
+            created_by=None if user.is_superuser else user.id,
+        )
+        if not user.is_superuser:
+            return KnowledgeBaseItem.model_validate(kb, from_attributes=True)
+        return kb
     except HTTPException:
         raise
     except Exception as e:

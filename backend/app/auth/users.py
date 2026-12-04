@@ -6,7 +6,7 @@ from threading import BoundedSemaphore
 from http import HTTPStatus
 from typing import Optional
 
-from fastapi import Depends, Request, HTTPException
+from fastapi import Depends, Request, Response, HTTPException
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi_users import BaseUserManager, FastAPIUsers, UUIDIDMixin
 from fastapi_users.authentication import (
@@ -150,14 +150,22 @@ def admin_roles(user: User) -> frozenset[AdminRole]:
     return settings.ADMIN_ROLE_GRANTS.get(user.id, frozenset())
 
 
-async def usage_analyst(
-    user: User | None = Depends(verified_session_user),
-) -> User:
-    if user is None:
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED)
-    if not user.is_superuser and AdminRole.USAGE_ANALYST not in admin_roles(user):
-        raise HTTPException(status_code=HTTPStatus.FORBIDDEN)
-    return user
+def require_admin_role(role: AdminRole):
+    async def authorize(
+        response: Response, user: User | None = Depends(verified_session_user)
+    ) -> User:
+        if user is None:
+            raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED)
+        if not user.is_superuser and role not in admin_roles(user):
+            raise HTTPException(status_code=HTTPStatus.FORBIDDEN)
+        response.headers["Cache-Control"] = "private, no-store"
+        return user
+
+    return authorize
+
+
+usage_analyst = require_admin_role(AdminRole.USAGE_ANALYST)
+knowledge_base_operator = require_admin_role(AdminRole.KNOWLEDGE_BASE_OPERATOR)
 
 
 async def current_superuser(

@@ -9,7 +9,7 @@ import { useAllChatEngines } from '@/components/chat-engine/hooks';
 import { ChatNewDialog } from '@/components/chat/chat-new-dialog';
 import { ChatsHistory } from '@/components/chat/chats-history';
 import { useAllKnowledgeBases } from '@/components/knowledge-base/hooks';
-import { type NavGroup, SiteNav } from '@/components/site-nav';
+import { type NavGroup, type NavItem, SiteNav } from '@/components/site-nav';
 import { useBootstrapStatus } from '@/components/system/BootstrapStatusProvider';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -113,8 +113,13 @@ function NavContent () {
       ],
       sectionProps: { className: 'mt-auto mb-0' },
     });
-  } else if (hasAdminRole(user, 'usage_analyst')) {
-    groups.push({ title: 'Admin', items: [dashboard], sectionProps: { className: 'mt-auto mb-0' } });
+  } else {
+    const items: NavItem[] = [];
+    if (hasAdminRole(user, 'usage_analyst')) items.push(dashboard);
+    if (hasAdminRole(user, 'knowledge_base_operator')) {
+      items.push({ href: '/knowledge-base-imports', title: 'Knowledge Base Imports', icon: LibraryIcon });
+    }
+    if (items.length) groups.push({ title: 'Admin', items, sectionProps: { className: 'mt-auto mb-0' } });
   }
 
   if (user?.is_superuser) {

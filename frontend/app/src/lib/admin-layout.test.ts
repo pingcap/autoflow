@@ -54,3 +54,17 @@ test('file operators open their own import workspace without broader administrat
   getMe.mockResolvedValue({ ...member, admin_roles: ['usage_analyst'] });
   await expect(ImportsPage()).rejects.toMatchObject({ digest: 'NEXT_HTTP_ERROR_FALLBACK;404' });
 });
+
+test('the usage role opens the reports while the general administration layout stays restricted', async () => {
+  const { default: UsageLayout } = await import('../app/(main)/(usage-admin)/layout');
+  const notFound = { digest: 'NEXT_HTTP_ERROR_FALLBACK;404' };
+  getMe.mockResolvedValue(member);
+  await expect(UsageLayout({ children: 'Reports' })).rejects.toMatchObject(notFound);
+  getMe.mockResolvedValue({ ...member, admin_roles: ['usage_analyst'] });
+  await expect(UsageLayout({ children: 'Reports' })).resolves.toHaveProperty('props.children', 'Reports');
+  await expect(AdminLayout({ children: 'Settings' })).rejects.toMatchObject(notFound);
+  getMe.mockResolvedValue({ ...member, is_verified: false, admin_roles: ['usage_analyst'] });
+  await expect(UsageLayout({ children: 'Reports' })).rejects.toMatchObject(notFound);
+  getMe.mockResolvedValue({ ...member, is_superuser: true });
+  await expect(UsageLayout({ children: 'Reports' })).resolves.toHaveProperty('props.children', 'Reports');
+});

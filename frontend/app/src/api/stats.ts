@@ -59,6 +59,7 @@ function trendParams (start: Date, end: Date) {
 
 export async function getChatUserTrend (startDate: Date, endDate: Date) {
   return await fetch(requestUrl('/api/v1/admin/stats/trend/chat-user', trendParams(startDate, endDate)), {
+    cache: 'no-store',
     headers: {
       ...await authenticationHeaders(),
     },
@@ -68,6 +69,7 @@ export async function getChatUserTrend (startDate: Date, endDate: Date) {
 
 export async function getChatOriginTrend (startDate: Date, endDate: Date) {
   return await fetch(requestUrl('/api/v1/admin/stats/trend/chat-origin', trendParams(startDate, endDate)), {
+    cache: 'no-store',
     headers: {
       ...await authenticationHeaders(),
     },

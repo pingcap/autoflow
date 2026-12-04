@@ -9,10 +9,14 @@ import base64
 import json
 from pathlib import Path
 
+import yaml
+
 from pydantic import SecretStr
 from sqlmodel import Session
 
 from app.security.langfuse_settings import (
+    CONFIG_NAME,
+    LEGACY_NAMES,
     LangfuseUpdate,
     _values,
     snapshot,
@@ -21,11 +25,45 @@ from app.security.langfuse_settings import (
     save_configuration,
     validate_host,
 )
-from migrate_provider_credentials import read_private_file
+from migrate_provider_credentials import open_private_file, read_private_file
 
 
-def migrate_session(session, current_key, *, previous_key=None, apply=False):
+class LegacyTracingDestinationRequired(ValueError):
+    """The legacy credential has no recorded destination."""
+
+
+def read_legacy_defaults(path: Path) -> dict[str, object]:
+    # Old releases read all groups, and used a field's YAML default only
+    # when the database did not contain a non-null value for that field.
+    with open_private_file(path) as stream:
+        groups = yaml.safe_load(stream)
+    if not isinstance(groups, dict):
+        raise ValueError("Invalid legacy site settings")
+    defaults = {}
+    for group in groups.values():
+        if not isinstance(group, dict):
+            raise ValueError("Invalid legacy site settings group")
+        for name in LEGACY_NAMES.intersection(group):
+            field = group[name]
+            if not isinstance(field, dict) or "default" not in field:
+                raise ValueError("Invalid legacy tracing field")
+            defaults[name] = field["default"]
+    return defaults
+
+
+def migrate_session(
+    session, current_key, *, previous_key=None, apply=False, legacy_settings_file=None
+):
     values = _values(session, lock=apply)
+    if CONFIG_NAME not in values:
+        if legacy_settings_file is not None:
+            for name, default in read_legacy_defaults(legacy_settings_file).items():
+                if values.get(name) is None:
+                    values[name] = default
+        if values.get("langfuse_secret_key") and not values.get("langfuse_host"):
+            raise LegacyTracingDestinationRequired(
+                "Cannot confirm the old Langfuse host. Pass --legacy-site-settings-file or set a replacement credential for the confirmed host."
+            )
     record = snapshot(values)
     needs_migration = False
     if record["version"] == 0:
@@ -73,6 +111,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--previous-data-key-file", type=Path)
+    parser.add_argument(
+        "--legacy-site-settings-file",
+        type=Path,
+        help="Private copy of the previous release's site settings YAML",
+    )
     args = parser.parse_args()
     try:
         from app.core.db import engine
@@ -87,8 +130,14 @@ def main():
         )
         with Session(engine) as session, session.begin():
             counts = migrate_session(
-                session, get_aes_key(), previous_key=previous, apply=args.apply
+                session,
+                get_aes_key(),
+                previous_key=previous,
+                apply=args.apply,
+                legacy_settings_file=args.legacy_site_settings_file,
             )
+    except LegacyTracingDestinationRequired as error:
+        parser.exit(1, f"{error}\n")
     except Exception as error:
         print(
             f"Langfuse migration did not complete ({type(error).__name__}); no credential values are reported."

@@ -6,14 +6,16 @@ import string
 from concurrent.futures import ThreadPoolExecutor
 from threading import BoundedSemaphore
 from typing import Optional, Tuple
+from uuid import UUID
 
 from fastapi import Request
-from sqlmodel import Session, select
+from sqlmodel import Session, select, update
 from sqlmodel.ext.asyncio.session import AsyncSession
 from fastapi_pagination import Params, Page
 from fastapi_pagination.ext.sqlmodel import paginate
 
 from app.auth.hash_workers import run_bounded_hash
+from app.auth.key_history import key_event
 from app.models import ApiKey, User
 
 
@@ -72,39 +74,61 @@ async def derive_api_key(api_key: str) -> str:
 
 
 class ApiKeyManager:
-    async def acreate_api_key(
-        self, session: AsyncSession, user: User, description: str
+    def _persist_key(
+        self,
+        session: Session,
+        user: User,
+        description: str,
+        raw: str,
+        digest: str,
+        request_id: UUID | None = None,
     ) -> Tuple[ApiKey, str]:
-        api_key = generate_api_key()
-        hashed_api_key = await derive_api_key(api_key)
-        api_key_obj = ApiKey(
-            hashed_secret=hashed_api_key,
-            api_key_display=display_api_key(api_key),
+        key = ApiKey(
+            hashed_secret=digest,
+            api_key_display=display_api_key(raw),
             user_id=user.id,
             auth_version=user.auth_version,
             description=description,
         )
-        session.add(api_key_obj)
-        await session.commit()
-        await session.refresh(api_key_obj)
-        return api_key_obj, api_key
+        try:
+            session.add(key)
+            session.flush()
+            session.add(
+                key_event(
+                    "issue_api_key",
+                    key.id,
+                    user.id,
+                    source="admin_session" if request_id else "application",
+                    request_id=request_id,
+                    issued_version=key.auth_version,
+                )
+            )
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        session.refresh(key)
+        return key, raw
+
+    async def acreate_api_key(
+        self,
+        session: AsyncSession,
+        user: User,
+        description: str,
+        *,
+        request_id: UUID | None = None,
+    ) -> Tuple[ApiKey, str]:
+        raw = generate_api_key()
+        digest = await derive_api_key(raw)
+        return await session.run_sync(
+            self._persist_key, user, description, raw, digest, request_id
+        )
 
     def create_api_key(
         self, session: Session, user: User, description: str
     ) -> Tuple[ApiKey, str]:
-        api_key = generate_api_key()
-        hashed_api_key = encrypt_api_key(api_key)
-        api_key_obj = ApiKey(
-            hashed_secret=hashed_api_key,
-            api_key_display=display_api_key(api_key),
-            user_id=user.id,
-            auth_version=user.auth_version,
-            description=description,
-        )
-        session.add(api_key_obj)
-        session.commit()
-        session.refresh(api_key_obj)
-        return api_key_obj, api_key
+        raw = generate_api_key()
+        return self._persist_key(session, user, description, raw, encrypt_api_key(raw))
 
     async def get_active_user_by_raw_api_key(
         self, session: AsyncSession, api_key: str | None
@@ -160,18 +184,39 @@ class ApiKeyManager:
         )
         return api_keys
 
-    async def delete_api_key(self, session: AsyncSession, user: User, api_key_id: int):
-        result = await session.exec(
-            select(ApiKey).where(
-                ApiKey.id == api_key_id,
-                ApiKey.user_id == user.id,
-                ApiKey.is_active == True,
+    async def delete_api_key(
+        self,
+        session: AsyncSession,
+        user: User,
+        api_key_id: int,
+        *,
+        request_id: UUID | None = None,
+    ):
+        try:
+            result = await session.exec(
+                update(ApiKey)
+                .where(
+                    ApiKey.id == api_key_id,
+                    ApiKey.user_id == user.id,
+                    ApiKey.is_active.is_(True),
+                )
+                .values(is_active=False)
             )
-        )
-        api_key = result.first()
-        if api_key:
-            api_key.is_active = False
+            if result.rowcount != 1:
+                return
+            session.add(
+                key_event(
+                    "revoke_api_key",
+                    api_key_id,
+                    user.id,
+                    source="admin_session" if request_id else "application",
+                    request_id=request_id,
+                )
+            )
             await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
 
 
 api_key_manager = ApiKeyManager()

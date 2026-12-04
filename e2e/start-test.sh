@@ -4,8 +4,9 @@ set -e
 set -o pipefail
 
 E2E_BACKEND_SECRET_KEY=$(openssl rand -hex 32)
+E2E_DATA_ENCRYPTION_KEY=$(openssl rand -base64 32)
 E2E_TIDB_PASSWORD=$(openssl rand -hex 32)
-export E2E_BACKEND_SECRET_KEY E2E_TIDB_PASSWORD
+export E2E_BACKEND_SECRET_KEY E2E_DATA_ENCRYPTION_KEY E2E_TIDB_PASSWORD
 
 # Formats
 NO_FORMAT="\033[0m"

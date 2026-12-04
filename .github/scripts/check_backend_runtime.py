@@ -1,6 +1,7 @@
 """Exercise the image entry points as their default user on an isolated network."""
 
 from pathlib import Path
+import base64
 import os
 import secrets
 import subprocess
@@ -23,6 +24,7 @@ def check(api, worker):
     environment = {
         **os.environ,
         "SECRET_KEY": secrets.token_urlsafe(48),
+        "DATA_ENCRYPTION_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
         "TIDB_DATABASE": "container_check",
         "TIDB_USER": "container_check",
         "TIDB_PASSWORD": secrets.token_urlsafe(32),
@@ -46,6 +48,7 @@ def check(api, worker):
         ]
         for name in (
             "SECRET_KEY",
+            "DATA_ENCRYPTION_KEY",
             "TIDB_DATABASE",
             "TIDB_USER",
             "TIDB_PASSWORD",

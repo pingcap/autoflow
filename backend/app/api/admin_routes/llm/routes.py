@@ -74,7 +74,7 @@ def create_llm(
     user: CurrentSuperuserDep,
     llm: LLM,
 ) -> AdminLLM:
-    return llm_repo.create(db_session, llm)
+    return llm_repo.create(db_session, llm, actor_id=user.id)
 
 
 @router.get("/admin/llms/{llm_id}")
@@ -104,7 +104,7 @@ def delete_llm(
     llm_id: int,
 ) -> None:
     llm = llm_repo.must_get(db_session, llm_id)
-    llm_repo.delete(db_session, llm)
+    llm_repo.delete(db_session, llm, actor_id=user.id)
 
 
 @router.put("/admin/llms/{llm_id}/set_default")
@@ -112,4 +112,4 @@ def set_default_llm(
     db_session: SessionDep, user: CurrentSuperuserDep, llm_id: int
 ) -> AdminLLM:
     llm = llm_repo.must_get(db_session, llm_id)
-    return llm_repo.set_default(db_session, llm)
+    return llm_repo.set_default(db_session, llm, actor_id=user.id)

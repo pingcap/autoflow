@@ -36,6 +36,53 @@ TUNING_FIELDS = {
 }
 
 
+def lock_model_defaults(session, model_type) -> dict[int, bool]:
+    # Default writers read the catalog in the same order. A stale selection
+    # must not clear the surviving default or create an audit event.
+    return dict(
+        session.exec(
+            select(model_type.id, model_type.is_default)
+            .order_by(model_type.id)
+            .with_for_update()
+        ).all()
+    )
+
+
+def record_model_creation(session, model, actor_id, fields):
+    session.flush()
+    entry = record_model_action(
+        session, model, "create_model", actor_id, fields | {"is_default"}
+    )
+    entry.after["is_default"] = bool(model.is_default)
+
+
+def record_model_action(session, model, action, actor_id, fields=()):
+    # Fields come from the validated request schema. Model configuration,
+    # prompts, display names, and credentials never enter this event.
+    permitted_fields = {
+        "name",
+        "provider",
+        "model",
+        "config",
+        "credentials",
+        "top_n",
+        "vector_dimension",
+        "is_default",
+    }
+    return create_staff_action_log(
+        session,
+        action,
+        model.__tablename__,
+        model.id,
+        before={},
+        after={
+            "actor_id": str(actor_id) if actor_id else None,
+            "fields": sorted(permitted_fields.intersection(fields)),
+        },
+        commit=False,
+    )
+
+
 def connection_settings(config):
     if config is None:
         return {}
@@ -111,6 +158,9 @@ def update_provider_model(
                 400, "Supply new credentials when changing provider connection settings"
             )
 
+    changed_fields = {
+        field for field, value in changes.items() if getattr(current, field) != value
+    }
     for field, value in changes.items():
         setattr(current, field, value)
         flag_modified(current, field)
@@ -126,9 +176,12 @@ def update_provider_model(
                 "actor_id": str(actor_id),
                 "connection_changed": connection_changed,
                 "credentials_submitted": "credentials" in changes,
+                "fields": sorted(changed_fields),
             },
             commit=False,
         )
+    elif changed_fields:
+        record_model_action(session, current, "update_model", actor_id, changed_fields)
     session.commit()
     session.refresh(current)
     return current

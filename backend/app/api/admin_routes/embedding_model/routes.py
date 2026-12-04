@@ -69,7 +69,7 @@ def create_embedding_model(
     user: CurrentSuperuserDep,
     create: EmbeddingModelCreate,
 ) -> EmbeddingModelDetail:
-    return embedding_model_repo.create(db_session, create)
+    return embedding_model_repo.create(db_session, create, actor_id=user.id)
 
 
 @router.get("/admin/embedding-models/{model_id}")
@@ -95,7 +95,7 @@ def delete_embedding_model(
     db_session: SessionDep, user: CurrentSuperuserDep, model_id: int
 ) -> None:
     embedding_model = embedding_model_repo.must_get(db_session, model_id)
-    embedding_model_repo.delete(db_session, embedding_model)
+    embedding_model_repo.delete(db_session, embedding_model, actor_id=user.id)
 
 
 @router.put("/admin/embedding-models/{model_id}/set_default")
@@ -103,4 +103,4 @@ def set_default_embedding_model(
     db_session: SessionDep, user: CurrentSuperuserDep, model_id: int
 ) -> EmbeddingModelDetail:
     embed_model = embedding_model_repo.must_get(db_session, model_id)
-    return embedding_model_repo.set_default(db_session, embed_model)
+    return embedding_model_repo.set_default(db_session, embed_model, actor_id=user.id)

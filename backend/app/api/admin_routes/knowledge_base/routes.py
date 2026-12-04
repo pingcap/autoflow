@@ -99,12 +99,22 @@ def create_knowledge_base(
         )
         knowledge_base = knowledge_base_repo.create(session, knowledge_base)
 
-        # Ensure the knowledge-base corresponding table schema are initialized.
-        init_kb_tidb_vector_store(session, knowledge_base)
-        init_kb_tidb_graph_store(session, knowledge_base)
-
-        # Trigger import and index documents for knowledge base
-        import_documents_for_knowledge_base.delay(knowledge_base.id)
+        # The repository has already committed this ID and its audit record.
+        knowledge_base_id = knowledge_base.id
+        try:
+            init_kb_tidb_vector_store(session, knowledge_base)
+            init_kb_tidb_graph_store(session, knowledge_base)
+            import_documents_for_knowledge_base.delay(knowledge_base_id)
+        except Exception as exc:
+            logger.exception("Setup failed for knowledge base %s", knowledge_base_id)
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Knowledge base #{knowledge_base_id} was created. "
+                    "Ask an administrator to check its index setup and import status "
+                    "before submitting more files."
+                ),
+            ) from exc
 
         if not user.is_superuser:
             return KnowledgeBaseItem.model_validate(

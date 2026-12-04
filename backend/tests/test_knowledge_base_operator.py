@@ -132,6 +132,7 @@ def test_file_operator_imports_only_into_owned_knowledge_bases(
             files, files={"files": ("notes.txt", b"meeting notes", "text/plain")}
         )
         assert attachment.status_code == 200, attachment.text
+        assert set(attachment.json()[0]) == {"id", "name", "size", "mime_type"}
         file_id = attachment.json()[0]["id"]
         item = {
             "name": "Notes",

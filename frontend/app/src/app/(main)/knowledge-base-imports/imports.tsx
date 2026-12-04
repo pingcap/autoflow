@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { listAllHelper } from '@/lib/request';
+import { isServerError } from '@/lib/request/errors';
 import { type FormEvent, useState } from 'react';
 import useSWR from 'swr';
 
@@ -27,8 +28,14 @@ export function KnowledgeBaseImports ({ userId }: { userId: string }) {
       setName('');
       setSelected(kb.id);
       await mutate(previous => [kb, ...(previous ?? []).filter(item => item.id !== kb.id)], { revalidate: false });
-    } catch {
-      setMessage('Could not confirm creation. Check the knowledge base list before retrying.');
+    } catch (error) {
+      if (isServerError(error, 409)) {
+        setMessage(error.message);
+        setName('');
+      } else {
+        setMessage('Could not confirm creation. Check the knowledge base list before retrying.');
+      }
+      await mutate();
     } finally {
       setCreating(false);
     }

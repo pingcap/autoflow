@@ -52,9 +52,9 @@ export interface Upload {
   id: number;
   name: string;
   size: number;
-  path: string;
+  path?: string;
   mime_type: string;
-  user_id: string;
+  user_id?: string;
 }
 
 export type DatasourceVectorIndexError = {
@@ -102,9 +102,9 @@ const uploadSchema = z.object({
   id: z.number(),
   name: z.string(),
   size: z.number(),
-  path: z.string(),
+  path: z.string().optional(),
   mime_type: z.string(),
-  user_id: z.string(),
+  user_id: z.string().optional(),
   created_at: zodJsonDate().optional(),
   updated_at: zodJsonDate().optional(),
 }) satisfies ZodType<Upload, any>;

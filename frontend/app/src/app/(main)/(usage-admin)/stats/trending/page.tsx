@@ -1,6 +1,8 @@
 'use client';
 
 import { getChatOriginTrend, getChatUserTrend } from '@/api/stats';
+import { useAuth } from '@/components/auth/AuthProvider';
+import { hasAdminRole } from '@/lib/admin-roles';
 import { AdminPageHeading } from '@/components/admin-page-heading';
 import { TrendsChart } from '@/components/charts/TrendsChart';
 import { startOfToday, subDays } from 'date-fns';
@@ -10,11 +12,13 @@ import useSWR from 'swr';
 const today = startOfToday();
 
 export default function Page () {
+  const { me } = useAuth();
+  const viewer = hasAdminRole(me, 'usage_analyst') ? me?.id : undefined;
   const start = subDays(today, 30);
   const end = today;
 
-  const { data: chatUserTrend } = useSWR(`api.stats.trends.chat-user.${start}-${end}`, () => getChatUserTrend(start, end));
-  const { data: chatOriginTrend } = useSWR(`api.stats.trends.chat-origin.${start}-${end}`, () => getChatOriginTrend(start, end));
+  const { data: chatUserTrend } = useSWR(viewer ? ['api.stats.trends.chat-user', viewer, start, end] : null, () => getChatUserTrend(start, end));
+  const { data: chatOriginTrend } = useSWR(viewer ? ['api.stats.trends.chat-origin', viewer, start, end] : null, () => getChatOriginTrend(start, end));
 
   const originKeys = useMemo(() => {
     if (!chatOriginTrend) {

@@ -3,6 +3,7 @@ import enum
 import json
 import warnings
 from urllib.parse import quote, urlsplit
+from uuid import UUID
 
 from pydantic import (
     AnyUrl,
@@ -29,6 +30,10 @@ class Environment(str, enum.Enum):
     PRODUCTION = "production"
 
 
+class AdminRole(str, enum.Enum):
+    USAGE_ANALYST = "usage_analyst"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -44,6 +49,7 @@ class Settings(BaseSettings):
     DOMAIN: str = "localhost"
     ENVIRONMENT: Environment = Environment.PRODUCTION
     ENABLE_API_DOCS: bool = False
+    ADMIN_ROLE_GRANTS: dict[UUID, frozenset[AdminRole]] = Field(default_factory=dict)
     UPLOAD_MAX_REQUEST_BYTES: int = Field(default=50 * 1024 * 1024, gt=0)
     UPLOAD_MAX_FILES: int = Field(default=16, gt=0)
     LOG_LEVEL: str = "INFO"

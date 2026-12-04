@@ -127,7 +127,8 @@ def test_engine_writes_reject_unsafe_prompts_before_any_mutation():
     assert error.value.status_code == 400
     session.add.assert_not_called()
     session.commit.assert_not_called()
-    existing = ChatEngine(name="fixture", engine_options={})
+    existing = ChatEngine(id=1, name="fixture", engine_options={})
+    session.exec.return_value.first.return_value = existing
     with pytest.raises(HTTPException):
         chat_engine_repo.update(
             session, existing, ChatEngineUpdate(engine_options=options)

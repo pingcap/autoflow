@@ -41,6 +41,7 @@ def migrate_credentials(database, *args, data_key, expected_exit=0):
             sys.executable,
             "migrate_provider_credentials.py",
             "--include-langfuse",
+            "--include-verification",
             *args,
         ],
         env=dict(
@@ -158,6 +159,10 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(
     providers = ("llms", "embedding_models", "reranker_models")
     model_ids = {"llms": 1, "embedding_models": 0, "reranker_models": -1}
     original = {}
+    verifier = {
+        "post_verification_url": "https://verify.example.test/check",
+        "post_verification_token": uuid4().hex,
+    }
     with database.begin() as connection:
         # Preserve an explicitly assigned zero when importing older catalog rows.
         sql_mode = connection.scalar(text("SELECT @@SESSION.sql_mode"))
@@ -225,7 +230,7 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(
                 id=1,
                 name="fixture",
                 llm_id=1,
-                engine_options={},
+                engine_options=verifier,
                 is_default=True,
                 is_public=True,
             )
@@ -238,7 +243,7 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(
                     id=chat_id,
                     title="preserve this conversation",
                     engine_id=1,
-                    engine_options={},
+                    engine_options={**verifier, "hide_sources": True},
                     user_id=user,
                     browser_id="legacy-browser",
                     visibility=1,
@@ -303,24 +308,33 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(
             .values(value="pk-fixture")
         )
 
-    def check_migration(args, key):
+    def check_migration(args, key, snapshots):
         counts = migrate_credentials(database, *args, data_key=key)
         assert counts == {
             "mode": "dry-run",
             "providers": {"checked": 3, "needs_migration": 3, "migrated": 0},
             "langfuse": {"needs_migration": 1, "migrated": 0},
+            "verification": {
+                "checked": 1,
+                "needs_migration": 1,
+                "migrated": 0,
+                "snapshots_to_clean": snapshots,
+                "snapshots_cleaned": 0,
+            },
         }
         applied = migrate_credentials(database, *args, "--apply", data_key=key)
         assert (
             applied["providers"]["migrated"] == 3
             and applied["langfuse"]["migrated"] == 1
+            and applied["verification"]["migrated"] == 1
+            and applied["verification"]["snapshots_cleaned"] == snapshots
         )
 
-    check_migration(legacy_args, previous_key)
+    check_migration(legacy_args, previous_key, 2)
     previous_file = tmp_path / "previous-data-key"
     previous_file.touch(mode=0o600)
     previous_file.write_bytes(base64.b64encode(previous_key))
-    check_migration(("--previous-data-key-file", str(previous_file)), current_key)
+    check_migration(("--previous-data-key-file", str(previous_file)), current_key, 0)
 
     migrate(database, "upgrade", "head")
     with database.connect() as connection:
@@ -358,6 +372,25 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(
             }
     with Session(database) as session:
         assert read_runtime_configuration(session).secret_key == "legacy-fixture"
+        from app.security.verification_credentials import open_options
+
+        stored = (
+            session.connection()
+            .execute(tables["chat_engines"].select())
+            .one()
+            .engine_options
+        )
+        assert verifier["post_verification_token"] not in json.dumps(stored)
+        assert open_options(1, stored, key=current_key) == verifier
+        snapshots = session.connection().execute(tables["chats"].select()).all()
+        assert all(
+            row.engine_options
+            == {
+                "post_verification_url": verifier["post_verification_url"],
+                "hide_sources": True,
+            }
+            for row in snapshots
+        )
 
     # Schema rollback cannot reactivate unrestricted keys or republish guests.
     # Credential ciphertext still requires the documented matching data/key
@@ -389,4 +422,11 @@ def test_populated_production_revision_upgrade_and_safe_schema_rollback(
         "mode": "apply",
         "providers": {"checked": 3, "needs_migration": 0, "migrated": 0},
         "langfuse": {"needs_migration": 0, "migrated": 0},
+        "verification": {
+            "checked": 1,
+            "needs_migration": 0,
+            "migrated": 0,
+            "snapshots_to_clean": 0,
+            "snapshots_cleaned": 0,
+        },
     }

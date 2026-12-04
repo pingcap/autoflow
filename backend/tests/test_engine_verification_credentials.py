@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import event
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from fastapi_pagination import add_pagination
@@ -16,6 +17,7 @@ from app.core.config import settings
 from app.models import ChatEngine, ChatEngineUpdate, StaffActionLog
 from app.rag.chat.config import ChatEngineConfig
 from app.repositories import chat_engine_repo
+from app.security.verification_credentials import SEALED_TOKEN, TOKEN
 
 
 @pytest.fixture
@@ -57,14 +59,21 @@ def test_saved_verification_token_is_write_only_across_engine_routes(
         def checked(response, status=200):
             assert response.status_code == status
             assert all(value not in response.text for value in (old, new))
+            assert SEALED_TOKEN not in response.text
             assert response.headers["cache-control"] == "private, no-store"
             return response.json()
 
         def runtime():
             with Session(database) as session:
                 engine = chat_engine_repo.must_get(session, ident)
-                assert flag not in engine.engine_options
-                return ChatEngineConfig.model_validate(engine.engine_options)
+                assert (
+                    flag not in engine.engine_options
+                    and TOKEN not in engine.engine_options
+                )
+                assert all(
+                    value not in str(engine.engine_options) for value in (old, new)
+                )
+                return ChatEngineConfig.from_engine(engine, need_public=False)
 
         item = checked(
             client.post(
@@ -176,8 +185,59 @@ def test_stale_engine_update_uses_latest_stored_verification_token(
         chat_engine_repo.update(
             first, engine, ChatEngineUpdate(engine_options={"hide_sources": True})
         )
-        assert engine.engine_options["post_verification_token"] == replacement
+        assert TOKEN not in engine.engine_options
+        assert (
+            ChatEngineConfig.from_engine(
+                engine, need_public=False
+            ).post_verification_token
+            == replacement
+        )
         assert (
             engine.engine_options["post_verification_url"]
             == "https://verify.example.test"
         )
+
+
+def test_tokens_never_enter_engine_write_parameters_and_corrupt_tokens_can_be_removed(
+    database, monkeypatch
+):
+    url = "https://verify.example.test"
+    monkeypatch.setattr(settings, "EXTERNAL_ENGINE_ALLOWED_ORIGINS", [url])
+    token = uuid4().hex
+
+    def inspect_sql(connection, cursor, statement, parameters, context, executemany):
+        assert token not in str(parameters)
+
+    event.listen(database, "before_cursor_execute", inspect_sql)
+    try:
+        with Session(database) as db:
+            engine = chat_engine_repo.create(
+                db,
+                ChatEngine(
+                    name="Fixture",
+                    engine_options={
+                        "post_verification_url": url,
+                        TOKEN: token,
+                    },
+                ),
+            )
+            original = engine.engine_options[SEALED_TOKEN]
+            chat_engine_repo.update(
+                db, engine, ChatEngineUpdate(engine_options={"hide_sources": True})
+            )
+            assert engine.engine_options[SEALED_TOKEN] == original
+            engine.engine_options = {
+                **engine.engine_options,
+                SEALED_TOKEN: "unreadable",
+            }
+            db.commit()
+            chat_engine_repo.update(
+                db, engine, ChatEngineUpdate(engine_options={TOKEN: ""})
+            )
+            assert (
+                TOKEN not in engine.engine_options
+                and SEALED_TOKEN not in engine.engine_options
+            )
+            assert engine.engine_options["post_verification_url"] == url
+    finally:
+        event.remove(database, "before_cursor_execute", inspect_sql)

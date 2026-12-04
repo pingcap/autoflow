@@ -134,10 +134,10 @@ const chatEngineOptionsSchema = z.object({
     }
     return option;
   })
-  .transform(({ post_verification_token, ...options }) => {
+  .transform(({ post_verification_token, post_verification_encrypted_token_v1, ...options }) => {
     // Discard token values from older backends before serializing page props.
-    if (post_verification_token != null) {
-      options.post_verification_token_configured ??= Boolean(post_verification_token);
+    if (post_verification_token != null || post_verification_encrypted_token_v1 != null) {
+      options.post_verification_token_configured ??= Boolean(post_verification_token || post_verification_encrypted_token_v1);
     }
     return options;
   }) satisfies ZodType<ChatEngineOptions, any>;

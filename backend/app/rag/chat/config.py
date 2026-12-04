@@ -1,6 +1,13 @@
 from app.security.prompt_template import validate_prompt
 from app.security.external_engine import validate_external_endpoint
-from pydantic import field_validator
+from pydantic import Field, field_validator
+from app.security.verification_credentials import (
+    open_options,
+    VerificationCredentialError,
+    SEALED_TOKEN,
+    TOKEN,
+    URL,
+)
 
 from fastapi import HTTPException
 import dspy
@@ -86,7 +93,7 @@ class ChatEngineConfig(BaseModel):
     further_questions: bool = False
 
     post_verification_url: Optional[str] = None
-    post_verification_token: Optional[str] = None
+    post_verification_token: Optional[str] = Field(default=None, repr=False)
     hide_sources: bool = False
 
     _validate_verification = field_validator("post_verification_url")(
@@ -139,7 +146,17 @@ class ChatEngineConfig(BaseModel):
             or (need_public and not db_chat_engine.is_public)
         ):
             raise HTTPException(status_code=404, detail="Chat engine not found")
-        obj = cls.model_validate(db_chat_engine.engine_options)
+        options = db_chat_engine.engine_options or {}
+        if options.get(TOKEN) or SEALED_TOKEN in options:
+            try:
+                options = open_options(db_chat_engine.id, options)
+            except VerificationCredentialError:
+                # Chat remains available while verification awaits migration or repair.
+                options = {
+                    k: v for k, v in options.items() if k not in (SEALED_TOKEN, TOKEN)
+                }
+                options[URL] = None
+        obj = cls.model_validate(options)
         obj._db_chat_engine = db_chat_engine
         obj._db_llm = db_chat_engine.llm
         obj._db_fast_llm = db_chat_engine.fast_llm

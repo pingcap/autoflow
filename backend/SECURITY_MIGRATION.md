@@ -45,8 +45,8 @@ running the new backend tool. With writers stopped and the new keys configured,
 validate all stored credentials, then apply the migration:
 
 ```bash
-python migrate_provider_credentials.py --include-langfuse --legacy-env-file /run/secrets/previous.env
-python migrate_provider_credentials.py --include-langfuse --legacy-env-file /run/secrets/previous.env --apply
+python migrate_provider_credentials.py --include-langfuse --include-verification --legacy-env-file /run/secrets/previous.env
+python migrate_provider_credentials.py --include-langfuse --include-verification --legacy-env-file /run/secrets/previous.env --apply
 ```
 
 The private environment backup supplies the *old* signing key used by CFB. A file
@@ -54,17 +54,22 @@ containing only that key can be supplied with `--legacy-signing-key-file` instea
 Generate a fresh data key even when you replace the signing key at the same time.
 Startup and the migration check for reuse of signing-key material, including
 its Base64 and hexadecimal representations.
-The command reports separate counts for provider and Langfuse records. They
-share one transaction. A rejected Langfuse configuration rolls back earlier
+The command reports separate counts for provider, Langfuse and verifier records.
+Verifier migration covers active and deleted chat engines. Each token is bound
+to its engine ID and the exact service URL. The command also removes saved
+verification credential fields from historical chat snapshots while preserving
+the other snapshot fields. Until a legacy token has been migrated or replaced,
+its engine can serve chats with post-verification disabled.
+All three migrations share one transaction. A rejected configuration rolls back earlier
 provider updates. Invalid ciphertext or a concurrent edit also aborts the
 migration. After a connection failure, repeat the dry-run to check whether any
 rows still need migration. The command is idempotent. Historical CFB integrity
 cannot be proven retrospectively.
 
 For later AES-GCM key rotation, configure the new encryption key and run the
-same combined command with `--include-langfuse --previous-data-key-file PATH`.
+same combined command with `--include-langfuse --include-verification --previous-data-key-file PATH`.
 The private file holds the previous base64 encryption key. Run a dry-run, apply
-the change, then repeat the dry-run with just the new key. Both stores should
+the change, then repeat the dry-run with just the new key. All stores should
 report zero rows needing migration. Keep recovery backups until verification passes.
 Old application versions cannot read GCM ciphertext: coordinate any rollback with
 a compatible data restore, and never restore compromised signing credentials.

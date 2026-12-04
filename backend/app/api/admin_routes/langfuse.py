@@ -1,9 +1,9 @@
 import asyncio
 import json
-from typing import Annotated, Any
+from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field, SecretStr, ValidationError, WrapValidator
 
 from app.api.deps import AdminSessionDep, CurrentSuperuserDep, SessionDep
@@ -32,6 +32,15 @@ class LangfuseSetting(BaseModel):
     host: str = Field(default="https://us.cloud.langfuse.com", max_length=2048)
     public_key: str = Field(min_length=1, max_length=512)
     secret_key: SecretStr = Field(min_length=1, max_length=4096)
+
+
+class LangfuseConfigurationView(BaseModel):
+    host: str
+    public_key: str
+    configured: bool
+    registered: bool
+    revision: str
+    migration_required: bool
 
 
 class LangfuseTestResult(BaseModel):
@@ -67,22 +76,28 @@ async def has_projects(config: LangfuseSetting) -> bool:
             )
 
 
-def validated(model, payload):
+def validate_settings(value, handler):
     try:
-        return model.model_validate(payload)
+        return handler(value)
     except ValidationError:
-        # Default validation errors include submitted values, even secret fields.
+        # Keep the typed OpenAPI schema while hiding submitted keys on validation errors.
         raise HTTPException(422, "Invalid Langfuse configuration") from None
 
 
-@router.get("/admin/langfuse")
-def get_langfuse(user: CurrentSuperuserDep, session: SessionDep):
+@router.get("/admin/langfuse", response_model=LangfuseConfigurationView)
+def get_langfuse(user: CurrentSuperuserDep, session: SessionDep, response: Response):
+    response.headers["Cache-Control"] = "no-store"
     return read_public_configuration(session)
 
 
-@router.put("/admin/langfuse")
-def update_langfuse(user: AdminSessionDep, session: SessionDep, payload: Any = Body()):
-    request = validated(LangfuseUpdate, payload)
+@router.put("/admin/langfuse", response_model=LangfuseConfigurationView)
+def update_langfuse(
+    user: AdminSessionDep,
+    session: SessionDep,
+    request: Annotated[LangfuseUpdate, WrapValidator(validate_settings)],
+    response: Response,
+):
+    response.headers["Cache-Control"] = "no-store"
     try:
         previous = read_public_configuration(session)
         result = save_configuration(session, request)
@@ -111,14 +126,6 @@ def update_langfuse(user: AdminSessionDep, session: SessionDep, payload: Any = B
     except LangfuseConfigurationError as error:
         session.rollback()
         raise HTTPException(400, str(error)) from None
-
-
-def validate_settings(value, handler):
-    try:
-        return handler(value)
-    except ValidationError:
-        # Keep the typed OpenAPI schema while hiding submitted keys on validation errors.
-        raise HTTPException(422, "Invalid Langfuse configuration") from None
 
 
 @router.post("/admin/langfuse/test")

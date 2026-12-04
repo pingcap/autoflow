@@ -6,6 +6,7 @@ from sqlmodel import Session, select
 
 from app.models import SiteSetting as DBSiteSetting
 from app.core.db import engine
+from app.security.langfuse_settings import LEGACY_NAMES
 from app.staff_action import record_admin_change
 from app.site_settings.default import default_settings
 from app.site_settings.types import SettingValue, SettingType
@@ -19,7 +20,7 @@ def get_settings_from_db(session: Session):
         setting.name
         for group in default_settings.setting_groups.values()
         for setting in group
-        if setting.name != "langfuse_secret_key"
+        if setting.name not in LEGACY_NAMES
     ]
     stmt = select(DBSiteSetting.name, DBSiteSetting.value).where(
         DBSiteSetting.name.in_(readable_names)
@@ -151,8 +152,6 @@ class SiteSettingProxy:
     def update_setting(
         self, session: Session, name: str, value: SettingType, *, actor_id=None
     ):
-        from app.security.langfuse_settings import LEGACY_NAMES
-
         if name in LEGACY_NAMES:
             raise ValueError(
                 "Save Langfuse settings together through the Langfuse configuration endpoint"

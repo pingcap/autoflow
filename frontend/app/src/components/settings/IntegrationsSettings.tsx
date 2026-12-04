@@ -1,6 +1,7 @@
 'use client';
 
 import type { AllSettings } from '@/api/site-settings';
+import { useAuth } from '@/components/auth/AuthProvider';
 import { SettingsField } from '@/components/settings/SettingsField';
 import { getLangfuseConfiguration, updateLangfuseConfiguration, type LangfuseConfiguration } from '@/api/langfuse';
 import { Button } from '@/components/ui/button';
@@ -12,22 +13,26 @@ import useSWR from 'swr';
 export function IntegrationsSettings ({ schema, showPostVerificationSettings }: { schema: AllSettings, showPostVerificationSettings: boolean }) {
   return (
     <div className="space-y-8 max-w-screen-md">
-      <LangfuseSettings schema={schema} />
+      <LangfuseSettings />
       {showPostVerificationSettings && <ExperimentalPostVerificationSettings schema={schema} />}
     </div>
   );
 }
 
-export function LangfuseSettings ({ hideTitle, disabled, onChanged }: { schema: AllSettings, hideTitle?: boolean, disabled?: boolean, onChanged?: () => void }) {
-  const { data, error, mutate } = useSWR('admin-langfuse-configuration', getLangfuseConfiguration);
+function LangfuseSettings () {
+  const { me } = useAuth();
+  const cacheKey = me?.is_superuser && me.is_verified ? ['admin-langfuse-configuration', me.id] : null;
+  const { data, error, mutate } = useSWR(cacheKey, getLangfuseConfiguration, {
+    revalidateOnFocus: false,
+    revalidateOnReconnect: false,
+  });
   return (
     <section className="space-y-6">
-      {!hideTitle && <h2 className="text-lg font-medium">Langfuse</h2>}
+      <h2 className="text-lg font-medium">Langfuse</h2>
       {error && <p role="alert">Unable to load Langfuse settings.</p>}
       {!data && !error && <p>Loading Langfuse settings…</p>}
-      {data && <LangfuseConfigurationForm key={data.revision} configuration={data} disabled={disabled} onReload={() => mutate()} onSaved={async updated => {
+      {data && <LangfuseConfigurationForm key={`${me?.id}/${data.revision}`} configuration={data} onReload={() => mutate()} onSaved={async updated => {
         await mutate(updated, false);
-        onChanged?.();
       }} />}
     </section>
   );

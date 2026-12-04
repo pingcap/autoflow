@@ -135,8 +135,11 @@ def test_ciphertext_authenticates_destination(database, field, value):
         row.value = {**row.value, field: value}
         session.add(row)
         session.commit()
+        from app.security.langfuse_settings import decrypt_secret
+
         with pytest.raises(LangfuseConfigurationError, match="authentication failed"):
-            read_runtime_configuration(session)
+            decrypt_secret(row.value)
+        assert not read_runtime_configuration(session).enabled
 
 
 def test_migration_is_read_only_by_default_atomic_idempotent_and_supports_rotation(
@@ -145,8 +148,7 @@ def test_migration_is_read_only_by_default_atomic_idempotent_and_supports_rotati
     with Session(database) as session:
         legacy(session)
         assert read_public_configuration(session)["migration_required"]
-        with pytest.raises(LangfuseConfigurationError, match="migration"):
-            read_runtime_configuration(session)
+        assert not read_runtime_configuration(session).enabled
         statements = []
 
         def record(_conn, _cursor, statement, *_args):
@@ -698,3 +700,22 @@ def test_revoking_the_registered_origin_disables_tracing_and_informs_the_editor(
     assert cleared.status_code == 200 and not cleared.json()["configured"]
     with Session(database) as session:
         assert not read_runtime_configuration(session).enabled
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_oversize_legacy_secret_fails_preflight_and_preserves_source(database, apply):
+    from pydantic import ValidationError
+
+    with Session(database) as session:
+        legacy(session)
+        row = session.exec(
+            select(SiteSetting).where(SiteSetting.name == "langfuse_secret_key")
+        ).one()
+        row.value = "s" * 4097
+        session.add(row)
+        session.commit()
+        with pytest.raises(ValidationError):
+            migrate_session(session, get_aes_key(), apply=apply)
+        session.rollback()
+        assert read_public_configuration(session)["migration_required"]
+        assert session.get(SiteSetting, row.id).value == "s" * 4097

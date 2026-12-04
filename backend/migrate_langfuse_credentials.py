@@ -44,7 +44,14 @@ def migrate_session(session, current_key, *, previous_key=None, apply=False):
         host = validate_host(record["host"])
         if secret and not record["public_key"]:
             raise ValueError("Langfuse configuration lacks a public key")
-        # Validate encryption before any write, including in dry-run mode.
+        replacement = LangfuseUpdate(
+            host=host,
+            public_key=record["public_key"],
+            revision=record["revision"],
+            secret_key=SecretStr(secret) if secret else None,
+            clear_secret=not bool(secret),
+        )
+        # Dry runs exercise the same field limits and cipher as a real write.
         encrypted = encrypt_secret(secret, host, record["public_key"], key=current_key)
         if (
             decrypt_secret(
@@ -55,17 +62,7 @@ def migrate_session(session, current_key, *, previous_key=None, apply=False):
         ):
             raise ValueError("Langfuse credential validation failed")
         if apply:
-            save_configuration(
-                session,
-                LangfuseUpdate(
-                    host=host,
-                    public_key=record["public_key"],
-                    revision=record["revision"],
-                    secret_key=SecretStr(secret) if secret else None,
-                    clear_secret=not bool(secret),
-                ),
-                key=current_key,
-            )
+            save_configuration(session, replacement, key=current_key)
     return {
         "needs_migration": int(needs_migration),
         "migrated": int(needs_migration and apply),

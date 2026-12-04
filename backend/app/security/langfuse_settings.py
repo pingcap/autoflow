@@ -3,7 +3,6 @@
 import base64
 from dataclasses import dataclass, field
 import hashlib
-import hmac
 import json
 from uuid import uuid4
 
@@ -48,10 +47,10 @@ class LangfuseUpdate(BaseModel):
 
 @dataclass(frozen=True)
 class RuntimeConfiguration:
-    host: str
-    public_key: str
-    secret_key: str = field(repr=False)
-    revision: str
+    host: str = DEFAULT_HOST
+    public_key: str = field(default="", repr=False)
+    secret_key: str = field(default="", repr=False)
+    revision: str = field(default="", repr=False)
 
     @property
     def enabled(self):
@@ -123,14 +122,8 @@ def snapshot(values):
     }
     if any(not isinstance(value, str) for value in legacy.values()):
         raise LangfuseConfigurationError("Invalid legacy Langfuse configuration")
-    # A keyed revision cannot act as an offline verifier for a legacy plaintext key.
-    revision = hmac.new(
-        settings.SECRET_KEY.get_secret_value().encode(),
-        b"langfuse-settings-revision-v1\0"
-        + json.dumps(legacy, sort_keys=True).encode(),
-        hashlib.sha256,
-    ).hexdigest()
-    return {"version": 0, "revision": revision, **legacy}
+    # All current writers create a uniquely versioned record on their first edit.
+    return {"version": 0, "revision": "legacy", **legacy}
 
 
 def _values(session, *, lock=False):
@@ -141,24 +134,6 @@ def _values(session, *, lock=False):
         query = query.with_for_update()
     rows = session.exec(query.execution_options(populate_existing=True)).all()
     return {row.name: row.value for row in rows}
-
-
-def public_configuration(values):
-    record = snapshot(values)
-    configured = bool(record.get("secret_ciphertext") or record.get("legacy_secret"))
-    try:
-        validate_host(record["host"])
-        registered = True
-    except LangfuseConfigurationError:
-        registered = False
-    return {
-        "host": record["host"] if registered else "",
-        "public_key": record["public_key"],
-        "registered": registered,
-        "configured": configured,
-        "revision": record["revision"],
-        "migration_required": bool(record["version"] == 0 and configured),
-    }
 
 
 def has_saved_secret(session: Session) -> bool:
@@ -175,7 +150,7 @@ def has_saved_secret(session: Session) -> bool:
     )
 
 
-def read_catalog_metadata(session: Session) -> tuple[str, str, bool]:
+def read_public_configuration(session: Session):
     # Project only display fields and the presence flag from the encrypted record.
     value = SiteSetting.value
     row = session.exec(
@@ -183,6 +158,7 @@ def read_catalog_metadata(session: Session) -> tuple[str, str, bool]:
             value["host"].as_string(),
             value["public_key"].as_string(),
             value["secret_ciphertext"].as_string() != "",
+            value["revision"].as_string(),
         ).where(SiteSetting.name == CONFIG_NAME)
     ).first()
     if row is None:
@@ -196,48 +172,46 @@ def read_catalog_metadata(session: Session) -> tuple[str, str, bool]:
         host = legacy.get("langfuse_host") or DEFAULT_HOST
         public_key = legacy.get("langfuse_public_key") or ""
         configured = has_saved_secret(session)
+        revision = "legacy"
     else:
-        host, public_key, configured = row
+        host, public_key, configured, revision = row
     try:
         host = validate_host(host) if isinstance(host, str) else ""
     except LangfuseConfigurationError:
         host = ""
-    return host, public_key if isinstance(public_key, str) else "", bool(configured)
+    return {
+        "host": host,
+        "public_key": public_key if isinstance(public_key, str) else "",
+        "registered": bool(host),
+        "configured": bool(configured),
+        "revision": revision,
+        "migration_required": row is None and bool(configured),
+    }
 
 
-def read_public_configuration(session):
-    return public_configuration(_values(session))
-
-
-def read_runtime_configuration(session):
-    record = snapshot(_values(session))
-    if record["version"] == 0:
-        if record["legacy_secret"]:
-            try:
-                validate_host(record["host"])
-            except LangfuseConfigurationError:
-                return RuntimeConfiguration(DEFAULT_HOST, "", "", record["revision"])
-            raise LangfuseConfigurationError(
-                "Run the Langfuse credential migration before starting workers"
-            )
-        secret = ""
-    else:
+def read_runtime_configuration(session: Session):
+    # Chats can hold an older transaction snapshot. Observe committed replacements
+    # and removals before creating each tracing client.
+    with Session(session.get_bind()) as reader:
+        value = reader.exec(
+            select(SiteSetting.value).where(SiteSetting.name == CONFIG_NAME)
+        ).first()
+    if value is None:
+        return RuntimeConfiguration()
+    try:
+        record = snapshot({CONFIG_NAME: value})
+        host = validate_host(record["host"])
         secret = decrypt_secret(record)
-    if secret:
-        try:
-            validate_host(record["host"])
-        except LangfuseConfigurationError:
-            return RuntimeConfiguration(DEFAULT_HOST, "", "", record["revision"])
-    return RuntimeConfiguration(
-        record["host"], record["public_key"], secret, record["revision"]
-    )
+    except LangfuseConfigurationError:
+        return RuntimeConfiguration()
+    return RuntimeConfiguration(host, record["public_key"], secret, record["revision"])
 
 
 def save_configuration(session: Session, request: LangfuseUpdate, *, key=None):
     """Write within the caller's transaction; no network calls or internal commit."""
     values = _values(session, lock=True)
     current = snapshot(values)
-    if not hmac.compare_digest(current["revision"], request.revision):
+    if current["revision"] != request.revision:
         raise ConfigurationConflict("Langfuse settings changed; reload before saving")
     # A revoked origin is hidden in the editor. Clearing its credential must
     # still work, and the replacement default remains disabled without a key.
@@ -273,13 +247,11 @@ def save_configuration(session: Session, request: LangfuseUpdate, *, key=None):
             raise LangfuseConfigurationError(
                 "Migrate or replace the legacy Langfuse credential first"
             )
-    ciphertext = (
-        ""
-        if request.clear_secret
-        else encrypt_secret(secret, host, request.public_key, key=key)
-        if secret is not None
-        else current.get("secret_ciphertext", "")
-    )
+    ciphertext = current.get("secret_ciphertext", "")
+    if request.clear_secret:
+        ciphertext = ""
+    elif secret is not None:
+        ciphertext = encrypt_secret(secret, host, request.public_key, key=key)
     record = {
         "version": 1,
         "revision": uuid4().hex,
@@ -318,4 +290,4 @@ def save_configuration(session: Session, request: LangfuseUpdate, *, key=None):
         .where(SiteSetting.name == "langfuse_secret_key")
         .values(value="")
     )
-    return public_configuration({CONFIG_NAME: record})
+    return read_public_configuration(session)

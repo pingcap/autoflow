@@ -132,3 +132,46 @@ def test_presence_of_existing_json_credentials(engine, value, configured):
         db.commit()
         assert has_saved_secret(db) is configured
         assert get_settings_from_db(db) == {}
+
+
+def test_failed_audit_preserves_previous_credential(engine, monkeypatch):
+    from fastapi import Response
+    from app.security.langfuse_settings import LangfuseUpdate, read_public_configuration
+    from app.api.admin_routes.langfuse import update_langfuse
+
+    actor = SimpleNamespace(id=uuid4())
+    with Session(engine) as session:
+        old = update_langfuse(
+            actor,
+            session,
+            LangfuseUpdate(
+                host="https://cloud.langfuse.com",
+                public_key="project",
+                secret_key="old-fixture",
+                revision="legacy",
+            ),
+            Response(),
+        )
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("audit storage unavailable")
+
+    monkeypatch.setattr(langfuse, "make_audit_record", unavailable)
+    with (
+        Session(engine) as session,
+        pytest.raises(RuntimeError, match="audit storage unavailable"),
+    ):
+        update_langfuse(
+            actor,
+            session,
+            LangfuseUpdate(
+                host=old["host"],
+                public_key="project",
+                secret_key="new-fixture",
+                revision=old["revision"],
+            ),
+            Response(),
+        )
+    with Session(engine) as session:
+        assert read_public_configuration(session)["revision"] == old["revision"]
+        assert read_runtime_configuration(session).secret_key == "old-fixture"

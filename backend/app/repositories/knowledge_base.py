@@ -1,7 +1,9 @@
 from typing import List, Optional, Type
 from datetime import datetime, UTC
+from uuid import UUID
 
 from sqlalchemy import delete
+from sqlalchemy.orm import lazyload
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import SQLModel, select, Session, func, update
 from fastapi_pagination import Params, Page
@@ -24,10 +26,31 @@ from app.models import (
 from app.models.chat_engine import ChatEngine, KnowledgeBaseOption
 from app.models.chunk import get_kb_chunk_model
 from app.models.data_source import DataSource
-from app.models.knowledge_base import IndexMethod, PendingDataSourceRemoval
+from app.models.knowledge_base import (
+    ChunkingMode,
+    IndexMethod,
+    PendingDataSourceRemoval,
+)
 from app.repositories.base_repo import BaseRepo
 from app.repositories.chunk import ChunkRepo
 from app.repositories.graph import get_kb_graph_repo
+from app.staff_action import create_staff_action_log
+
+
+def _update_history(values: dict) -> dict:
+    # Names, descriptions and splitter settings may contain user-supplied text.
+    summary = {}
+    if "description" in values:
+        summary["has_description"] = bool(values["description"])
+    if "chunking_config" in values:
+        config = values["chunking_config"]
+        mode = (
+            config.get("mode", ChunkingMode.GENERAL)
+            if isinstance(config, dict)
+            else None
+        )
+        summary["chunking_mode"] = mode if mode in tuple(ChunkingMode) else None
+    return summary
 
 
 class KnowledgeBaseRepo(BaseRepo):
@@ -71,19 +94,76 @@ class KnowledgeBaseRepo(BaseRepo):
             )
         ).all()
 
+    def create(self, session: Session, obj: KnowledgeBase) -> KnowledgeBase:
+        session.add(obj)
+        session.flush()
+        create_staff_action_log(
+            session,
+            "create_knowledge_base",
+            obj.__tablename__,
+            obj.id,
+            before={},
+            after={
+                "actor_id": str(obj.created_by) if obj.created_by else None,
+                "active": True,
+                "data_source_count": len(obj.data_sources),
+            },
+            commit=False,
+        )
+        session.commit()
+        session.refresh(obj)
+        return obj
+
     def update(
         self,
         session: Session,
         knowledge_base: KnowledgeBase,
         partial_update: KnowledgeBaseUpdate,
+        *,
+        actor_id: UUID | None = None,
     ) -> KnowledgeBase:
-        for field, value in partial_update.model_dump(exclude_unset=True).items():
-            setattr(knowledge_base, field, value)
-            flag_modified(knowledge_base, field)
-
+        # Re-read the current row under lock so the history matches the change,
+        # including when another editor has updated or retired this KB.
+        kb = session.exec(
+            select(KnowledgeBase)
+            .options(lazyload("*"))
+            .where(
+                KnowledgeBase.id == knowledge_base.id,
+                KnowledgeBase.deleted_at.is_(None),
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).first()
+        if kb is None:
+            raise KBNotFound(knowledge_base.id)
+        changes = {
+            field: value
+            for field, value in partial_update.model_dump(exclude_unset=True).items()
+            if getattr(kb, field) != value
+        }
+        if changes:
+            previous = {field: getattr(kb, field) for field in changes}
+            for field, value in changes.items():
+                setattr(kb, field, value)
+                flag_modified(kb, field)
+            if actor_id is not None:
+                kb.updated_by = actor_id
+            create_staff_action_log(
+                session,
+                "update_knowledge_base",
+                kb.__tablename__,
+                kb.id,
+                before=_update_history(previous),
+                after={
+                    **_update_history(changes),
+                    "actor_id": str(actor_id) if actor_id else None,
+                    "fields": sorted(changes),
+                },
+                commit=False,
+            )
         session.commit()
-        session.refresh(knowledge_base)
-        return knowledge_base
+        session.refresh(kb)
+        return kb
 
     def lock_active_ids(self, session: Session, ids: list[int]) -> None:
         # A consistent lock order lets engine writers and deletion serialize on
@@ -100,7 +180,13 @@ class KnowledgeBaseRepo(BaseRepo):
         if missing:
             raise KBNotFound(min(missing))
 
-    def delete(self, session: Session, knowledge_base: KnowledgeBase) -> None:
+    def delete(
+        self,
+        session: Session,
+        knowledge_base: KnowledgeBase,
+        *,
+        actor_id: UUID | None = None,
+    ) -> None:
         self.lock_active_ids(session, [knowledge_base.id])
         linked = self.list_linked_chat_engines(
             session, knowledge_base.id, current_read=True
@@ -108,7 +194,17 @@ class KnowledgeBaseRepo(BaseRepo):
         if linked:
             raise KBIsUsedByChatEngines(knowledge_base.id, len(linked))
         knowledge_base.deleted_at = datetime.now(UTC)
+        knowledge_base.deleted_by = actor_id
         session.add(knowledge_base)
+        create_staff_action_log(
+            session,
+            "delete_knowledge_base",
+            knowledge_base.__tablename__,
+            knowledge_base.id,
+            before={"active": True},
+            after={"actor_id": str(actor_id) if actor_id else None, "active": False},
+            commit=False,
+        )
         session.commit()
 
     def get_index_overview(self, session: Session, kb: KnowledgeBase) -> dict:

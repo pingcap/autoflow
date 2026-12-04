@@ -159,10 +159,14 @@ downtime. The migration disables every legacy key even if only one is in use.
    revoke credentials. The reset and verification hooks no longer print tokens;
    configure secure delivery before enabling a self-service mail flow. Operators
    can continue using the existing password-management command.
-6. Existing unsigned guest browser cookies are replaced. Their old conversations
-   cannot be securely reassigned based on the untrusted cookie. Administrators
-   retain access to the preserved records; legacy public guest links stop working.
-   New guest chats start private and can be shared explicitly by their owner.
+6. Revision `8f4c62e10a93` withdraws every public link to a chat without an
+   account owner, including intentional shares. Before the maintenance window,
+   record any guest chat IDs with independently verified approval for continued
+   sharing. The older visibility flag and browser ID do not establish consent.
+   A verified administrator with chat management access can restore each approved
+   share through the existing chat update endpoint after migration. Check these
+   decisions before reopening traffic. Guest chats retain their contents and
+   new guest chats start private. Account-owned shares keep their visibility.
 
 For the regression workflow, issue a `chat:write` key restricted to the engine
 under evaluation; it needs no management permissions.

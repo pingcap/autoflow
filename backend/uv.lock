@@ -13,6 +13,8 @@ resolution-markers = [
 constraints = [
     { name = "langchain-community", specifier = "<0.4" },
     { name = "numpy", specifier = ">=2" },
+    { name = "pyjwt", specifier = ">=2.15.0" },
+    { name = "python-multipart", specifier = ">=0.0.31" },
 ]
 overrides = [{ name = "packaging", specifier = ">=26.3" }]
 

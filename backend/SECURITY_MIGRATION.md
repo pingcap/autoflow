@@ -11,9 +11,11 @@ and the server-side token check use `SESSION_COOKIE_MAX_AGE` in seconds. Existin
 sessions older than the configured lifetime require a fresh sign-in after rollout.
 Deployments that explicitly set this option retain their configured lifetime.
 
-Revision `2dc3a8d74255` replaces the primary key in `user_sessions` with a
+The main release migration `3750ac81e4d9` and the earlier draft migration
+`2dc3a8d74255` both replace the primary key in `user_sessions` with a
 64-character SHA-256 digest of the existing bearer. The migration preserves
-the user, issuance time and credential version. The API still issues a fresh
+the user, issuance time and credential version. Upgrading from either schema
+retains the existing digests. The API still issues a fresh
 random cookie at login and stores only its digest. Historical database backups
 may contain usable session cookies until expiry or revocation.
 

@@ -124,3 +124,17 @@ interrupted, rerun the same command before restarting traffic. The database
 retains unfinished unlink work. Copies in backups follow the deployment's
 backup retention policy. Before a downgrade, export candidate IDs with the
 queued report and finish any committed file unlinks.
+
+### Upgrading login session storage
+
+Drain all backend processes that access the sessions table before running
+`alembic upgrade head`. The migration changes the primary key column and hashes
+existing session tokens inside TiDB in batches of 1,000. If interrupted, rerun
+the upgrade before starting the new backend. Existing cookies keep their
+original expiry and work with the updated backend. New logins store a SHA-256
+digest of the randomly generated cookie value.
+
+To roll back to a version that stores raw session tokens, drain the backend and
+invalidate all login sessions first. The downgrade refuses to proceed while
+sessions exist. Users must sign in again after that rollback. Backups from
+before the upgrade remain subject to the deployment's retention policy.

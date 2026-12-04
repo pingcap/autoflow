@@ -128,6 +128,42 @@ def test_session_digest_upgrade_resumes_after_an_interrupted_batch(database):
     asyncio.run(use_migrated_sessions())
 
 
+@pytest.mark.parametrize("database", ["3750ac81e4d9", "6a3af782e0b1"], indirect=True)
+def test_existing_session_digest_survives_join_and_return(database):
+    owner = uuid4().hex
+    digest = hashlib.sha256(b"existing-session-fixture").hexdigest()
+    with database.begin() as conn:
+        previous = conn.execute(
+            text("SELECT version_num FROM alembic_version")
+        ).scalar_one()
+        conn.execute(
+            text(
+                "INSERT INTO users (id, email, hashed_password, is_active, is_superuser, is_verified, auth_version) "
+                "VALUES (:id, 'joined@example.test', 'fixture', true, false, true, 1)"
+            ),
+            {"id": owner},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO user_sessions (token_digest, user_id, auth_version) "
+                "VALUES (:digest, :owner, 1)"
+            ),
+            {"digest": digest, "owner": owner},
+        )
+
+    for direction, revision in (
+        ("upgrade", "head"),
+        ("downgrade", previous),
+        ("upgrade", "head"),
+    ):
+        migrate(database, direction, revision)
+        with database.connect() as conn:
+            row = conn.execute(
+                text("SELECT token_digest, user_id, auth_version FROM user_sessions")
+            ).one()
+            assert tuple(row) == (digest, owner, 1)
+
+
 @pytest.mark.parametrize("database", ["04947f9684ab", "14daa70dce43"], indirect=True)
 def test_populated_production_revision_upgrade_and_safe_schema_rollback(
     database, tmp_path

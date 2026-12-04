@@ -89,6 +89,8 @@ constraint-dependencies = [
     "numpy>=2",
     # ragas imports `langchain_community.chat_models.vertexai`, which was removed in langchain-community 0.4.
     "langchain-community<0.4",
+    "pyjwt>=2.15.0",
+    "python-multipart>=0.0.31",
 ]
 override-dependencies = [
     # langfuse 2.x pins `packaging<25` but only uses `packaging.version.Version`;

@@ -23,6 +23,8 @@ export function ModelConnectionForm ({ config, withheldConfigRevision, provider,
   const [error, setError] = useState('');
   useEffect(() => { setConfigText(original); setCredential(''); setError(''); }, [original, withheldConfigRevision]);
   const locked = disabled || saving || !provider;
+  const keepPrivateSettings = Boolean(withheldConfigRevision) && !configText.trim();
+  const configChanged = configText !== original && !keepPrivateSettings;
 
   return (
     <form className="space-y-4" onSubmit={async event => {
@@ -31,8 +33,8 @@ export function ModelConnectionForm ({ config, withheldConfigRevision, provider,
       setError('');
       setSaving(true);
       try {
-        const replacingLegacyCredentials = configText === original && Array.isArray(config);
-        const update = modelConnectionUpdate(replacingLegacyCredentials ? undefined : configText, credential, provider.credentials_type);
+        const keepStoredConfig = keepPrivateSettings || (configText === original && Array.isArray(config));
+        const update = modelConnectionUpdate(keepStoredConfig ? undefined : configText, credential, provider.credentials_type);
         const expected = withheldConfigRevision
           ? { expected_config_revision: withheldConfigRevision }
           : { expected_config: config ?? null };
@@ -47,8 +49,8 @@ export function ModelConnectionForm ({ config, withheldConfigRevision, provider,
       <div className="space-y-2">
         <label htmlFor={`${id}-config`} className="text-sm font-medium">Model configuration</label>
         {provider?.config_description && <p className="text-sm text-muted-foreground">{provider.config_description}</p>}
-        {withheldConfigRevision && <p className="text-sm text-muted-foreground">The stored settings may contain private values. Enter a complete replacement configuration to update this connection.</p>}
-        <Textarea required={Boolean(withheldConfigRevision)} id={`${id}-config`} value={configText} onChange={event => setConfigText(event.target.value)} rows={8} maxLength={65536} disabled={locked} className="font-mono" />
+        {withheldConfigRevision && <p className="text-sm text-muted-foreground">The stored settings may contain private values. Enter a complete replacement for legacy options. Leave this field blank to rotate credentials if the stored configuration meets the current provider requirements.</p>}
+        <Textarea id={`${id}-config`} value={configText} onChange={event => setConfigText(event.target.value)} rows={8} maxLength={65536} disabled={locked} className="font-mono" />
       </div>
       <div className="space-y-2">
         <label htmlFor={`${id}-credentials`} className="text-sm font-medium">New credentials</label>
@@ -59,7 +61,7 @@ export function ModelConnectionForm ({ config, withheldConfigRevision, provider,
           : <Input id={`${id}-credentials`} type="password" value={credential} onChange={event => setCredential(event.target.value)} maxLength={65536} disabled={locked} autoComplete="new-password" />}
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <Button type="submit" disabled={locked || (Boolean(withheldConfigRevision) && !configText.trim()) || (configText === original && !credential)}>{saving ? 'Saving' : 'Save model connection'}</Button>
+      <Button type="submit" disabled={locked || (!configChanged && !credential.trim())}>{saving ? 'Saving' : 'Save model connection'}</Button>
     </form>
   );
 }

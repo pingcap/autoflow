@@ -65,7 +65,7 @@ test.each([
   ['llms', (props: PrivateModel) => <UpdateLlmForm llm={props} />],
   ['embedding-models', (props: PrivateModel) => <UpdateEmbeddingModelForm embeddingModel={props} />],
   ['reranker-models', (props: PrivateModel) => <UpdateRerankerForm reranker={props} />],
-] as const)('%s requires an explicit replacement of private settings', async (resource, makeForm) => {
+] as const)('%s sends replacements for private settings with their revision', async (resource, makeForm) => {
   const request = jest.fn<typeof fetch>().mockResolvedValue(Response.json(model));
   globalThis.fetch = request;
   const revision = 'a'.repeat(64);
@@ -75,11 +75,24 @@ test.each([
   const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Save model connection' });
   expect(config.value).toBe('');
   fireEvent.change(credentials, { target: { value: '{"profile":"new"}' } });
-  expect(submit.disabled).toBe(true);
+  expect(submit.disabled).toBe(false);
   fireEvent.change(config, { target: { value: '{}' } });
   fireEvent.click(submit);
   await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
   const [url, options] = request.mock.calls[0];
   expect(String(url)).toContain('/api/v1/admin/' + resource + '/7');
   expect(JSON.parse(String(options?.body))).toEqual({ config: {}, credentials: { profile: 'new' }, expected_config_revision: revision });
+});
+
+test('rotating credentials with a blank private configuration preserves the stored settings', async () => {
+  const request = jest.fn<typeof fetch>().mockResolvedValue(Response.json(model));
+  globalThis.fetch = request;
+  const revision = 'b'.repeat(64);
+  render(<UpdateLlmForm llm={{ ...model, config: null, withheld_config_revision: revision }} />);
+  const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Save model connection' });
+  expect(submit.disabled).toBe(true);
+  fireEvent.change(screen.getByRole('textbox', { name: 'New credentials' }), { target: { value: '{"profile":"new"}' } });
+  fireEvent.click(submit);
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toEqual({ credentials: { profile: 'new' }, expected_config_revision: revision });
 });

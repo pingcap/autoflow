@@ -298,6 +298,8 @@ def test_rotation_from_a_stale_settings_screen_leaves_current_profile_intact(pro
         {"default_headers": {"x-profile": "private-fixture"}},
         {"additional_kwargs": {"stop": [{"label": "private-fixture"}]}},
         {"api_base": "https://example.test/v1?profile=private-fixture"},
+        {"base_url": "https://example.test:private-fixture/v1"},
+        {"base_url": "https://user:private-fixture@example.test/v1"},
         ["private-fixture"],
     ],
 )
@@ -373,3 +375,46 @@ def test_supported_generation_settings_remain_visible():
     )
     view = model_view(row)
     assert view.config == row.config and view.withheld_config_revision is None
+
+
+def test_rotating_credentials_cannot_reactivate_unsupported_private_sdk_options(
+    profile,
+):
+    db, row, _, save = profile
+    row.config = {"default_headers": {"X-Profile": "private-fixture"}}
+    db.commit()
+    before = model_view(row)
+    with pytest.raises(HTTPException) as failure:
+        save(
+            credentials="new-fixture",
+            expected_config_revision=before.withheld_config_revision,
+        )
+    assert failure.value.status_code == 400
+    assert row.credentials == "fixture-primary"
+    assert row.config == {"default_headers": {"X-Profile": "private-fixture"}}
+    assert db.exec(select(StaffActionLog)).all() == []
+
+
+@pytest.mark.parametrize(
+    "profile", [(LLM, LLMUpdate, update_llm, "openai")], indirect=True, ids=["llm"]
+)
+def test_valid_private_generation_options_survive_credential_only_rotation(profile):
+    db, row, _, save = profile
+    original = {
+        "additional_kwargs": {
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "fixture"},
+            }
+        }
+    }
+    row.config = original
+    db.commit()
+    view = model_view(row)
+    assert view.config is None and view.withheld_config_revision
+    save(
+        credentials="new-fixture",
+        expected_config_revision=view.withheld_config_revision,
+    )
+    assert row.credentials == "new-fixture" and row.config == original
+    assert model_view(row).config is None

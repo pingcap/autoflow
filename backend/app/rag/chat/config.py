@@ -2,7 +2,17 @@ from fastapi import HTTPException
 import dspy
 
 from typing import Optional, List
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from app.core.config import settings
+from app.security.service_http import registered_service_url
+from app.security.verification_credentials import (
+    TOKEN,
+    SEALED_TOKEN,
+    URL,
+    VerificationCredentialError,
+    open_options,
+    stored_options,
+)
 from app.models.chat_engine import KnowledgeBaseOption
 from sqlmodel import Session
 
@@ -73,7 +83,7 @@ class ChatEngineConfig(BaseModel):
     further_questions: bool = False
 
     post_verification_url: Optional[str] = None
-    post_verification_token: Optional[str] = None
+    post_verification_token: Optional[str] = Field(default=None, repr=False)
     hide_sources: bool = False
 
     _db_chat_engine: Optional[DBChatEngine] = None
@@ -122,7 +132,30 @@ class ChatEngineConfig(BaseModel):
             or (need_public and not db_chat_engine.is_public)
         ):
             raise HTTPException(status_code=404, detail="Chat engine not found")
-        obj = cls.model_validate(db_chat_engine.engine_options)
+        try:
+            options = stored_options(db_chat_engine.engine_options)
+        except VerificationCredentialError as error:
+            raise HTTPException(409, str(error)) from None
+        try:
+            if options.get(URL):
+                registered_service_url(
+                    options[URL], settings.VERIFICATION_ALLOWED_ORIGINS
+                )
+        except ValueError:
+            # Removing a verifier from deployment policy disables this optional step.
+            options = {
+                k: v for k, v in options.items() if k not in (URL, SEALED_TOKEN, TOKEN)
+            }
+        if options.get(TOKEN) or SEALED_TOKEN in options:
+            try:
+                options = open_options(db_chat_engine.id, options)
+            except VerificationCredentialError:
+                # Chat remains available while verification awaits migration or repair.
+                options = {
+                    k: v for k, v in options.items() if k not in (SEALED_TOKEN, TOKEN)
+                }
+                options[URL] = None
+        obj = cls.model_validate(options)
         obj._db_chat_engine = db_chat_engine
         obj._db_llm = db_chat_engine.llm
         obj._db_fast_llm = db_chat_engine.fast_llm

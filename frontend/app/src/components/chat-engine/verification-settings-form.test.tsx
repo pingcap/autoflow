@@ -12,13 +12,14 @@ test('legacy tokens stay out of page props and changing the verifier submits its
   const url = 'https://verification.example.test/one';
   const newUrl = 'https://verification.example.test/two';
   const saved = 'fixture-saved-token';
-  const engine = { id: 42, name: 'Fixture', created_at: '2024-01-01T00:00:00Z', updated_at: '2024-01-01T00:00:00Z', deleted_at: null, is_default: false, is_public: false, llm_id: null, fast_llm_id: null, reranker_id: null, engine_options: { post_verification_url: url, post_verification_token: saved } };
+  const engine = { id: 42, name: 'Fixture', created_at: '2024-01-01T00:00:00Z', updated_at: '2024-01-01T00:00:00Z', deleted_at: null, is_default: false, is_public: false, llm_id: null, fast_llm_id: null, reranker_id: null, engine_options: { post_verification_url: url, post_verification_token: saved, post_verification_encrypted_token_v1: 'opaque-test-record' } };
   const fetch = jest.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json(engine))
     .mockResolvedValue(new Response(null, { status: 204 }));
   globalThis.fetch = fetch;
   const read = await getChatEngine(engine.id);
   expect(JSON.stringify(read)).not.toContain(saved);
+  expect(JSON.stringify(read)).not.toContain('opaque-test-record');
   expect(read.engine_options.post_verification_token_configured).toBe(true);
   render(<VerificationSettingsForm engineId={engine.id} savedUrl={url} configured />);
   const token = screen.getByLabelText('Verification service token') as HTMLInputElement;

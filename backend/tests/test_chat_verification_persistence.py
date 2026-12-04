@@ -6,9 +6,20 @@ import pytest
 from sqlalchemy import text
 from sqlmodel import Session, create_engine
 
-from app.models import Chat, ChatMessage
+from app.models import Chat, ChatEngine, ChatMessage
 from app.rag.chat import chat_flow
 from app.rag.chat.config import ChatEngineConfig
+
+
+def saved_engine(database, url):
+    ChatEngine.__table__.create(database)
+    with Session(database, expire_on_commit=False) as setup:
+        engine = ChatEngine(
+            name="Fixture", engine_options={"post_verification_url": url}
+        )
+        setup.add(engine)
+        setup.commit()
+        return engine
 
 
 @pytest.mark.parametrize(
@@ -59,6 +70,7 @@ def test_completed_answer_is_saved_when_verification_is_optional(
     monkeypatch.setattr(chat_flow, "post_service_json", provider)
 
     flow = chat_flow.ChatFlow.__new__(chat_flow.ChatFlow)
+    flow.db_chat_engine = saved_engine(engine, verifier_url)
     flow.api_key_id = None
     flow.user = None
     flow.internal_evaluation = False
@@ -124,6 +136,7 @@ def test_verification_uses_committed_settings_and_server_side_context(
     provider = Mock(return_value={"job_id": 42})
     monkeypatch.setattr(chat_flow, "post_service_json", provider)
     flow = chat_flow.ChatFlow.__new__(chat_flow.ChatFlow)
+    flow.db_chat_engine = saved_engine(db, verifier_url)
     flow.engine_config = ChatEngineConfig(post_verification_url=verifier_url)
     flow._trace_manager = Mock()
     flow._trace_manager.span.return_value = nullcontext(Mock())

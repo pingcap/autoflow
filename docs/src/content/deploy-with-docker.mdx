@@ -27,12 +27,18 @@ For an existing installation, drain and stop the API, workers and other writers.
 
 ```bash
 alembic upgrade head
-python migrate_provider_credentials.py --include-langfuse --legacy-env-file /run/secrets/previous.env
-python migrate_provider_credentials.py --include-langfuse --legacy-env-file /run/secrets/previous.env --apply
-python migrate_provider_credentials.py --include-langfuse
+python migrate_provider_credentials.py --include-langfuse --include-verification --legacy-env-file /run/secrets/previous.env
+python migrate_provider_credentials.py --include-langfuse --include-verification --legacy-env-file /run/secrets/previous.env --apply
+python migrate_provider_credentials.py --include-langfuse --include-verification
 ```
 
 To rotate an existing data key, supply its private Base64 file with `--previous-data-key-file` while configuring the new key for the maintenance job. A failure rolls back credential writes. To return to a build that uses legacy encryption, restore the pre-upgrade database and its original configuration together before resuming writes. Legacy encryption provided no authentication of historical records. Review or reissue provider credentials through their issuer if exposure is suspected.
+
+### Post-verification credentials
+
+The maintenance command above also encrypts each chat engine's verification token and removes old token fields from saved chat configuration snapshots. It preserves messages and other engine settings. Stop writers and include this step when upgrading or rotating the data key. Check the dry-run counts for engines and snapshots. After applying the migration, both remaining counts should be zero. Historical backups may still contain plaintext.
+
+The verifier uses a token bound to the engine ID and service URL. Deploy updated API and worker images together. An unmigrated token, a credential that fails authentication, or a withdrawn service origin disables verification for that engine. Chat remains available. Each dispatch reads the current token. An answer already being generated skips verification if its destination changed or its token was removed.
 
 ### Langfuse credentials
 

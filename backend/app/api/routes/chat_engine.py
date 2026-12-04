@@ -5,7 +5,7 @@ from app.api.deps import SessionDep
 from fastapi_pagination import Params, Page
 
 from app.models.chat_engine import ChatEngine
-from app.rag.chat.config import ChatEngineConfig
+from app.rag.chat.public_options import public_engine_options
 from app.repositories.chat_engine import chat_engine_repo
 
 logger = logging.getLogger(__name__)
@@ -25,8 +25,9 @@ def list_chat_engines(
 
 
 def public_engine(engine: ChatEngine) -> ChatEngine:
-    config = ChatEngineConfig.model_validate(engine.engine_options)
-    return engine.model_copy(update={"engine_options": config.screenshot()})
+    return engine.model_copy(
+        update={"engine_options": public_engine_options(engine.engine_options)}
+    )
 
 
 @router.get("/chat-engines/{chat_engine_id}")

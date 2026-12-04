@@ -19,6 +19,15 @@ from app.models.chat_engine import (
 )
 from app.repositories.knowledge_base import knowledge_base_repo
 from app.repositories.base_repo import BaseRepo
+from app.security.verification_credentials import (
+    SEALED_TOKEN,
+    TOKEN,
+    URL,
+    VerificationCredentialError,
+    open_options,
+    seal_options,
+    stored_options,
+)
 from app.staff_action import create_staff_action_log
 
 
@@ -26,6 +35,10 @@ def verification_options(
     stored: dict, incoming: dict, patch: ChatEngineOptionsPatch | None = None
 ):
     # PUT replaces ordinary options. PATCH changes only the submitted option groups.
+    if SEALED_TOKEN in incoming:
+        raise HTTPException(
+            422, "Supply a verification token through the write-only field."
+        )
     result = {**stored, **incoming} if patch else dict(incoming)
     result.pop("post_verification_token_configured", None)
     url_key, token_key = "post_verification_url", "post_verification_token"
@@ -61,6 +74,26 @@ def verification_options(
 
 class ChatEngineRepo(BaseRepo):
     model_cls = ChatEngine
+
+    def verification_destination(
+        self, session: Session, engine_id: int, url: str, *, had_token: bool
+    ):
+        # A long-running chat can hold an older TiDB transaction snapshot.
+        with Session(session.get_bind()) as reader:
+            raw = reader.exec(
+                select(ChatEngine.engine_options).where(
+                    ChatEngine.id == engine_id, ChatEngine.deleted_at.is_(None)
+                )
+            ).first()
+        if raw is None:
+            return None
+        options = stored_options(raw)
+        if options.get(URL) != url:
+            return None
+        credential = open_options(engine_id, options).get(TOKEN)
+        if had_token and not credential:
+            return None
+        return url, credential
 
     def get(
         self, session: Session, id: int, need_public: bool = False
@@ -163,7 +196,10 @@ class ChatEngineRepo(BaseRepo):
         self, session: Session, obj: ChatEngine, *, actor_id: UUID | None = None
     ):
         changed_fields = obj.model_fields_set & ChatEngineUpdate.model_fields.keys()
-        obj.engine_options = verification_options({}, obj.engine_options or {})
+        options = verification_options({}, obj.engine_options or {})
+        # Bind the encrypted credential to the ID allocated by the first INSERT.
+        token = options.pop(TOKEN, None)
+        obj.engine_options = options
         self.lock_linked_knowledge_bases(session, obj.engine_options)
         if obj.is_default:
             session.exec(
@@ -172,6 +208,13 @@ class ChatEngineRepo(BaseRepo):
                 .values(is_default=False)
             )
         session.add(obj)
+        if token:
+            session.flush()
+            try:
+                obj.engine_options = seal_options(obj.id, {**options, TOKEN: token})
+            except VerificationCredentialError as exc:
+                session.rollback()
+                raise HTTPException(422, str(exc)) from None
         return self._commit_change(
             session,
             obj,
@@ -207,9 +250,39 @@ class ChatEngineRepo(BaseRepo):
             chat_engine = current
             incoming = changes["engine_options"] or {}
             self.lock_linked_knowledge_bases(session, incoming)
-            changes["engine_options"] = verification_options(
-                current.engine_options or {}, incoming, options_patch
-            )
+            try:
+                stored = stored_options(current.engine_options)
+                if stored.get(TOKEN) and incoming.get(TOKEN) is None:
+                    raise VerificationCredentialError(
+                        "Migrate, replace or remove the legacy verification token before editing options"
+                    )
+                if incoming.get(TOKEN) == "" and (
+                    SEALED_TOKEN in stored or stored.get(TOKEN)
+                ):
+                    # Explicit removal also works when an old data key is unavailable.
+                    previous = {
+                        k: v
+                        for k, v in stored.items()
+                        if k not in (TOKEN, SEALED_TOKEN)
+                    }
+                    if URL not in incoming:
+                        incoming = {**incoming, URL: previous.get(URL)}
+                else:
+                    previous = open_options(current.id, stored, allow_legacy=True)
+                validated = verification_options(previous, incoming, options_patch)
+                if (
+                    stored.get(SEALED_TOKEN)
+                    and validated.get(TOKEN)
+                    and (validated[TOKEN], validated.get(URL))
+                    == (previous.get(TOKEN), previous.get(URL))
+                ):
+                    validated.pop(TOKEN)
+                    validated[SEALED_TOKEN] = stored[SEALED_TOKEN]
+                    changes["engine_options"] = validated
+                else:
+                    changes["engine_options"] = seal_options(current.id, validated)
+            except VerificationCredentialError as exc:
+                raise HTTPException(409, str(exc)) from None
         set_default = chat_engine_update.is_default
         for field, value in changes.items():
             setattr(chat_engine, field, value)

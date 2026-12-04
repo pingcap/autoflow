@@ -4,6 +4,17 @@ import { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   output: process.env.STANDALONE ? 'standalone' : undefined,
   transpilePackages: ['monaco-editor'],
+  async headers () {
+    if (process.env.NODE_ENV !== 'production') return [];
+    return [{
+      source: '/:path*',
+      headers: [
+        { key: 'X-Frame-Options', value: 'DENY' },
+        { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
+        { key: 'X-Content-Type-Options', value: 'nosniff' },
+      ],
+    }];
+  },
   experimental: {
     optimizePackageImports: ['ai', 'lucide-react'],
     turbo: {

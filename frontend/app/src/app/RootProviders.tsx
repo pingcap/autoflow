@@ -21,9 +21,10 @@ export interface RootProvidersProps {
   settings: PublicWebsiteSettings;
   bootstrapStatus: BootstrapStatus;
   experimentalFeatures: Partial<ExperimentalFeatures>;
+  nonce?: string;
 }
 
-export function RootProviders ({ me, settings, bootstrapStatus, experimentalFeatures, children }: RootProvidersProps) {
+export function RootProviders ({ me, settings, bootstrapStatus, experimentalFeatures, nonce, children }: RootProvidersProps) {
   const { data, isValidating, isLoading, mutate } = useSWR('api.users.me', getMe, {
     fallbackData: me,
     revalidateOnMount: false,
@@ -34,6 +35,7 @@ export function RootProviders ({ me, settings, bootstrapStatus, experimentalFeat
   return (
     <BootstrapStatusProvider bootstrapStatus={bootstrapStatus}>
       <ThemeProvider
+        nonce={nonce}
         attribute="class"
         defaultTheme="dark"
         enableSystem

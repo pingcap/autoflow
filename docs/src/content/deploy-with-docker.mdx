@@ -165,7 +165,11 @@ To delegate file imports, grant the `knowledge_base_operator` role using the sam
 
 Serve the application over HTTPS in staging and production. The login cookie defaults to `Secure` and expires after 24 hours. The backend applies the same lifetime to database sessions, including existing sessions. Users with older sessions will need to sign in again after an upgrade.
 
+The production frontend sends HSTS for its own host for one year. Its Content Security Policy gives each rendered page a fresh script nonce and prevents other sites from framing the application. Preserve these headers at the reverse proxy and serve dynamic HTML without shared caching. For an embedded chat, use the [JavaScript widget](./javascript.mdx). The policy allows inline styles for the editor and widget, and HTTPS connections for configured verification services and analytics.
+
 The backend defaults to the production environment. Swagger UI, ReDoc and the OpenAPI schema are disabled by default. Set `ENABLE_API_DOCS=true` in the backend environment and restart the service to publish them to everyone with network access to the backend.
+
+Staging and production API responses also send HSTS and disable framing and MIME sniffing. API data and downloaded files use a policy that blocks active content. The optional Swagger and ReDoc pages can still load their documentation assets.
 
 Set `SESSION_COOKIE_MAX_AGE` in seconds to choose a lifetime between one minute and 90 days. A local HTTP development instance can use `ENVIRONMENT=local` and `SESSION_COOKIE_SECURE=false` in its backend environment.
 

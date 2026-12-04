@@ -1,17 +1,26 @@
 from typing import Dict
 from pydantic import BaseModel
 from http import HTTPStatus
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 
 from app.api.deps import CurrentSuperuserDep, SessionDep
-from app.site_settings import SiteSetting, SettingValue, SettingType
+from app.site_settings import (
+    LANGFUSE_SECRET,
+    SiteSetting,
+    SettingValue,
+    SettingType,
+    has_langfuse_secret,
+)
 
 router = APIRouter()
 
 
 @router.get("/admin/site-settings", response_model=Dict[str, SettingValue])
-def site_settings(user: CurrentSuperuserDep):
-    return SiteSetting.get_all_settings(force_check_db_cache=True)
+def site_settings(user: CurrentSuperuserDep, session: SessionDep, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    catalog = SiteSetting.get_all_settings(force_check_db_cache=True)
+    catalog[LANGFUSE_SECRET].configured = has_langfuse_secret(session)
+    return catalog
 
 
 class SettingUpdate(BaseModel):

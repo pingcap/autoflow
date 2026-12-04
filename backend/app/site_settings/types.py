@@ -15,3 +15,4 @@ class SettingValue:
     # Whether the setting can be viewed by the client
     client: bool = False
     value: SettingType = None
+    configured: bool | None = None

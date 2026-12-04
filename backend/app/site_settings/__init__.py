@@ -1,6 +1,9 @@
 import time
 import threading
 import logging
+from dataclasses import replace
+
+from sqlalchemy import String, case, cast
 from sqlmodel import Session, select
 
 from app.models import SiteSetting as DBSiteSetting
@@ -9,13 +12,35 @@ from app.site_settings.default import default_settings
 from app.site_settings.types import SettingValue, SettingType
 
 logger = logging.getLogger(__name__)
+LANGFUSE_SECRET = "langfuse_secret_key"
 
 
 def get_settings_from_db(session: Session):
     logger.debug("Getting settings from the database.")
-    stmt = select(DBSiteSetting.name, DBSiteSetting.value)
+    readable_names = [
+        setting.name
+        for group in default_settings.setting_groups.values()
+        for setting in group
+        if setting.name != LANGFUSE_SECRET
+    ]
+    stmt = select(DBSiteSetting.name, DBSiteSetting.value).where(
+        DBSiteSetting.name.in_(readable_names)
+    )
     results = session.exec(stmt)
     return {name: value for name, value in results}
+
+
+def has_langfuse_secret(session: Session) -> bool:
+    # JSON null uses the configured default. An explicitly saved empty string clears it.
+    stored = cast(DBSiteSetting.value, String)
+    present = session.exec(
+        select(case((stored == "null", None), else_=stored.like('"_%"'))).where(
+            DBSiteSetting.name == LANGFUSE_SECRET
+        )
+    ).first()
+    if present is None:
+        return bool(default_settings.langfuse_secret_key.default)
+    return bool(present)
 
 
 def get_db_last_updated_at(session: Session):
@@ -72,6 +97,17 @@ class SiteSettingProxy:
         return self.get_setting(name)
 
     def get_setting(self, name: str) -> SettingType:
+        if name == LANGFUSE_SECRET:
+            # The tracing clients read this individually, outside the shared catalog.
+            with Session(engine) as session:
+                value = session.exec(
+                    select(DBSiteSetting.value).where(
+                        DBSiteSetting.name == LANGFUSE_SECRET
+                    )
+                ).first()
+            return (
+                default_settings.langfuse_secret_key.default if value is None else value
+            )
         if hasattr(default_settings, name):
             default_setting = getattr(default_settings, name)
             self.update_db_cache()
@@ -88,6 +124,11 @@ class SiteSettingProxy:
         result = {}
         for _, settings in default_settings.setting_groups.items():
             for default_setting in settings:
+                if default_setting.name == LANGFUSE_SECRET:
+                    result[LANGFUSE_SECRET] = replace(
+                        default_setting, value=None, default="", client=False
+                    )
+                    continue
                 db_value = self.__db_cache.get(default_setting.name)
                 result[default_setting.name] = SettingValue(
                     name=default_setting.name,

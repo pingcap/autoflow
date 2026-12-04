@@ -448,9 +448,9 @@ def test_supported_provider_clients_still_construct_with_explicit_credentials(
             "http://local-embedding-reranker:5001",
             "https://example.openai.azure.com",
             "http://localhost:9997",
-            "http://localhost:8000",
         ],
     )
+    monkeypatch.setattr(settings, "RERANKER_ALLOWED_ORIGINS", ["http://localhost:8000"])
     monkeypatch.setattr(
         Models,
         "get",

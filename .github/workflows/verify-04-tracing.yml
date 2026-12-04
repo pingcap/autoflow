@@ -8,6 +8,10 @@ on:
       - 'backend/app/api/admin_routes/site_setting.py'
       - 'backend/app/site_settings/**'
       - 'backend/tests/test_tracing_settings.py'
+      - 'backend/tests/test_graph_entity_metadata.py'
+      - 'backend/app/rag/knowledge_graph/graph_store/tidb_graph_store.py'
+      - 'backend/pyproject.toml'
+      - 'backend/requirements*.lock'
       - 'frontend/**'
 
 permissions:
@@ -31,18 +35,33 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Exercise the patched settings in the release image
+      - name: Download the graph comparison wheels from the backend locks
+        run: |
+          wheels="$RUNNER_TEMP/graph-wheels"
+          mkdir -p "$wheels"
+          for lock in requirements.lock requirements-dev.lock; do
+            grep -E '^(deepdiff|orderly-set)==' "backend/$lock" > "$wheels/$lock"
+          done
+          diff -u "$wheels/requirements.lock" "$wheels/requirements-dev.lock"
+          python3 -m pip download --only-binary=:all: --python-version 3.11 \
+            --dest "$wheels" -r "$wheels/requirements.lock"
+      - name: Exercise the graph comparison and patched settings in the release image
         env:
           IMAGE: tidbai/backend:${{ matrix.release.version }}@${{ matrix.release.digest }}
         run: |
-          docker run --rm --network none --entrypoint python -w /app \
+          docker run --rm --network none --entrypoint sh -w /app \
             -e ENVIRONMENT=staging -e SECRET_KEY=offline-test-configuration-for-compatibility \
             -e TIDB_DATABASE=test -e TIDB_SSL=false -e PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
             -v "$PWD/backend/app/api/admin_routes/site_setting.py:/app/app/api/admin_routes/site_setting.py:ro" \
             -v "$PWD/backend/app/site_settings/__init__.py:/app/app/site_settings/__init__.py:ro" \
             -v "$PWD/backend/app/site_settings/types.py:/app/app/site_settings/types.py:ro" \
+            -v "$RUNNER_TEMP/graph-wheels:/wheels:ro" \
+            -v "$PWD/backend/app/rag/knowledge_graph/graph_store/tidb_graph_store.py:/app/app/rag/knowledge_graph/graph_store/tidb_graph_store.py:ro" \
             -v "$PWD/backend/tests:/app/tests:ro" \
-            "$IMAGE" -m pytest -q -p no:cacheprovider tests/test_tracing_settings.py
+            "$IMAGE" -ec '
+              python -m pip install --no-index --find-links=/wheels -r /wheels/requirements.lock
+              exec python -m pytest -q -p no:cacheprovider tests/test_graph_entity_metadata.py tests/test_tracing_settings.py
+            '
 
   frontend:
     runs-on: ubuntu-24.04

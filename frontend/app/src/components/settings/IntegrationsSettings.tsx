@@ -21,7 +21,11 @@ export function IntegrationsSettings ({ schema, showPostVerificationSettings }: 
 
 function LangfuseSettings () {
   const { me } = useAuth();
-  const { data, error, mutate } = useSWR(me?.is_superuser && me.is_verified ? ['admin-langfuse-configuration', me.id] : null, getLangfuseConfiguration);
+  const cacheKey = me?.is_superuser && me.is_verified ? ['admin-langfuse-configuration', me.id] : null;
+  const { data, error, mutate } = useSWR(cacheKey, getLangfuseConfiguration, {
+    revalidateOnFocus: false,
+    revalidateOnReconnect: false,
+  });
   return (
     <section className="space-y-6">
       <h2 className="text-lg font-medium">Langfuse</h2>

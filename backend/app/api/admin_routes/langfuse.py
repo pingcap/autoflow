@@ -36,6 +36,15 @@ class LangfuseSetting(BaseModel):
     secret_key: SecretStr = Field(min_length=1, max_length=4096)
 
 
+class LangfuseConfigurationView(BaseModel):
+    host: str
+    public_key: str
+    configured: bool
+    registered: bool
+    revision: str
+    migration_required: bool
+
+
 class LangfuseTestResult(BaseModel):
     success: bool
     error: str = ""
@@ -77,13 +86,13 @@ def validate_settings(value, handler):
         raise HTTPException(422, "Invalid Langfuse configuration") from None
 
 
-@router.get("/admin/langfuse")
+@router.get("/admin/langfuse", response_model=LangfuseConfigurationView)
 def get_langfuse(user: CurrentSuperuserDep, session: SessionDep, response: Response):
     response.headers["Cache-Control"] = "no-store"
     return read_public_configuration(session)
 
 
-@router.put("/admin/langfuse")
+@router.put("/admin/langfuse", response_model=LangfuseConfigurationView)
 def update_langfuse(
     user: AdminSessionDep,
     session: SessionDep,

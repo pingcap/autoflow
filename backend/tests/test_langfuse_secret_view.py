@@ -157,8 +157,9 @@ def test_failed_audit_preserves_previous_credential(engine, monkeypatch):
         raise RuntimeError("audit storage unavailable")
 
     monkeypatch.setattr(langfuse, "create_staff_action_log", unavailable)
-    with Session(engine) as session, pytest.raises(
-        RuntimeError, match="audit storage unavailable"
+    with (
+        Session(engine) as session,
+        pytest.raises(RuntimeError, match="audit storage unavailable"),
     ):
         update_langfuse(
             actor,

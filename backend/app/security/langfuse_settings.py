@@ -8,6 +8,7 @@ import json
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from sqlalchemy import String, cast
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select, update
 
@@ -158,6 +159,50 @@ def public_configuration(values):
         "revision": record["revision"],
         "migration_required": bool(record["version"] == 0 and configured),
     }
+
+
+def has_saved_secret(session: Session) -> bool:
+    # A nonempty JSON string has at least one character between its quotes.
+    # Only the row ID leaves the database.
+    return (
+        session.exec(
+            select(SiteSetting.id).where(
+                SiteSetting.name == "langfuse_secret_key",
+                cast(SiteSetting.value, String).like('"_%"'),
+            )
+        ).first()
+        is not None
+    )
+
+
+def read_catalog_metadata(session: Session) -> tuple[str, str, bool]:
+    # Project only display fields and the presence flag from the encrypted record.
+    value = SiteSetting.value
+    row = session.exec(
+        select(
+            value["host"].as_string(),
+            value["public_key"].as_string(),
+            value["secret_ciphertext"].as_string() != "",
+        ).where(SiteSetting.name == CONFIG_NAME)
+    ).first()
+    if row is None:
+        legacy = dict(
+            session.exec(
+                select(SiteSetting.name, value).where(
+                    SiteSetting.name.in_(("langfuse_host", "langfuse_public_key"))
+                )
+            ).all()
+        )
+        host = legacy.get("langfuse_host") or DEFAULT_HOST
+        public_key = legacy.get("langfuse_public_key") or ""
+        configured = has_saved_secret(session)
+    else:
+        host, public_key, configured = row
+    try:
+        host = validate_host(host) if isinstance(host, str) else ""
+    except LangfuseConfigurationError:
+        host = ""
+    return host, public_key if isinstance(public_key, str) else "", bool(configured)
 
 
 def read_public_configuration(session):

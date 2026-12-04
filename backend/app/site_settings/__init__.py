@@ -15,7 +15,15 @@ logger = logging.getLogger(__name__)
 
 def get_settings_from_db(session: Session):
     logger.debug("Getting settings from the database.")
-    stmt = select(DBSiteSetting.name, DBSiteSetting.value)
+    readable_names = [
+        setting.name
+        for group in default_settings.setting_groups.values()
+        for setting in group
+        if setting.name != "langfuse_secret_key"
+    ]
+    stmt = select(DBSiteSetting.name, DBSiteSetting.value).where(
+        DBSiteSetting.name.in_(readable_names)
+    )
     results = session.exec(stmt)
     return {name: value for name, value in results}
 
@@ -123,13 +131,13 @@ class SiteSettingProxy:
                     group=default_setting.group,
                     client=default_setting.client,
                 )
-        from app.security.langfuse_settings import public_configuration
-
-        langfuse = public_configuration(self.__db_cache)
-        result["langfuse_host"].value = langfuse["host"]
-        result["langfuse_public_key"].value = langfuse["public_key"]
-        result["langfuse_secret_key"].value = None
-        result["langfuse_secret_key"].default = ""
+        # Public configuration never includes tracing connection settings.
+        result["langfuse_host"].client = False
+        result["langfuse_public_key"].client = False
+        secret = result["langfuse_secret_key"]
+        secret.value = None
+        secret.default = ""
+        secret.client = False
         return result
 
     def get_client_settings(self) -> dict:

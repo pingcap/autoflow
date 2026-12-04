@@ -149,6 +149,7 @@ def test_delegated_browser_roles_are_limited_to_their_areas(
 def test_delegated_model_actor_is_attributed_as_privileged(monkeypatch):
     import asyncio
     from starlette.requests import Request
+    from starlette.responses import Response
     from app.auth.users import model_operator
     from app.core.config import AdminRole, settings
     from app.security.audit import AuditContext, audit_context
@@ -167,9 +168,15 @@ def test_delegated_model_actor_is_attributed_as_privileged(monkeypatch):
     context = AuditContext()
     token = audit_context.set(context)
     try:
+        response = Response()
         result = asyncio.run(
-            model_operator(Request({"type": "http", "state": {}}), member)
+            model_operator(
+                request=Request({"type": "http", "state": {}}),
+                response=response,
+                user=member,
+            )
         )
+        assert response.headers["Cache-Control"] == "private, no-store"
         assert result is member and context.privileged
         assert context.actor_id == str(member.id)
     finally:

@@ -106,9 +106,9 @@ chat:
     description: "Use a supported Langfuse Cloud region or an origin registered in LANGFUSE_ALLOWED_ORIGINS."
     client: false
   enable_post_verifications:
-    default: true
+    default: false
     data_type: bool
-    description: "Allow configured verifiers to receive questions and answers. Turning this off applies to every chat."
+    description: "Allow configured verifiers to receive evaluation questions and answers. Website, widget and API chats also require the shared chat verification setting."
     client: true
   enable_post_verifications_for_widgets:
     default: false

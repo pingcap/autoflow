@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi_pagination import Params, Page
 
 from app.api.deps import SessionDep, CurrentSuperuserDep
@@ -7,6 +7,12 @@ from app.rag.chat.config import ChatEngineConfig
 from app.repositories import chat_engine_repo
 from app.models import ChatEngine, ChatEngineUpdate
 from app.models.chat_engine import ChatEngineOptionsPatch
+from app.security.verification_credentials import (
+    TOKEN,
+    SEALED_TOKEN,
+    VerificationCredentialError,
+    stored_options,
+)
 
 
 def private_response(response: Response):
@@ -17,10 +23,13 @@ router = APIRouter(dependencies=[Depends(private_response)])
 
 
 def admin_engine(engine: ChatEngine) -> ChatEngine:
-    options = dict(engine.engine_options or {})
-    options["post_verification_token_configured"] = bool(
-        options.pop("post_verification_token", None)
-    )
+    try:
+        options = stored_options(engine.engine_options)
+    except VerificationCredentialError as error:
+        raise HTTPException(409, str(error)) from None
+    legacy = options.pop(TOKEN, None)
+    encrypted = options.pop(SEALED_TOKEN, None)
+    options["post_verification_token_configured"] = bool(legacy or encrypted)
     return engine.model_copy(update={"engine_options": options})
 
 

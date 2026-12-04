@@ -120,6 +120,20 @@ The background service runs the default and evaluation queues. To open Flower fo
 
 `docker compose logs background` shows the default worker and Supervisor lifecycle events. Docker retains up to six 50 MB log files for this service. Evaluation output can contain user data. Supervisor keeps it in `$HOME/evaluation_worker.log` inside the background container, with owner-only permissions and up to five rotated files of 50 MB each. The current file and its backups are local to the container and expire when it is replaced.
 
+## Upgrading API keys
+
+The database upgrade disables existing unrestricted API keys. Before the maintenance window, identify each integration, its owner, the operations it needs and its knowledge base or chat engine IDs. Inventory keys through the API Keys page for each owning administrator. Avoid recording bearer tokens. Pause integrations and drain old API replicas before running `alembic upgrade head`. Deploy the updated backend to every replica before issuing replacements.
+
+In **API Keys**, select the operations and resources for each integration. Document and graph search require explicit knowledge base IDs on every request. Chat access applies to selected chat engines. A key can continue conversations created with that same key. After rotating a chat key, start a new conversation. Keys expire after 30 days by default and support lifetimes of 1 to 90 days.
+
+Clients that automate issuance through an administrator session should use `POST /api/v1/api-keys/scoped`. For example, this request grants document search for knowledge base 42 for seven days:
+
+```json
+{"description":"Document search","scopes":["retrieve:chunks"],"knowledge_base_ids":[42],"expires_in_days":7}
+```
+
+Update each integration's secret, verify its intended operation, then resume it. If the new UI reaches an older backend, key creation requires a backend upgrade. Rolling back the schema disables active keys and retains their grant records. Keep integrations paused until scoped issuance is available again.
+
 ## Configuration
 
 Serve the application over HTTPS in staging and production. The login cookie defaults to `Secure` and expires after 24 hours. The backend applies the same lifetime to database sessions, including existing sessions. Users with older sessions will need to sign in again after an upgrade.

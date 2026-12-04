@@ -10,11 +10,14 @@ depends_on = None
 
 
 def upgrade():
-    op.add_column("api_keys", sa.Column("chat_engine_ids", sa.JSON(), nullable=True))
-    op.add_column("chats", sa.Column("api_key_id", sa.Integer(), nullable=True))
+    for table, name, typ in (
+        ("api_keys", "chat_engine_ids", sa.JSON()),
+        ("chats", "api_key_id", sa.Integer()),
+    ):
+        if name not in {c["name"] for c in sa.inspect(op.get_bind()).get_columns(table)}:
+            op.add_column(table, sa.Column(name, typ, nullable=True))
 
 
 def downgrade():
-    op.execute("UPDATE api_keys SET is_active = false")
-    op.drop_column("chats", "api_key_id")
-    op.drop_column("api_keys", "chat_engine_ids")
+    # Retain metadata shared with the scoped-key revision on the other lineage.
+    op.execute("UPDATE api_keys SET is_active = false WHERE is_active")

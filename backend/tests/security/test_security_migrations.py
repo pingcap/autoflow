@@ -28,7 +28,7 @@ def test_upgrade_and_rollback_never_reactivate_old_credentials_or_guest_links():
         )
         connection.execute(
             text(
-                "CREATE TABLE api_keys (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, is_active BOOLEAN NOT NULL)"
+                "CREATE TABLE api_keys (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, is_active BOOLEAN NOT NULL, hashed_secret TEXT)"
             )
         )
         connection.execute(
@@ -38,7 +38,7 @@ def test_upgrade_and_rollback_never_reactivate_old_credentials_or_guest_links():
         )
         connection.execute(text("INSERT INTO users VALUES (1)"))
         connection.execute(text("INSERT INTO user_sessions VALUES ('old-session', 1)"))
-        connection.execute(text("INSERT INTO api_keys VALUES (1, 1, true)"))
+        connection.execute(text("INSERT INTO api_keys VALUES (1, 1, true, 'legacy')"))
         connection.execute(
             text("INSERT INTO chats VALUES (1, NULL, 1), (2, 1, 1), (3, NULL, 0)")
         )

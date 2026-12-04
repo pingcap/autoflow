@@ -10,15 +10,20 @@ depends_on = None
 
 
 def upgrade():
-    op.add_column("api_keys", sa.Column("expires_at", sa.DateTime(), nullable=True))
-    op.add_column("api_keys", sa.Column("scopes", sa.JSON(), nullable=True))
-    op.add_column("api_keys", sa.Column("knowledge_base_ids", sa.JSON(), nullable=True))
-    # Existing unrestricted keys cannot be safely assigned a scope automatically.
-    op.execute("UPDATE api_keys SET is_active = false")
+    present = {c["name"] for c in sa.inspect(op.get_bind()).get_columns("api_keys")}
+    for name, typ in (
+        ("expires_at", sa.DateTime()),
+        ("scopes", sa.JSON()),
+        ("knowledge_base_ids", sa.JSON()),
+    ):
+        if name not in present:
+            op.add_column("api_keys", sa.Column(name, typ, nullable=True))
+    op.execute(
+        "UPDATE api_keys SET is_active = false WHERE is_active AND "
+        "(hashed_secret NOT LIKE 'sha256-v2$%' OR expires_at IS NULL OR scopes IS NULL)"
+    )
 
 
 def downgrade():
-    # Do not turn constrained credentials into unrestricted credentials on rollback.
-    op.execute("UPDATE api_keys SET is_active = false")
-    for column in ("knowledge_base_ids", "scopes", "expires_at"):
-        op.drop_column("api_keys", column)
+    # The scoped-key revision on the other lineage shares these columns.
+    op.execute("UPDATE api_keys SET is_active = false WHERE is_active")

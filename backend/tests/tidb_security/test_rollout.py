@@ -480,3 +480,44 @@ def test_provider_storage_join_preserves_each_previously_stamped_lineage(databas
                 {"table": table},
             ).scalar_one()
             assert column_type.lower() in ("mediumblob", "longblob")
+
+
+@pytest.mark.parametrize("database", ["9b4c7f109ea2", "b7641c0e8f53"], indirect=True)
+def test_scoped_key_join_preserves_grants_and_revocation(database):
+    owner = uuid4().hex
+    keys = Table("api_keys", MetaData(), autoload_with=database)
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (id, email, hashed_password, is_active, is_superuser, is_verified) "
+                "VALUES (:owner, 'client@example.test', 'fixture', 1, 1, 1)"
+            ),
+            {"owner": owner},
+        )
+        connection.execute(
+            keys.insert(),
+            [
+                dict(
+                    id=key_id,
+                    user_id=owner,
+                    is_active=active,
+                    auth_version=0,
+                    hashed_secret="sha256-v2$" + hashlib.sha256(str(key_id).encode()).hexdigest(),
+                    api_key_display="fixture",
+                    description="Document search",
+                    scopes=["retrieve:chunks"],
+                    knowledge_base_ids=[42],
+                    chat_engine_ids=[],
+                    expires_at=datetime(2027, 1, 1),
+                )
+                for key_id, active in [(1, True), (2, False)]
+            ],
+        )
+
+    def grants():
+        with database.connect() as connection:
+            return connection.execute(keys.select().order_by(keys.c.id)).all()
+
+    before = grants()
+    migrate(database, "upgrade", "head")
+    assert grants() == before

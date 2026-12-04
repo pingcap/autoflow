@@ -34,6 +34,7 @@ class CreateApiKeyResponse(BaseModel):
     api_key: str
 
 
+@router.post("/api-keys/scoped")
 @router.post("/api-keys")
 async def create_api_key(
     session: AsyncSessionDep,

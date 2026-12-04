@@ -82,7 +82,7 @@ def test_key_management_requires_an_administrator_session():
 
                 await login("owner")
                 issued = await client.post(
-                    "/api-keys",
+                    "/api-keys/scoped",
                     json={
                         "description": "test integration",
                         "scopes": ["retrieve:chunks"],

@@ -21,7 +21,15 @@ logger = logging.getLogger(__name__)
 
 def get_settings_from_db(session: Session):
     logger.debug("Getting settings from the database.")
-    stmt = select(DBSiteSetting.name, DBSiteSetting.value)
+    readable_names = [
+        setting.name
+        for group in default_settings.setting_groups.values()
+        for setting in group
+        if setting.name != "langfuse_secret_key"
+    ]
+    stmt = select(DBSiteSetting.name, DBSiteSetting.value).where(
+        DBSiteSetting.name.in_(readable_names)
+    )
     results = session.exec(stmt)
     return {name: value for name, value in results}
 
@@ -100,6 +108,10 @@ class SiteSettingProxy:
         return self.get_setting(name)
 
     def get_setting(self, name: str) -> SettingType:
+        if name == "langfuse_secret_key":
+            raise ValueError(
+                "Langfuse credentials are available only to the tracing client"
+            )
         default_setting = default_settings.find_setting(name)
         if default_setting is None:
             raise AttributeError(f"Setting {name} does not exist.")
@@ -125,6 +137,11 @@ class SiteSettingProxy:
                     group=default_setting.group,
                     client=default_setting.client,
                 )
+        # Redact both sources even if an old cache or a custom default contains a key.
+        secret = result["langfuse_secret_key"]
+        secret.value = None
+        secret.default = ""
+        secret.client = False
         host = result["langfuse_host"]
         if host.value:
             try:

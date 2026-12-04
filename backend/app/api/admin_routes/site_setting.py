@@ -1,14 +1,14 @@
 from typing import Annotated, Dict
 from pydantic import BaseModel
 from http import HTTPStatus
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.api.deps import CurrentSuperuserDep, SessionDep
 from app.site_settings import SiteSetting, SettingValue, SettingType
 
 from app.auth.users import verified_session_user
 from app.models import User
-from app.security.langfuse_settings import TRACING_SETTINGS
+from app.security.langfuse_settings import TRACING_SETTINGS, has_saved_secret
 
 router = APIRouter()
 
@@ -29,8 +29,11 @@ def site_setting_editor(
 
 
 @router.get("/admin/site-settings", response_model=Dict[str, SettingValue])
-def site_settings(user: CurrentSuperuserDep):
-    return SiteSetting.get_all_settings(force_check_db_cache=True)
+def site_settings(user: CurrentSuperuserDep, session: SessionDep, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    catalog = SiteSetting.get_all_settings(force_check_db_cache=True)
+    catalog["langfuse_secret_key"].configured = has_saved_secret(session)
+    return catalog
 
 
 class SettingUpdate(BaseModel):

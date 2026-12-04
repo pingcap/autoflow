@@ -4,6 +4,7 @@ import { z } from 'zod';
 interface SettingItemBase<K, T> {
   name: string;
   description: string;
+  configured?: boolean | null;
   group: string;
   data_type: K;
   value: T | null;
@@ -49,6 +50,7 @@ export interface PublicWebsiteSettings {
 
 const settingsItemSchema = z.object({
   name: z.string(),
+  configured: z.boolean().nullish(),
   description: z.string(),
   client: z.boolean().nullable(),
   group: z.string(),
@@ -89,11 +91,25 @@ const settingsItemSchema = z.object({
 export type AllSettings = Record<string, SettingItem>
 
 export async function getAllSiteSettings (): Promise<AllSettings> {
-  return await fetch(requestUrl(`/api/v1/admin/site-settings`),
+  const catalog = await fetch(requestUrl(`/api/v1/admin/site-settings`),
     {
+      cache: 'no-store',
       headers: await authenticationHeaders(),
     })
     .then(handleResponse(z.record(z.string(), settingsItemSchema)));
+  // Older backends can still return the previous value during a rolling deployment.
+  const secret = catalog.langfuse_secret_key;
+  if (secret) {
+    catalog.langfuse_secret_key = {
+      ...secret,
+      data_type: 'str',
+      configured: secret.configured ?? Boolean(secret.value),
+      value: null,
+      default: '',
+      client: false,
+    };
+  }
+  return catalog;
 }
 
 export async function updateSiteSetting (name: string, value: any) {

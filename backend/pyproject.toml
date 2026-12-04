@@ -8,7 +8,7 @@ authors = [
 dependencies = [
     "fastapi>=0.115.6",
     "fastapi-cli>=0.0.5",
-    "fastapi-users>=13.0.0",
+    "fastapi-users>=15.0.5",
     "fastapi-pagination>=0.12.25",
     "fastapi-users-db-sqlmodel>=0.3.0",
     "sqlmodel==0.0.19",
@@ -66,7 +66,7 @@ dependencies = [
     "llama-index-embeddings-azure-openai>=0.3.0",
 ]
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 
 [tool.rye]
 managed = true

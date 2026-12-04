@@ -9,6 +9,9 @@ on:
       - 'backend/app/site_settings/**'
       - 'backend/tests/test_tracing_settings.py'
       - 'backend/tests/test_graph_entity_metadata.py'
+      - 'backend/tests/test_auth_dependency_upgrade.py'
+      - 'backend/app/auth/**'
+      - 'backend/app/api/routes/user.py'
       - 'backend/app/rag/knowledge_graph/graph_store/tidb_graph_store.py'
       - 'backend/pyproject.toml'
       - 'backend/requirements*.lock'
@@ -35,17 +38,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Download the graph comparison wheels from the backend locks
+      - name: Download the patched dependencies from the backend locks
         run: |
-          wheels="$RUNNER_TEMP/graph-wheels"
+          wheels="$RUNNER_TEMP/compat-wheels"
           mkdir -p "$wheels"
           for lock in requirements.lock requirements-dev.lock; do
-            grep -E '^(deepdiff|orderly-set)==' "backend/$lock" > "$wheels/$lock"
+            grep -E '^(deepdiff|orderly-set|fastapi-users|pwdlib|pyjwt|python-multipart)==' "backend/$lock" > "$wheels/$lock"
           done
           diff -u "$wheels/requirements.lock" "$wheels/requirements-dev.lock"
-          python3 -m pip download --only-binary=:all: --python-version 3.11 \
-            --dest "$wheels" -r "$wheels/requirements.lock"
-      - name: Exercise the graph comparison and patched settings in the release image
+          python3 -m pip download --no-deps --only-binary=:all: --python-version 3.11 \
+            --dest "$wheels" -r "$wheels/requirements.lock" aiosqlite==0.20.0
+      - name: Exercise authentication, graph metadata and settings in the release image
         env:
           IMAGE: tidbai/backend:${{ matrix.release.version }}@${{ matrix.release.digest }}
         run: |
@@ -55,12 +58,14 @@ jobs:
             -v "$PWD/backend/app/api/admin_routes/site_setting.py:/app/app/api/admin_routes/site_setting.py:ro" \
             -v "$PWD/backend/app/site_settings/__init__.py:/app/app/site_settings/__init__.py:ro" \
             -v "$PWD/backend/app/site_settings/types.py:/app/app/site_settings/types.py:ro" \
-            -v "$RUNNER_TEMP/graph-wheels:/wheels:ro" \
+            -v "$RUNNER_TEMP/compat-wheels:/wheels:ro" \
             -v "$PWD/backend/app/rag/knowledge_graph/graph_store/tidb_graph_store.py:/app/app/rag/knowledge_graph/graph_store/tidb_graph_store.py:ro" \
+            -v "$PWD/backend/app/auth:/app/app/auth:ro" \
+            -v "$PWD/backend/app/api/routes/user.py:/app/app/api/routes/user.py:ro" \
             -v "$PWD/backend/tests:/app/tests:ro" \
             "$IMAGE" -ec '
-              python -m pip install --no-index --find-links=/wheels -r /wheels/requirements.lock
-              exec python -m pytest -q -p no:cacheprovider tests/test_graph_entity_metadata.py tests/test_tracing_settings.py
+              python -m pip install --no-index --find-links=/wheels -r /wheels/requirements.lock aiosqlite==0.20.0
+              exec python -m pytest -q -p no:cacheprovider tests/test_auth_dependency_upgrade.py tests/test_graph_entity_metadata.py tests/test_tracing_settings.py
             '
 
   frontend:

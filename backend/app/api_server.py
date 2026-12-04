@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.site_settings import SiteSetting
 from app.auth.browser_session import identify_browser
 from app.security.cors import add_credentialed_cors
+from app.security.api_headers import ApiApplication
 from app.security.telemetry import configure_sentry
 from app.security.generation_body import GenerationBodyLimitMiddleware
 
@@ -27,7 +28,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(
+app = ApiApplication(
     title=settings.PROJECT_NAME,
     openapi_url=settings.openapi_url,
     generate_unique_id_function=custom_generate_unique_id,

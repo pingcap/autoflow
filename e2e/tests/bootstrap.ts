@@ -1,5 +1,27 @@
 import { expect, test } from '@playwright/test';
 
+test('Login renders with a fresh document policy', async ({ page }) => {
+  const nonces = new Set<string>();
+  for (let visit = 0; visit < 2; visit++) {
+    const response = await page.goto('/auth/login');
+    expect(response?.status()).toBe(200);
+    const headers = await response!.allHeaders();
+    expect(headers['x-frame-options']).toBe('DENY');
+    expect(headers['strict-transport-security']).toBe('max-age=31536000');
+    expect(headers['content-security-policy']).toContain("frame-ancestors 'none'");
+    expect(headers['cache-control']).toContain('no-store');
+    const nonce = /script-src 'nonce-([^']+)' 'strict-dynamic'/.exec(headers['content-security-policy'])?.[1];
+    expect(nonce).toBeTruthy();
+    await expect(page.getByRole('button', { name: 'Login', exact: true })).toBeVisible();
+    const scripts = page.locator('script:not([src]):not([type]), script[data-is-main-site="true"]');
+    await expect(page.locator('script[data-is-main-site="true"]')).toHaveCount(1);
+    const scriptNonces = await scripts.evaluateAll(nodes => nodes.map(node => (node as HTMLScriptElement).nonce));
+    expect([...new Set(scriptNonces)]).toEqual([nonce]);
+    nonces.add(nonce!);
+  }
+  expect(nonces.size).toBe(2);
+});
+
 test('Bootstrap', async ({ browser, page }) => {
   test.slow();
 

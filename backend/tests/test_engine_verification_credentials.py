@@ -17,7 +17,7 @@ from app.core.config import settings
 from app.models import ChatEngine, ChatEngineUpdate, StaffActionLog
 from app.rag.chat.config import ChatEngineConfig
 from app.repositories import chat_engine_repo
-from app.security.verification_credentials import SEALED_TOKEN, TOKEN
+from app.security.verification_credentials import SEALED_TOKEN, TOKEN, URL
 
 
 @pytest.fixture
@@ -262,3 +262,113 @@ def test_revoking_verifier_origin_disables_only_verification(monkeypatch):
         ChatEngineConfig.from_engine(engine, need_public=True).post_verification_url
         == url
     )
+
+
+def test_unmigrated_token_stays_disabled_during_an_unrelated_options_edit(database):
+    from fastapi import HTTPException
+
+    with Session(database) as db:
+        original = {
+            URL: "https://verify.example.test",
+            TOKEN: "legacy-fixture",
+            "hide_sources": False,
+        }
+        engine = ChatEngine(name="Legacy", engine_options=original)
+        db.add(engine)
+        db.commit()
+        with pytest.raises(HTTPException) as failure:
+            chat_engine_repo.update(
+                db, engine, ChatEngineUpdate(engine_options={"hide_sources": True})
+            )
+        assert failure.value.status_code == 409
+        db.rollback()
+        assert engine.engine_options == original
+        assert (
+            ChatEngineConfig.from_engine(
+                engine, need_public=False
+            ).post_verification_token
+            is None
+        )
+
+
+def test_encoded_legacy_options_keep_other_settings_when_the_token_is_removed(
+    database, monkeypatch
+):
+    monkeypatch.setattr(
+        settings, "VERIFICATION_ALLOWED_ORIGINS", ["https://verify.example.test"]
+    )
+    import json
+    from app.models.chat_engine import ChatEngineOptionsPatch
+
+    with Session(database) as db:
+        url = "https://verify.example.test"
+        engine = ChatEngine(
+            name="Encoded",
+            engine_options=json.dumps(
+                {URL: url, TOKEN: "fixture", "hide_sources": True}
+            ),
+        )
+        db.add(engine)
+        db.commit()
+        assert admin.admin_engine(engine).engine_options == {
+            URL: url,
+            "post_verification_token_configured": True,
+            "hide_sources": True,
+        }
+        patch = ChatEngineOptionsPatch(
+            options={TOKEN: ""}, expected_verification_url=url
+        )
+        updated = chat_engine_repo.update(
+            db,
+            engine,
+            ChatEngineUpdate(engine_options=patch.options),
+            options_patch=patch,
+        )
+        assert (
+            updated.engine_options[URL] == url
+            and updated.engine_options["hide_sources"]
+        )
+        assert (
+            TOKEN not in updated.engine_options
+            and SEALED_TOKEN not in updated.engine_options
+        )
+
+
+def test_dispatch_reads_rotated_credentials_and_requires_the_original_destination(
+    tmp_path,
+):
+    from app.security.verification_credentials import seal_options
+
+    database = create_engine(f"sqlite:///{tmp_path / 'verification.db'}")
+    ChatEngine.__table__.create(database)
+    url = "https://verify.example.test/jobs"
+    with Session(database) as writer:
+        row = ChatEngine(name="Checks", engine_options={URL: url})
+        writer.add(row)
+        writer.commit()
+        ident = row.id
+        with Session(database) as chat:
+            chat.get(ChatEngine, ident)
+
+            def save(options):
+                row.engine_options = seal_options(ident, options)
+                writer.add(row)
+                writer.commit()
+
+            def destination():
+                return chat_engine_repo.verification_destination(
+                    chat, ident, url, had_token=True
+                )
+
+            save({URL: url, TOKEN: "first-fixture"})
+            assert destination() == (url, "first-fixture")
+            save({URL: url, TOKEN: "second-fixture"})
+            assert destination() == (url, "second-fixture")
+            save({URL: url})
+            assert destination() is None
+            assert chat_engine_repo.verification_destination(
+                chat, ident, url, had_token=False
+            ) == (url, None)
+            save({URL: url + "/other", TOKEN: "third-fixture"})
+            assert destination() is None
+    database.dispose()

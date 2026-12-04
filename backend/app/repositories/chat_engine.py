@@ -27,6 +27,7 @@ from app.security.verification_credentials import (
     VerificationCredentialError,
     open_options,
     seal_options,
+    stored_options,
 )
 
 
@@ -73,6 +74,26 @@ def verification_options(
 
 class ChatEngineRepo(BaseRepo):
     model_cls = ChatEngine
+
+    def verification_destination(
+        self, session: Session, engine_id: int, url: str, *, had_token: bool
+    ):
+        # A long-running chat can hold an older TiDB transaction snapshot.
+        with Session(session.get_bind()) as reader:
+            raw = reader.exec(
+                select(ChatEngine.engine_options).where(
+                    ChatEngine.id == engine_id, ChatEngine.deleted_at.is_(None)
+                )
+            ).first()
+        if raw is None:
+            return None
+        options = stored_options(raw)
+        if options.get(URL) != url:
+            return None
+        credential = open_options(engine_id, options).get(TOKEN)
+        if had_token and not credential:
+            return None
+        return url, credential
 
     def get(
         self, session: Session, id: int, need_public: bool = False
@@ -184,6 +205,7 @@ class ChatEngineRepo(BaseRepo):
             try:
                 obj.engine_options = seal_options(obj.id, {**options, TOKEN: token})
             except VerificationCredentialError as exc:
+                session.rollback()
                 raise HTTPException(422, str(exc)) from None
         return self._commit_change(
             session,
@@ -220,8 +242,12 @@ class ChatEngineRepo(BaseRepo):
             chat_engine = current
             incoming = changes["engine_options"] or {}
             self.lock_linked_knowledge_bases(session, incoming)
-            stored = current.engine_options or {}
             try:
+                stored = stored_options(current.engine_options)
+                if stored.get(TOKEN) and incoming.get(TOKEN) is None:
+                    raise VerificationCredentialError(
+                        "Migrate, replace or remove the legacy verification token before editing options"
+                    )
                 if incoming.get(TOKEN) == "" and (
                     SEALED_TOKEN in stored or stored.get(TOKEN)
                 ):

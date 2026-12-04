@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 
 from app.models.base import get_aes_key
 from app.utils.aes import AESCipher
@@ -13,6 +14,21 @@ URL = "post_verification_url"
 
 class VerificationCredentialError(ValueError):
     pass
+
+
+def stored_options(raw) -> dict:
+    if raw is None:
+        return {}
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (ValueError, RecursionError):
+            raise VerificationCredentialError(
+                "Invalid stored chat engine options"
+            ) from None
+    if not isinstance(raw, dict):
+        raise VerificationCredentialError("Invalid stored chat engine options")
+    return dict(raw)
 
 
 def _cipher(engine_id: int, url: str | None, key: bytes | None):

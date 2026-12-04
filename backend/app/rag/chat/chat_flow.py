@@ -8,6 +8,7 @@ from uuid import UUID
 from app.security.service_http import post_service_json, verification_result_url
 from app.utils.langfuse_instrumentor import BoundLangfuseInstrumentor
 from app.security.langfuse_settings import read_runtime_configuration
+from app.repositories.chat_engine import chat_engine_repo
 from langfuse.llama_index._context import langfuse_instrumentor_context
 from llama_index.core import get_response_synthesizer
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
@@ -551,7 +552,6 @@ class ChatFlow:
     ) -> Optional[str]:
         # post verification to external service, will return the post verification result url
         post_verification_url = self.engine_config.post_verification_url
-        post_verification_token = self.engine_config.post_verification_token
 
         if not post_verification_url:
             return None
@@ -561,6 +561,15 @@ class ChatFlow:
                 self.db_session, internal_evaluation=self.internal_evaluation
             ):
                 return None
+            destination = chat_engine_repo.verification_destination(
+                self.db_session,
+                self.db_chat_engine.id,
+                post_verification_url,
+                had_token=bool(self.engine_config.post_verification_token),
+            )
+            if destination is None:
+                return None
+            post_verification_url, post_verification_token = destination
             external_request_id = f"{chat_id}_{message_id}"
             qa_content = f"User question: {user_question}\n\nAnswer:\n{response_text}"
             with self._trace_manager.span(

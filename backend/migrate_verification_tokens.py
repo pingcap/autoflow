@@ -11,6 +11,7 @@ from app.security.verification_credentials import (
     VerificationCredentialError,
     open_options,
     seal_options,
+    stored_options,
 )
 
 
@@ -28,15 +29,12 @@ def _rows(session, model):
 
 
 def _options(raw):
-    if isinstance(raw, str):
-        try:
-            return json.loads(raw)
-        except ValueError:
-            if TOKEN in raw or SEALED_TOKEN in raw:
-                raise ValueError(
-                    "Unreadable verification options require review"
-                ) from None
-    return raw
+    try:
+        return stored_options(raw)
+    except VerificationCredentialError:
+        if raw is not None and any(name in str(raw) for name in (TOKEN, SEALED_TOKEN)):
+            raise ValueError("Unreadable verification options require review") from None
+        return {}
 
 
 def _replace(session, model, row_id, original, replacement):

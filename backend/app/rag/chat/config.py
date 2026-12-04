@@ -6,6 +6,7 @@ from app.security.external_engine import (
 from pydantic import Field, field_validator
 from app.security.verification_credentials import (
     open_options,
+    stored_options,
     VerificationCredentialError,
     SEALED_TOKEN,
     TOKEN,
@@ -149,7 +150,10 @@ class ChatEngineConfig(BaseModel):
             or (need_public and not db_chat_engine.is_public)
         ):
             raise HTTPException(status_code=404, detail="Chat engine not found")
-        options = db_chat_engine.engine_options or {}
+        try:
+            options = stored_options(db_chat_engine.engine_options)
+        except VerificationCredentialError as error:
+            raise HTTPException(409, str(error)) from None
         try:
             validate_verification_endpoint(options.get(URL))
         except ValueError:

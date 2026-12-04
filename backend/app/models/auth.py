@@ -3,6 +3,7 @@ from uuid import UUID
 from datetime import datetime
 
 from pydantic import EmailStr
+from sqlalchemy import Column, String
 from sqlmodel import (
     Field,
     SQLModel,
@@ -31,7 +32,7 @@ class UserSession(SQLModel, table=True):
     auth_version: int = Field(
         default=0, nullable=False, sa_column_kwargs={"server_default": "0"}
     )
-    token: str = Field(max_length=43, primary_key=True)
+    token: str = Field(sa_column=Column("token_digest", String(64), primary_key=True))
     created_at: Optional[datetime] = Field(
         default=None,
         sa_type=DateTime(timezone=True),

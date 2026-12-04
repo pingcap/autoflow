@@ -211,3 +211,121 @@ def test_oversize_legacy_secret_fails_preflight_and_preserves_source(database, a
         session.rollback()
         assert read_public_configuration(session)["migration_required"]
         assert session.get(SiteSetting, row.id).value == "s" * 4097
+
+
+def legacy_site_file(tmp_path):
+    import yaml
+
+    path = tmp_path / "default_settings.yml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "chat": {
+                    "langfuse_host": {"default": "https://cloud.langfuse.com"},
+                    "langfuse_public_key": {"default": "pk-yaml"},
+                    "langfuse_secret_key": {"default": CANARY},
+                }
+            }
+        )
+    )
+    path.chmod(0o600)
+    return path
+
+
+@pytest.mark.parametrize("stored_overrides", [False, True])
+def test_migrate_effective_legacy_defaults(database, tmp_path, stored_overrides):
+    path = legacy_site_file(tmp_path)
+    with Session(database) as session:
+        if stored_overrides:
+            session.add(
+                SiteSetting(
+                    name="langfuse_public_key", value="pk-stored", data_type="str"
+                )
+            )
+            session.add(
+                SiteSetting(
+                    name="langfuse_secret_key", value="stored-secret", data_type="str"
+                )
+            )
+            session.commit()
+        key = get_aes_key()
+        assert migrate_session(session, key, legacy_settings_file=path) == {
+            "needs_migration": 1,
+            "migrated": 0,
+        }
+        assert not read_runtime_configuration(session).enabled
+        assert (
+            migrate_session(session, key, legacy_settings_file=path, apply=True)[
+                "migrated"
+            ]
+            == 1
+        )
+        session.commit()
+        runtime = read_runtime_configuration(session)
+        assert runtime.host == "https://cloud.langfuse.com"
+        assert runtime.public_key == ("pk-stored" if stored_overrides else "pk-yaml")
+        assert runtime.secret_key == ("stored-secret" if stored_overrides else CANARY)
+        path.unlink()
+        assert (
+            migrate_session(session, key, legacy_settings_file=path)["needs_migration"]
+            == 0
+        )
+
+
+def test_explicitly_cleared_database_secret_wins_over_yaml(database, tmp_path):
+    path = legacy_site_file(tmp_path)
+    with Session(database) as session:
+        session.add(SiteSetting(name="langfuse_secret_key", data_type="str", value=""))
+        session.commit()
+        assert (
+            migrate_session(
+                session, get_aes_key(), legacy_settings_file=path, apply=True
+            )["migrated"]
+            == 0
+        )
+        assert not read_runtime_configuration(session).enabled
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_existing_secret_requires_known_legacy_host(database, apply):
+    from migrate_langfuse_credentials import LegacyTracingDestinationRequired
+
+    with Session(database) as session:
+        session.add(
+            SiteSetting(name="langfuse_secret_key", value=CANARY, data_type="str")
+        )
+        session.add(
+            SiteSetting(name="langfuse_public_key", value="pk-stored", data_type="str")
+        )
+        session.commit()
+        with pytest.raises(LegacyTracingDestinationRequired):
+            migrate_session(session, get_aes_key(), apply=apply)
+        assert not read_runtime_configuration(session).enabled
+        assert (
+            session.exec(
+                select(SiteSetting.value).where(
+                    SiteSetting.name == "langfuse_secret_key"
+                )
+            ).one()
+            == CANARY
+        )
+
+
+def test_recorded_host_overrides_previous_release_default(database, tmp_path):
+    path = legacy_site_file(tmp_path)
+    with Session(database) as session:
+        legacy(session)
+        migrate_session(session, get_aes_key(), legacy_settings_file=path, apply=True)
+        session.commit()
+        assert read_runtime_configuration(session).host == DEFAULT_HOST
+
+
+def test_yaml_backup_permissions_apply_before_loading_defaults(database, tmp_path):
+    path = legacy_site_file(tmp_path)
+    path.chmod(0o644)
+    with Session(database) as session:
+        with pytest.raises(ValueError, match="private regular files"):
+            migrate_session(
+                session, get_aes_key(), legacy_settings_file=path, apply=True
+            )
+        assert not read_runtime_configuration(session).enabled

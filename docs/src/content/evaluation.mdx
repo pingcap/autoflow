@@ -12,7 +12,8 @@ With these metrics, the Evaluation component empowers developers and users to an
 
 ## Prerequisites
 
-- An admin account to access the Evaluation panel. Each administrator manages their own datasets and tasks. Dataset items belong to their parent dataset, and API keys use the owning account’s permissions.
+- An admin account to access the Evaluation panel. Each administrator manages their own datasets and tasks. Dataset items belong to their parent dataset. Dataset and task administration require a signed-in administrator session.
+- If a worker calls a remote AutoFlow chat engine with `TIDB_AI_API_KEY`, issue a key with `chat:write` for that engine and update the worker secret before resuming evaluations.
 - (Optional) A CSV dataset with at least two columns:
     - `query`: i.e. question.
     - `reference`: i.e. expected answer.

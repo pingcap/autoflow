@@ -59,6 +59,7 @@ def test_completed_answer_is_saved_when_verification_is_optional(
     monkeypatch.setattr(chat_flow, "post_service_json", provider)
 
     flow = chat_flow.ChatFlow.__new__(chat_flow.ChatFlow)
+    flow.api_key_id = None
     flow.user = None
     flow.internal_evaluation = False
     flow.engine_config = ChatEngineConfig(

@@ -1,9 +1,11 @@
 import asyncio
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import FastAPI
 from fastapi_users.password import PasswordHelper
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -28,6 +30,14 @@ def test_key_management_requires_an_administrator_session():
                         StaffActionLog.__table__,
                     ],
                 )
+                # Key issuance only reads IDs and deletion status from these catalogs.
+                for table in ("knowledge_bases", "chat_engines"):
+                    await conn.execute(
+                        text(
+                            f"CREATE TABLE {table} (id INTEGER PRIMARY KEY, deleted_at DATETIME)"
+                        )
+                    )
+                await conn.execute(text("INSERT INTO knowledge_bases(id) VALUES (7)"))
             password = "local-test-password"
             hashed = PasswordHelper().hash(password)
             async with AsyncSession(db) as session:
@@ -70,8 +80,12 @@ def test_key_management_requires_an_administrator_session():
 
                 await login("owner")
                 issued = await client.post(
-                    "/api-keys",
-                    json={"description": "test integration"},
+                    "/api-keys/scoped",
+                    json={
+                        "description": "test integration",
+                        "scopes": ["retrieve:chunks"],
+                        "knowledge_base_ids": [7],
+                    },
                     headers={"X-Request-ID": "incoming-fixture"},
                 )
                 assert issued.status_code == 200
@@ -81,13 +95,16 @@ def test_key_management_requires_an_administrator_session():
                 assert listing.headers["cache-control"] == "private, no-store"
                 (key,) = listing.json()["items"]
                 assert key["description"] == "test integration"
+                assert key["scopes"] == ["retrieve:chunks"]
+                assert key["knowledge_base_ids"] == [7]
+                assert key["expires_at"]
                 assert "hashed_secret" not in key
                 item = f"/api-keys/{key['id']}"
 
                 client.cookies.clear()
                 assert (
                     await client.get("/users/me", headers=bearer)
-                ).status_code == 200
+                ).status_code == 403
                 for method, path, body in [
                     ("GET", "/api-keys", None),
                     ("POST", "/api-keys", {"description": "another integration"}),
@@ -116,7 +133,13 @@ def test_key_management_requires_an_administrator_session():
                 async with AsyncSession(db) as history:
                     events = (
                         await history.exec(
-                            select(StaffActionLog).order_by(StaffActionLog.id)
+                            select(StaffActionLog)
+                            .where(
+                                StaffActionLog.action.in_(
+                                    ["issue_api_key", "revoke_api_key"]
+                                )
+                            )
+                            .order_by(StaffActionLog.id)
                         )
                     ).all()
                     owner = key["user_id"]
@@ -135,7 +158,13 @@ def test_key_management_requires_an_administrator_session():
                                 "source": "admin_session",
                                 "request_id": issue_id,
                                 "account_credential_version": 0,
-                                "permission_mode": "owner_permissions",
+                                "permission_mode": "scoped",
+                                "scopes": ["retrieve:chunks"],
+                                "knowledge_base_ids": [7],
+                                "chat_engine_ids": [],
+                                "expires_at": datetime.fromisoformat(key["expires_at"])
+                                .replace(tzinfo=UTC)
+                                .isoformat(),
                             },
                         ),
                         (

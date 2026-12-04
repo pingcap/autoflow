@@ -24,6 +24,9 @@ test('API Keys Operations', async ({ page, baseURL }) => {
     await dialog.waitFor({ state: 'visible' });
 
     await page.fill('input[name=description]', 'Test API Key');
+    await dialog.getByLabel('Knowledge bases', { exact: true }).click();
+    await page.getByRole('option').first().click();
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Create API Key', exact: true }).click();
 
     await dialog.waitFor({ state: 'hidden' });
@@ -34,11 +37,18 @@ test('API Keys Operations', async ({ page, baseURL }) => {
     return apiKey;
   });
 
-  await test.step('Use the issued key for an authenticated request', async () => {
+  await test.step('Key management requires a login session', async () => {
+    const response = await fetch(`${baseURL}/api/v1/api-keys`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    expect(response.status).toBe(401);
+  });
+
+  await test.step('The retrieval key stays restricted to its scope', async () => {
     const response = await fetch(`${baseURL}/api/v1/users/me`, {
       headers: { Authorization: `Bearer ${apiKey}` },
     });
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(403);
   });
 
   await test.step('Delete API Key', async () => {

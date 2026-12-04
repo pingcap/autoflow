@@ -12,15 +12,19 @@ def key_event(
     *,
     source: str,
     request_id: UUID | None = None,
-    issued_version: int | None = None,
+    issued_key: ApiKey | None = None,
 ) -> StaffActionLog:
     # Descriptions, display hints and digests are all omitted. The row ID
     # identifies the key for its entire lifetime without identifying its secret.
     details = {"owner_id": str(owner_id), "source": source}
-    if issued_version is not None:
+    if issued_key is not None:
         details.update(
-            account_credential_version=issued_version,
-            permission_mode="owner_permissions",
+            account_credential_version=issued_key.auth_version,
+            permission_mode="scoped",
+            scopes=issued_key.scopes,
+            knowledge_base_ids=issued_key.knowledge_base_ids,
+            chat_engine_ids=issued_key.chat_engine_ids,
+            expires_at=issued_key.expires_at.isoformat(),
         )
     if request_id is not None:
         details.update(actor_id=str(owner_id), request_id=str(request_id))

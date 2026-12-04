@@ -74,6 +74,7 @@ def test_citations_follow_saved_and_current_visibility(
     assert history["meta"] == (msg.meta if visible else {})
 
     flow = object.__new__(chat_flow.ChatFlow)
+    flow.api_key_id = None
     flow.db_chat_obj = chat
     flow.engine_config = SimpleNamespace(
         llm=SimpleNamespace(text_qa_prompt="Example"),
@@ -193,6 +194,7 @@ def test_stored_verification_link_requires_admin_and_enabled_policy(
         with Session(engine) as session:
             history = chat_routes.get_chat(request, Response(), session, user, chat.id)
             flow = object.__new__(chat_flow.ChatFlow)
+            flow.api_key_id = None
             flow.user, flow.db_session, flow.db_chat_obj = user, session, chat
             flow.engine_config = SimpleNamespace(hide_sources=hidden == "current")
             streamed = flow._message_event(question, msg).payload.dump()[0][
@@ -203,6 +205,9 @@ def test_stored_verification_link_requires_admin_and_enabled_policy(
                 assert record["post_verification_result_url"] == (
                     link if expected else None
                 )
+            flow.api_key_id = 1
+            keyed = flow._message_event(question, msg).payload.dump()[0]
+            assert keyed["assistant_message"]["post_verification_result_url"] is None
             assert msg.post_verification_result_url == link
     finally:
         engine.dispose()

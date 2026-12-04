@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC
 from uuid import uuid4
 
 import pytest
@@ -9,6 +10,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.auth.api_keys import api_key_manager
 from app.auth.db import UserDatabase
+from app.auth.key_policy import ApiKeyGrant
 from app.models import ApiKey, StaffActionLog, User, UserSession
 
 
@@ -39,8 +41,12 @@ async def check_history_failure_and_reset(database_url="sqlite+aiosqlite://"):
             session.add_all([owner, peer])
             await session.commit()
             owner_id, peer_id = owner.id, peer.id
-            key, _ = await api_key_manager.acreate_api_key(session, owner, "fixture")
+            grant = ApiKeyGrant(scopes=["chat:write"], chat_engine_ids=[1])
+            key, _ = await api_key_manager.acreate_api_key(
+                session, owner, "fixture", grant
+            )
             key_id = key.id
+            expiry = key.expires_at.replace(tzinfo=UTC).isoformat()
 
             def unavailable(_mapper, _conn, _row):
                 raise RuntimeError("audit unavailable")
@@ -51,11 +57,13 @@ async def check_history_failure_and_reset(database_url="sqlite+aiosqlite://"):
                     await api_key_manager.delete_api_key(session, owner, key_id)
                 await session.refresh(owner)
                 with pytest.raises(RuntimeError, match="audit unavailable"):
-                    await api_key_manager.acreate_api_key(session, owner, "unsaved")
+                    await api_key_manager.acreate_api_key(
+                        session, owner, "unsaved", grant
+                    )
                 await session.refresh(owner)
                 with pytest.raises(RuntimeError, match="audit unavailable"):
                     await session.run_sync(
-                        api_key_manager.create_api_key, owner, "unsaved"
+                        api_key_manager.create_api_key, owner, "unsaved", grant
                     )
                 await session.refresh(owner)
                 with pytest.raises(RuntimeError, match="audit unavailable"):
@@ -102,7 +110,11 @@ async def check_history_failure_and_reset(database_url="sqlite+aiosqlite://"):
                 "owner_id": str(owner_id),
                 "source": "application",
                 "account_credential_version": 0,
-                "permission_mode": "owner_permissions",
+                "permission_mode": "scoped",
+                "scopes": ["chat:write"],
+                "knowledge_base_ids": [],
+                "chat_engine_ids": [1],
+                "expires_at": expiry,
             }
             revoked = history[1:]
             assert len(revoked) == len(issued_ids)

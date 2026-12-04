@@ -122,9 +122,11 @@ def test_execution_authorizes_before_history_or_creation(
     class ReachedConversation(Exception):
         pass
 
+    admitted = Mock()
     conversation = Mock(side_effect=ReachedConversation)
     monkeypatch.setattr(chat_flow.chat_repo, "get_messages", conversation)
     monkeypatch.setattr(chat_flow.chat_repo, "create_with_history", conversation)
+    conversation_id = None if new else uuid4()
     with pytest.raises(ReachedConversation if allowed else HTTPException) as exc:
         chat_flow.ChatFlow(
             db_session=None,
@@ -133,11 +135,17 @@ def test_execution_authorizes_before_history_or_creation(
             origin="fixture",
             chat_messages=[ChatMessage(role="user", content="Hello")],
             engine_name=selected.name,
-            chat_id=None if new else uuid4(),
+            chat_id=conversation_id,
             trusted_evaluation=staff_job,
+            on_authorized=admitted,
         )
     assert conversation.called == allowed
-    if not allowed:
+    assert admitted.call_count == int(allowed)
+    if allowed:
+        admitted.assert_called_once_with(
+            conversation.call_args.args[1].id if new else conversation_id
+        )
+    else:
         assert exc.value.status_code == 404
 
 

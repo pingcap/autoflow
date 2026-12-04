@@ -152,12 +152,16 @@ export async function getChatMessageSubgraph (chatMessageId: number): Promise<Kn
     .then(handleResponse(knowledgeGraphSchema));
 }
 
-export async function getChatMessageRecommendedQuestions (chatMessageId: number, chatId?: string) {
-  return await fetch(requestUrl(`/api/v1/chat-messages/${chatMessageId}/recommended-questions`), {
-    headers: { ...await authenticationHeaders(), ...(chatId ? { 'X-Chat-Id': chatId } : {}) },
-    credentials: 'include',
-  })
-    .then(handleResponse(z.string().array()));
+export async function getChatMessageRecommendedQuestions (chatMessageId: number, chatId?: string, generateIfMissing = false) {
+  const url = requestUrl(`/api/v1/chat-messages/${chatMessageId}/recommended-questions`);
+  const headers = { ...await authenticationHeaders(), ...(chatId ? { 'X-Chat-Id': chatId } : {}) };
+  const response = await fetch(url, { headers, credentials: 'include' });
+  const questions = await handleResponse(z.string().array())(response);
+  if (generateIfMissing && response.headers.get('X-Recommendations-Cache') === 'miss') {
+    return await fetch(`${url}?refresh=false`, { method: 'POST', headers, credentials: 'include' })
+      .then(handleResponse(z.string().array()));
+  }
+  return questions;
 }
 
 export async function reloadChatMessageRecommendedQuestions (chatMessageId: number) {

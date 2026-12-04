@@ -18,6 +18,8 @@ from pydantic_core import MultiHostUrl
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing_extensions import Self
 
+from app.security.generation_limits import GenerationLimits
+
 
 class Environment(str, enum.Enum):
     LOCAL = "local"
@@ -162,6 +164,11 @@ class Settings(BaseSettings):
     ENABLE_QUESTION_CACHE: bool = False
 
     LOGIN_REDIS_URL: SecretStr | None = None
+    GENERATION_REDIS_URL: SecretStr | None = None
+    GENERATION_LIMITS: GenerationLimits = Field(default_factory=GenerationLimits)
+    GENERATION_QUOTA_NAMESPACE: str = Field(
+        default="autoflow", pattern=r"^[a-zA-Z0-9_-]{1,32}$"
+    )
     CELERY_BROKER_URL: str = "redis://redis:6379/0"
     CELERY_RESULT_BACKEND: str = "redis://redis:6379/0"
 

@@ -1,5 +1,6 @@
 from http import HTTPStatus
 import logging
+from collections.abc import Callable
 
 from typing import Generator, List, Optional
 from uuid import UUID
@@ -273,6 +274,7 @@ def get_chat_message_recommend_questions(
     user: User | None = None,
     *,
     refresh: bool = False,
+    on_authorized: Callable[[], None] | None = None,
 ) -> List[str]:
     # Serialize writers even before there is a cached question row.
     db_session.exec(
@@ -292,6 +294,8 @@ def get_chat_message_recommend_questions(
     )
     if not chat_engine_config.further_questions:
         return []
+    if on_authorized is not None:
+        on_authorized()
     llm = chat_engine_config.get_llama_llm(db_session)
 
     prompt_template = RichPromptTemplate(

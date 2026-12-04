@@ -78,6 +78,28 @@ def test_broker_identity_is_scoped_and_login_limiter_works(broker_url):
             login_limits.reserve_login("fixture@example.test", "127.0.0.1")
 
 
+def test_broker_acl_permits_shared_generation_quota(broker_url):
+    from app.security.generation_limits import (
+        GenerationLimiter,
+        GenerationLimits,
+        GenerationRateLimited,
+    )
+
+    with Redis.from_url(broker_url) as client:
+        limiter = GenerationLimiter(
+            client, "fixture", GenerationLimits(guest_per_day=1), "test-acl"
+        )
+        params = dict(
+            actor="guest:fixture",
+            client_ip="192.0.2.1",
+            resource=None,
+            authenticated=False,
+        )
+        limiter.acquire(**params).close()
+        with pytest.raises(GenerationRateLimited):
+            limiter.acquire(**params)
+
+
 def test_worker_queues_results_control_and_restore_lock(broker_url):
     app = Celery("fixture", broker=broker_url, backend=broker_url)
     app.conf.update(

@@ -15,6 +15,7 @@ from fastapi_pagination import Params, Page
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 
 from app.security.chat_origin import chat_origin
+from app.security.generation import GenerationAdmission
 from app.auth.chat_access import can_continue_chat
 from app.api.deps import (
     SessionDep,
@@ -115,7 +116,8 @@ def chats(
         request.headers.get("Origin") or request.headers.get("Referer")
     )
     browser_id = request.state.browser_id
-
+    admission = GenerationAdmission(request, user)
+    streaming = False
     try:
         chat_flow = ChatFlow(
             db_session=session,
@@ -128,23 +130,29 @@ def chats(
                 for m in chat_request.messages
             ],
             engine_name=chat_request.chat_engine,
+            on_authorized=admission.admit,
         )
 
         if chat_request.stream:
-            return ChatStreamingResponse(
+            result = ChatStreamingResponse(
                 chat_flow.chat(),
+                on_close=admission.close,
                 media_type="text/event-stream",
                 headers={
                     "X-Content-Type-Options": "nosniff",
                 },
             )
-        else:
-            return get_final_chat_result(chat_flow.chat())
+            streaming = True
+            return result
+        return get_final_chat_result(chat_flow.chat())
     except HTTPException as e:
         raise e
     except Exception as e:
         logger.exception(e)
         raise InternalServerError()
+    finally:
+        if not streaming:
+            admission.close()
 
 
 @router.get("/chats")
@@ -267,6 +275,19 @@ def get_chat_subgraph(
         raise InternalServerError()
 
 
+def recommendation_message(request, session, user, message_id, shared_chat_id):
+    message = chat_repo.get_message(session, message_id)
+    if message is not None and user_can_view_chat(
+        message.chat, user, request.state.browser_id
+    ):
+        can_generate = can_continue_chat(message.chat, user, request.state.browser_id)
+        if can_generate or (
+            shared_chat_id is not None and shared_chat_id == message.chat_id
+        ):
+            return message, can_generate
+    raise HTTPException(status_code=404, detail="Message not found")
+
+
 @router.get("/chat-messages/{chat_message_id}/recommended-questions")
 def get_recommended_questions(
     request: Request,
@@ -277,23 +298,13 @@ def get_recommended_questions(
     shared_chat_id: Annotated[UUID | None, Header(alias="X-Chat-Id")] = None,
 ) -> List[str]:
     response.headers["Cache-Control"] = "private, no-store"
-    try:
-        chat_message = chat_repo.get_message(session, chat_message_id)
-        if chat_message is None or not user_can_view_chat(
-            chat_message.chat, user, request.state.browser_id
-        ):
-            raise HTTPException(status_code=404, detail="Message not found")
-
-        if not can_continue_chat(chat_message.chat, user, request.state.browser_id):
-            if shared_chat_id != chat_message.chat_id:
-                raise HTTPException(status_code=404, detail="Message not found")
-            return read_chat_message_recommend_questions(session, chat_message_id) or []
-        return get_chat_message_recommend_questions(session, chat_message, user)
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        logger.exception(e, exc_info=True)
-        raise InternalServerError()
+    _, can_generate = recommendation_message(
+        request, session, user, chat_message_id, shared_chat_id
+    )
+    questions = read_chat_message_recommend_questions(session, chat_message_id)
+    if can_generate and questions is None:
+        response.headers["X-Recommendations-Cache"] = "miss"
+    return questions or []
 
 
 @router.post("/chat-messages/{chat_message_id}/recommended-questions")
@@ -303,25 +314,30 @@ def refresh_recommended_questions(
     session: SessionDep,
     user: OptionalUserDep,
     chat_message_id: int,
+    refresh: bool = True,
+    shared_chat_id: Annotated[UUID | None, Header(alias="X-Chat-Id")] = None,
 ) -> List[str]:
     response.headers["Cache-Control"] = "private, no-store"
+    message, can_generate = recommendation_message(
+        request, session, user, chat_message_id, shared_chat_id
+    )
+    if not can_generate:
+        if refresh:
+            raise HTTPException(status_code=403, detail="Access denied")
+        return read_chat_message_recommend_questions(session, chat_message_id) or []
+    admission = GenerationAdmission(request, user)
     try:
-        chat_message = chat_repo.must_get_message(session, chat_message_id)
-
-        if not user_can_view_chat(chat_message.chat, user, request.state.browser_id):
-            raise HTTPException(
-                status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
-            )
-
-        if not can_continue_chat(chat_message.chat, user, request.state.browser_id):
-            raise HTTPException(
-                status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
-            )
         return get_chat_message_recommend_questions(
-            session, chat_message, user, refresh=True
+            session,
+            message,
+            user,
+            refresh=refresh,
+            on_authorized=lambda: admission.admit(message.chat_id),
         )
-    except HTTPException as e:
-        raise e
+    except HTTPException:
+        raise
     except Exception as e:
         logger.exception(e, exc_info=True)
         raise InternalServerError()
+    finally:
+        admission.close()

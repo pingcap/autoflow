@@ -8,10 +8,17 @@ This document provides instructions for deploying the entire Autoflow applicatio
 
 Generate a separate `REDIS_PASSWORD` with `openssl rand -hex 32` and save it in the private `.env` before starting or upgrading the stack. Recreate Redis, the backend and the background worker together when rotating it. To use an external store, set `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` explicitly. For local E2E runs, export a fresh Redis password before running both preparation and test scripts. CI generates one per run.
 
-The bundled Redis account can operate the default and evaluation queues, Celery results and worker-control queues, and the login limiter. Custom queue names or key prefixes require matching ACL rules. Redis 6.0 cannot restrict individual Pub/Sub channels. Use the bundled instance exclusively for AutoFlow.
+The bundled Redis account can operate the default and evaluation queues, Celery results and worker-control queues, and the login and generation limiters. Custom queue names or key prefixes require matching ACL rules. Redis 6.0 cannot restrict individual Pub/Sub channels. Use the bundled instance exclusively for AutoFlow.
 
 
 Password sign-in uses Redis to share one-minute limits across API replicas: 10 attempts per normalized account and 60 per client IPv4 address or IPv6 /64. Both successful and unsuccessful submissions count. A limited request receives HTTP 429 with a retry interval. If Redis is unavailable, sign-in returns HTTP 503 and existing sessions can still sign out. Use the same `SECRET_KEY` and Redis service on every API replica. The default is the Celery Redis broker. Set `LOGIN_REDIS_URL` for a separate Redis service or when Celery uses a different broker type.
+
+Chat generation and recommendation generation share one Redis quota across API replicas. Each admitted request counts against its account or guest browser, client address (IPv6 /64), and deployment. The default minute/day request limits are 10/100 per account, 3/20 per guest, 20/200 per client network and 60/1000 across the deployment. Active lease limits are 2, 1, 5 and 20 respectively. A conversation allows one active generation lease. Leases release when requests finish or streams close and expire after five minutes to recover abandoned slots. Request counts last until the current UTC minute or day ends, including when the provider fails.
+
+Use the same Redis database, `SECRET_KEY`, `GENERATION_QUOTA_NAMESPACE` and `GENERATION_LIMITS` JSON on all replicas. For example, `GENERATION_LIMITS='{"guest_per_day":10}'` keeps the other defaults. Set `GENERATION_REDIS_URL` when using a separate Redis database or a non-Redis Celery broker. Before upgrading the API, recreate the bundled Redis service with the updated ACL, or grant the generation commands and `af:gen:*` key pattern from `docker/start-redis.sh` on the external database. Check the API server's trusted proxy configuration so the client address reflects the intended network boundary. Generation returns HTTP 429 when capacity runs out and HTTP 503 when Redis is unavailable. Both include `Retry-After`. Reading cached recommendations requires no capacity.
+
+The recommendations GET endpoint reads saved results. To populate a missing result, the chat owner can POST with `?refresh=false`. Explicit refresh uses POST with the default `refresh=true`. A shared reader supplies the conversation UUID in `X-Chat-Id` when reading cached questions.
+
 
 Behind a reverse proxy, configure the ASGI server’s `FORWARDED_ALLOW_IPS` with only the addresses of your trusted proxies. The proxy must replace untrusted forwarded headers before passing requests to the API. Without a trusted proxy, clients behind the same connection source share its limit.
 

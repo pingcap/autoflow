@@ -175,7 +175,9 @@ def test_stream_closes_in_its_own_context_on_disconnect():
     async def run():
         from starlette.requests import ClientDisconnect
 
-        response = ChatStreamingResponse(body())
+        response = ChatStreamingResponse(
+            body(), on_close=lambda: closed.append("released")
+        )
         sent = []
 
         async def send(message):
@@ -194,7 +196,7 @@ def test_stream_closes_in_its_own_context_on_disconnect():
         assert sent == [b"first", b"second"]
 
     asyncio.run(run())
-    assert closed == ["fixture"] and label.get() == ""
+    assert closed == ["fixture", "released"] and label.get() == ""
 
 
 def test_sensitive_writes_require_the_verified_session_for_the_same_administrator():

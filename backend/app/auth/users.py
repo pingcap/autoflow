@@ -173,6 +173,7 @@ def require_admin_role(role: AdminRole | None = None):
     return authorize
 
 
+current_superuser = require_admin_role()
 usage_analyst = require_admin_role(AdminRole.USAGE_ANALYST)
 model_operator = require_admin_role(AdminRole.MODEL_OPERATOR)
 knowledge_base_operator = require_admin_role(AdminRole.KNOWLEDGE_BASE_OPERATOR)
@@ -199,22 +200,8 @@ async def current_user(
     return user
 
 
-async def current_superuser(
-    request: Request,
-    user: User = Depends(verified_browser_user),
-    session: AsyncSession = Depends(get_db_async_session),
-) -> User:
-    if user:
-        bind_actor(user, request)
-        if user.is_superuser:
-            return user
-        raise HTTPException(status_code=HTTPStatus.FORBIDDEN)
-
-    # check for an API key
-    user = await api_key_manager.get_active_user_from_request(session, request)
-    if not user:
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED)
-    bind_actor(user, request)
+async def retrieval_user(user: User = Depends(current_user)) -> User:
+    # Retrieval accepts either an administrator session or its explicitly scoped key.
     if not user.is_superuser:
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN)
     return user

@@ -8,7 +8,7 @@ from python_multipart.exceptions import MultipartParseError
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from app.api.deps import SessionDep, CurrentSuperuserDep
+from app.api.deps import SessionDep, KnowledgeBaseOperatorDep
 from app.core.config import settings
 from app.file_storage import default_file_storage
 from app.utils.uuid6 import uuid7
@@ -121,7 +121,7 @@ async def upload_parts(request: Request):
 )
 def upload_files(
     session: SessionDep,
-    user: CurrentSuperuserDep,
+    user: KnowledgeBaseOperatorDep,
     files: Annotated[list[UploadFile], Depends(upload_parts)],
 ) -> list[Upload]:
     uploads = []

@@ -195,7 +195,9 @@ def test_web_source_api_rejects_invalid_registration_before_any_write(monkeypatc
     app.include_router(data_sources.router)
     session = Mock()
     app.dependency_overrides[deps.get_db_session] = lambda: session
-    app.dependency_overrides[deps.current_superuser] = lambda: SimpleNamespace(id=7)
+    app.dependency_overrides[deps.knowledge_base_operator] = lambda: SimpleNamespace(
+        id=7, is_superuser=True
+    )
     create = Mock()
     queue = Mock()
     monkeypatch.setattr(data_sources.knowledge_base_repo, "add_kb_datasource", create)

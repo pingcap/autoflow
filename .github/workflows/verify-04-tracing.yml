@@ -61,4 +61,4 @@ jobs:
         with:
           node-version-file: frontend/.nvmrc
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter app test --runInBand --coverage=false --runTestsByPath src/components/settings/IntegrationsSettings.test.tsx
+      - run: pnpm --filter app run test --runInBand --coverage=false --runTestsByPath src/components/settings/IntegrationsSettings.test.tsx

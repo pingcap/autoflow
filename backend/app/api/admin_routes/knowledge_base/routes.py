@@ -163,7 +163,9 @@ def update_knowledge_base_setting(
 ) -> KnowledgeBaseDetail:
     try:
         knowledge_base = knowledge_base_repo.must_get(session, knowledge_base_id)
-        knowledge_base = knowledge_base_repo.update(session, knowledge_base, update)
+        knowledge_base = knowledge_base_repo.update(
+            session, knowledge_base, update, actor_id=user.id
+        )
         return knowledge_base
     except HTTPException:
         raise
@@ -191,7 +193,7 @@ def delete_knowledge_base(session: SessionDep, user: CurrentSuperuserDep, kb_id:
     try:
         kb = knowledge_base_repo.must_get(session, kb_id)
 
-        knowledge_base_repo.delete(session, kb)
+        knowledge_base_repo.delete(session, kb, actor_id=user.id)
 
         # Trigger purge knowledge base related resources after 5 seconds.
         purge_knowledge_base_related_resources.apply_async(args=[kb_id], countdown=5)

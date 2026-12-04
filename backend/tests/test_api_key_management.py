@@ -1,5 +1,6 @@
 import asyncio
 from datetime import UTC, datetime
+from unittest.mock import Mock
 from uuid import UUID
 
 from fastapi import FastAPI
@@ -10,13 +11,16 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.api.admin_routes.llm.routes import router as model_router
 from app.api.routes import api_key, user
+from app.api.routes.retrieve import routes as retrieval
 from app.auth.users import auth_backend, fastapi_users
+from app.core.config import settings
 from app.core.db import get_db_async_session
 from app.models import ApiKey, StaffActionLog, User, UserSession
 
 
-def test_key_management_requires_an_administrator_session():
+def test_key_management_requires_an_administrator_session(monkeypatch):
     async def run():
         db = create_async_engine("sqlite+aiosqlite://")
         try:
@@ -62,6 +66,19 @@ def test_key_management_requires_an_administrator_session():
             )
             app.include_router(api_key.router)
             app.include_router(user.router)
+            app.include_router(model_router, prefix=settings.API_V1_STR)
+            app.include_router(retrieval.router, prefix=settings.API_V1_STR)
+            catalog = f"{settings.API_V1_STR}/admin/llms/providers/options"
+            chunks = f"{settings.API_V1_STR}/retrieve/chunks"
+            graph = f"{settings.API_V1_STR}/retrieve/knowledge_graph"
+            search = {
+                "query": "Documentation",
+                "retrieval_config": {"knowledge_base_ids": [7], "vector_search": {}},
+            }
+            retriever = Mock()
+            retriever.return_value.retrieve_chunks.return_value = {"chunks": []}
+            monkeypatch.setattr(retrieval, "get_llm_or_default", Mock())
+            monkeypatch.setattr(retrieval, "ChunkFusionRetriever", retriever)
             app.dependency_overrides[get_db_async_session] = session_dep
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="https://test.local"
@@ -78,7 +95,11 @@ def test_key_management_requires_an_administrator_session():
                     )
                     assert response.is_success
 
+                assert (await client.get(catalog)).status_code == 401
                 await login("owner")
+                catalog_response = await client.get(catalog)
+                assert catalog_response.status_code == 200
+                assert catalog_response.headers["cache-control"] == "private, no-store"
                 issued = await client.post(
                     "/api-keys/scoped",
                     json={
@@ -105,6 +126,20 @@ def test_key_management_requires_an_administrator_session():
                 assert (
                     await client.get("/users/me", headers=bearer)
                 ).status_code == 403
+                assert (await client.get(catalog, headers=bearer)).status_code == 401
+                result = await client.post(chunks, json=search, headers=bearer)
+                assert result.status_code == 200
+                assert result.json()["chunks"] == []
+                graph_search = {
+                    "query": "Documentation",
+                    "retrieval_config": {
+                        "knowledge_base_ids": [7],
+                        "knowledge_graph": {},
+                    },
+                }
+                assert (
+                    await client.post(graph, json=graph_search, headers=bearer)
+                ).status_code == 403
                 for method, path, body in [
                     ("GET", "/api-keys", None),
                     ("POST", "/api-keys", {"description": "another integration"}),
@@ -115,6 +150,9 @@ def test_key_management_requires_an_administrator_session():
                     )
                     assert response.status_code == 401
                 await login("member")
+                assert (await client.get(catalog)).status_code == 403
+                assert (await client.post(chunks, json=search)).status_code == 403
+                retriever.assert_called_once()
                 assert (await client.get("/api-keys")).status_code == 403
                 await login("peer")
                 assert (await client.get("/api-keys")).json()["items"] == []

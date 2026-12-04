@@ -23,12 +23,17 @@ TAG="${F_BOLD}${F_UNDERLINED}${C_AQUA}[TiDB.AI Integration Test]${NO_FORMAT}"
 source "$(dirname "$0")/utils/tiup.sh"
 
 echo -e "$TAG Creating temp dir"
-export E2E_DATA_STORAGE_DIR=$(mktemp -d "${TMPDIR:-/tmp/}"/tidbai-storage.XXXXXXXX | sed 's#//#/#g')
-export E2E_STORAGE_VOLUME="autoflow-e2e-$(basename "$E2E_DATA_STORAGE_DIR" | tr '[:upper:]' '[:lower:]')"
+# The test suite also exercises tagged images from before the unprivileged runtime.
+backend_image="tidbai/backend:${E2E_DOCKER_TAG_BACKEND}"
+docker image inspect --format '{{.Id}}' "$backend_image" >/dev/null 2>&1 || docker compose pull backend
+port=$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$backend_image" | sed -n 's/^AUTOFLOW_PORT=//p')
+export E2E_BACKEND_PORT="${port:-80}"
+export E2E_DATA_STORAGE_DIR=e2e-storage
+E2E_STORAGE_VOLUME="tidbai-e2e-storage-$(openssl rand -hex 16)"
+export E2E_STORAGE_VOLUME
 export E2E_DATA_REDIS_DIR=$(mktemp -d "${TMPDIR:-/tmp/}"/tidbai-redis.XXXXXXXX | sed 's#//#/#g')
 echo E2E_DOCKER_TAG_FRONTEND: ${E2E_DOCKER_TAG_FRONTEND}
 echo E2E_DOCKER_TAG_BACKEND: ${E2E_DOCKER_TAG_BACKEND}
-echo E2E_DATA_STORAGE_DIR: ${E2E_DATA_STORAGE_DIR}
 echo E2E_DATA_REDIS_DIR: ${E2E_DATA_REDIS_DIR}
 
 echo -e "$TAG Starting TiDB"
@@ -49,7 +54,9 @@ function clean_up {
   # Stop dockers
   echo -e "$TAG Shutdown dockers..."
   docker compose down frontend background backend redis static-web-server || ARG=1
-  docker volume rm "$E2E_STORAGE_VOLUME" >/dev/null 2>&1 || true
+  if docker volume inspect "$E2E_STORAGE_VOLUME" >/dev/null 2>&1; then
+    docker volume rm "$E2E_STORAGE_VOLUME" >/dev/null || ARG=1
+  fi
 
   # Stop tiup playground and cleanup data
   echo -e "$TAG Stopping tiup playground cluster..."
@@ -64,7 +71,7 @@ function clean_up {
 
   # Remove temp dirs
   echo -e "$TAG Cleaning temp data dirs"
-  rm -rf -- "${E2E_DATA_STORAGE_DIR}" "${E2E_DATA_REDIS_DIR}" 2>/dev/null || true
+  rm -rf -- "${E2E_DATA_REDIS_DIR}" 2>/dev/null || true
 
   exit $ARG
 }

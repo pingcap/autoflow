@@ -34,13 +34,47 @@ def check(api, worker):
     volume = "autoflow-check-" + uuid.uuid4().hex
     docker("volume", "create", volume, stdout=subprocess.DEVNULL)
     try:
-        options = ["run", "--rm", "--network", "none", "--cap-drop", "ALL",
-                   "--security-opt", "no-new-privileges", "-v", volume + ":/shared/data"]
-        for name in ("SECRET_KEY", "DATA_ENCRYPTION_KEY", "TIDB_DATABASE", "TIDB_USER", "TIDB_PASSWORD", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND"):
+        options = [
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "-v",
+            volume + ":/shared/data",
+        ]
+        for name in (
+            "SECRET_KEY",
+            "DATA_ENCRYPTION_KEY",
+            "TIDB_DATABASE",
+            "TIDB_USER",
+            "TIDB_PASSWORD",
+            "CELERY_BROKER_URL",
+            "CELERY_RESULT_BACKEND",
+        ):
             options.extend(["-e", name])
         for image, component in [(api, "api"), (worker, "worker")]:
-            docker(*options, "-i", image, "python", "-", component, env=environment,
-                   input=Path(__file__).read_bytes(), timeout=150)
+            mounts = []
+            if component == "worker":
+                config = (
+                    Path(__file__).resolve().parents[2] / "backend" / "supervisord.conf"
+                )
+                mounts = ["-v", f"{config}:/usr/etc/supervisord.conf:ro"]
+            docker(
+                *options,
+                *mounts,
+                "-i",
+                image,
+                "python",
+                "-",
+                component,
+                env=environment,
+                input=Path(__file__).read_bytes(),
+                timeout=150,
+            )
     finally:
         docker("volume", "rm", volume, stdout=subprocess.DEVNULL)
 
@@ -77,7 +111,9 @@ def check_inside(component):
                         raise RuntimeError("API stopped before listening")
                     await asyncio.sleep(0.1)
                 reader, writer = await asyncio.open_connection("127.0.0.1", 8080)
-                writer.write(b"GET /api/v1/openapi.json HTTP/1.0\r\nHost: localhost\r\n\r\n")
+                writer.write(
+                    b"GET /api/v1/openapi.json HTTP/1.0\r\nHost: localhost\r\n\r\n"
+                )
                 await writer.drain()
                 assert b" 200 " in await reader.readline()
                 writer.close()
@@ -85,6 +121,7 @@ def check_inside(component):
             finally:
                 server.should_exit = True
                 await task
+
         asyncio.run(asyncio.wait_for(serve(), timeout=45))
     else:
         from playwright.sync_api import sync_playwright
@@ -102,21 +139,34 @@ def check_inside(component):
                 browser.close()
         log = Path(tempfile.gettempdir()) / "autoflow-worker-check.log"
         evaluation_log = Path.home() / "evaluation_worker.log"
-        with log.open("w") as output, subprocess.Popen(
-            ["/usr/bin/supervisord", "-c", "/etc/supervisor/supervisord.conf"],
-            stdout=output, stderr=subprocess.STDOUT, umask=0o077,
-        ) as supervisor:
+        with (
+            log.open("w") as output,
+            subprocess.Popen(
+                ["/usr/bin/supervisord", "-c", "/usr/etc/supervisord.conf"],
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                umask=0o077,
+            ) as supervisor,
+        ):
             try:
                 for _ in range(300):
                     if supervisor.poll() is not None:
                         raise RuntimeError("Supervisor exited")
                     children = psutil.Process(supervisor.pid).children()
                     default_ready = worker_ready(log, "worker-default@")
-                    evaluation_ready = worker_ready(evaluation_log, "worker-evaluation@")
-                    if default_ready and evaluation_ready and (Path.home() / "supervisord.pid").is_file():
+                    evaluation_ready = worker_ready(
+                        evaluation_log, "worker-evaluation@"
+                    )
+                    if (
+                        default_ready
+                        and evaluation_ready
+                        and (Path.home() / "supervisord.pid").is_file()
+                    ):
                         assert evaluation_log.stat().st_mode & 0o777 == 0o600
                         assert not worker_ready(log, "worker-evaluation@")
-                        assert all(child.uids().effective == 10001 for child in children)
+                        assert all(
+                            child.uids().effective == 10001 for child in children
+                        )
                         break
                     time.sleep(0.25)
                 else:

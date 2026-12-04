@@ -32,4 +32,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends supervisor liba
     && chmod -R a+rX /opt/playwright && rm -rf /var/lib/apt/lists/*
 COPY . /app/
 COPY supervisord.conf /etc/supervisor/supervisord.conf
+# Existing single-image worker deployments use this path.
+COPY supervisord.conf /usr/etc/supervisord.conf
 USER 10001:10001

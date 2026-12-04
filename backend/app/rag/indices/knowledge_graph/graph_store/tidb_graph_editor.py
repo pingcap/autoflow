@@ -1,4 +1,5 @@
 from typing import Optional, Tuple, List, Type
+from uuid import UUID
 
 from llama_index.core.embeddings import resolve_embed_model
 from llama_index.core.embeddings.utils import EmbedType
@@ -40,7 +41,7 @@ class TiDBGraphEditor:
                 model=OpenAIEmbeddingModelType.TEXT_EMBED_3_SMALL
             )
 
-    def _record_update(self, session, target_type, record, before):
+    def _record_update(self, session, target_type, record, before, actor_id):
         after = record.screenshot()
         changed_fields = sorted(key for key in after if before.get(key) != after[key])
         create_staff_action_log(
@@ -52,6 +53,7 @@ class TiDBGraphEditor:
             {
                 "knowledge_base_id": self.knowledge_base_id,
                 "changed_fields": changed_fields,
+                "actor_id": str(actor_id) if actor_id is not None else None,
             },
             commit=False,
         )
@@ -60,7 +62,12 @@ class TiDBGraphEditor:
         return session.get(self._entity_db_model, entity_id)
 
     def update_entity(
-        self, session: Session, entity: SQLModel, new_entity: dict
+        self,
+        session: Session,
+        entity: SQLModel,
+        new_entity: dict,
+        *,
+        actor_id: UUID | None = None,
     ) -> SQLModel:
         old_entity_dict = entity.screenshot()
         for key, value in new_entity.items():
@@ -91,7 +98,7 @@ class TiDBGraphEditor:
                 self._embed_model,
             )
             session.add(relationship)
-        self._record_update(session, "entity", entity, old_entity_dict)
+        self._record_update(session, "entity", entity, old_entity_dict, actor_id)
         session.commit()
         session.refresh(entity)
         return entity
@@ -132,7 +139,12 @@ class TiDBGraphEditor:
         return session.get(self._relationship_db_model, relationship_id)
 
     def update_relationship(
-        self, session: Session, relationship: SQLModel, new_relationship: dict
+        self,
+        session: Session,
+        relationship: SQLModel,
+        new_relationship: dict,
+        *,
+        actor_id: UUID | None = None,
     ) -> SQLModel:
         old_relationship_dict = relationship.screenshot()
         for key, value in new_relationship.items():
@@ -148,7 +160,7 @@ class TiDBGraphEditor:
             self._embed_model,
         )
         self._record_update(
-            session, "relationship", relationship, old_relationship_dict
+            session, "relationship", relationship, old_relationship_dict, actor_id
         )
         session.commit()
         session.refresh(relationship)
@@ -173,6 +185,8 @@ class TiDBGraphEditor:
         topic: str,
         meta: dict,
         related_entities_ids: List[int],
+        *,
+        actor_id: UUID | None = None,
     ) -> SQLModel:
         synopsis_entity = self._entity_db_model(
             name=name,
@@ -211,7 +225,10 @@ class TiDBGraphEditor:
             "entity",
             synopsis_entity.id,
             {},
-            {"knowledge_base_id": self.knowledge_base_id},
+            {
+                "knowledge_base_id": self.knowledge_base_id,
+                "actor_id": str(actor_id) if actor_id is not None else None,
+            },
             commit=False,
         )
         session.commit()

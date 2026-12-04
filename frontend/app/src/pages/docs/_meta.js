@@ -1,6 +1,6 @@
-import type { Meta } from 'nextra';
-
-export default {
+// @ts-check
+/** @satisfies {import('nextra').Meta} */
+const meta = {
   "-- Getting Started": {
     "type": "separator",
     "title": "Getting Started"
@@ -47,4 +47,6 @@ export default {
     "type": "separator"
   },
   "releases": "Releases"
-} satisfies Meta
+};
+
+export default meta;

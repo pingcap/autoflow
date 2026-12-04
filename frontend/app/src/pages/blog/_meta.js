@@ -1,6 +1,6 @@
-import type { Meta } from 'nextra';
-
-export default {
+// @ts-check
+/** @satisfies {import('nextra').Meta} */
+const meta = {
   "*": {
     "display": "hidden",
     "theme": {
@@ -10,4 +10,6 @@ export default {
       "typesetting": "article"
     }
   },
-} satisfies Meta
+};
+
+export default meta;

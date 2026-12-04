@@ -13,7 +13,7 @@ dependencies = [
     "httpx>=0.28,<1",
     "fastapi>=0.115.6",
     "fastapi-cli>=0.0.5",
-    "fastapi-users>=13.0.0",
+    "fastapi-users>=15.0.2",
     "fastapi-pagination>=0.12.25",
     "fastapi-users-db-sqlmodel>=0.3.0",
     "sqlmodel==0.0.19",
@@ -76,8 +76,12 @@ dependencies = [
 
 
 [tool.uv]
-# PyArrow 26 requires NumPy 2 at import time. The backend lock uses NumPy 1.26.
-constraint-dependencies = ["pyarrow<26"]
+constraint-dependencies = [
+    # PyArrow 26 requires NumPy 2 at import time. The backend lock uses NumPy 1.26.
+    "pyarrow<26",
+    "pyjwt>=2.15.0",
+    "python-multipart>=0.0.31",
+]
 
 [dependency-groups]
 dev = [

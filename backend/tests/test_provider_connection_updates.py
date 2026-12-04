@@ -81,12 +81,17 @@ def test_empty_or_wrong_type_does_not_confirm_a_move(profile, replacement):
 
 
 def test_tuning_and_metadata_preserve_existing_credentials(profile):
-    db, row, _, save = profile
+    db, row, actor, save = profile
     config = {**row.config, "temperature": 0.25}
     assert save(config=config, name="Updated").name == "Updated"
     assert row.credentials == "fixture-primary"
     assert row.config == config
-    assert db.exec(select(StaffActionLog)).all() == []
+    record = db.exec(select(StaffActionLog)).one()
+    assert record.action == "update_model"
+    assert record.before == {}
+    assert record.after == {"actor_id": str(actor.id), "fields": ["config", "name"]}
+    save(config=config, name="Updated")
+    assert len(db.exec(select(StaffActionLog)).all()) == 1
 
 
 def test_rotate_and_move_are_a_single_audited_change(profile):
@@ -105,6 +110,7 @@ def test_rotate_and_move_are_a_single_audited_change(profile):
         "actor_id": str(actor.id),
         "connection_changed": True,
         "credentials_submitted": True,
+        "fields": ["config", "credentials"],
     }
 
 

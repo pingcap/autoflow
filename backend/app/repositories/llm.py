@@ -4,7 +4,8 @@ from typing import Type, Optional
 from fastapi import Depends
 from fastapi_pagination import Params, Page
 from fastapi_pagination.ext.sqlmodel import paginate
-from sqlalchemy import update
+from sqlalchemy import delete, update
+from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import select, Session
 
 from app.exceptions import DefaultLLMNotFound, LLMNotFound
@@ -12,7 +13,12 @@ from app.models import LLM, LLMUpdate
 from app.models.chat_engine import ChatEngine
 from app.models.knowledge_base import KnowledgeBase
 from app.repositories.base_repo import BaseRepo
-from app.repositories.provider_connection import update_provider_model
+from app.repositories.provider_connection import (
+    lock_model_defaults,
+    record_model_action,
+    record_model_creation,
+    update_provider_model,
+)
 
 
 class LLMRepo(BaseRepo):
@@ -33,14 +39,10 @@ class LLMRepo(BaseRepo):
             raise LLMNotFound(llm_id)
         return db_llm
 
-    def exists_any_model(self, session: Session) -> bool:
-        stmt = select(LLM).with_for_update().limit(1)
-        return session.exec(stmt).one_or_none() is not None
-
-    def create(self, session: Session, llm: LLM) -> LLM:
+    def create(self, session: Session, llm: LLM, actor_id: UUID | None = None) -> LLM:
         # If there is no exiting model, the first model is
         # automatically set as the default model.
-        if not self.exists_any_model(session):
+        if not lock_model_defaults(session, LLM):
             llm.is_default = True
 
         if llm.is_default:
@@ -48,6 +50,7 @@ class LLMRepo(BaseRepo):
 
         llm.id = None
         session.add(llm)
+        record_model_creation(session, llm, actor_id, llm.model_fields_set)
         session.commit()
         session.refresh(llm)
 
@@ -81,15 +84,23 @@ class LLMRepo(BaseRepo):
     def _unset_default(self, session: Session):
         session.exec(update(LLM).values(is_default=False))
 
-    def set_default(self, session: Session, llm: LLM) -> LLM:
+    def set_default(
+        self, session: Session, llm: LLM, actor_id: UUID | None = None
+    ) -> LLM:
+        defaults = lock_model_defaults(session, LLM)
+        if llm.id not in defaults:
+            raise LLMNotFound(llm.id)
         self._unset_default(session)
         llm.is_default = True
+        flag_modified(llm, "is_default")
         session.add(llm)
+        record_model_action(session, llm, "set_default_model", actor_id, ["is_default"])
         session.commit()
         session.refresh(llm)
         return llm
 
-    def delete(self, session: Session, llm: LLM):
+    def delete(self, session: Session, llm: LLM, actor_id: UUID | None = None):
+        model_id = llm.id
         # TODO: Support to specify a new LLM to replace the current LLM.
         session.exec(
             update(ChatEngine).where(ChatEngine.llm_id == llm.id).values(llm_id=None)
@@ -105,7 +116,11 @@ class LLMRepo(BaseRepo):
             .values(llm_id=None)
         )
 
-        session.delete(llm)
+        removed = session.exec(delete(LLM).where(LLM.id == model_id))
+        if removed.rowcount != 1:
+            session.rollback()
+            raise LLMNotFound(model_id)
+        record_model_action(session, llm, "delete_model", actor_id)
         session.commit()
 
 

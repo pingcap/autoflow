@@ -3,7 +3,7 @@ from typing import Optional
 
 from fastapi_pagination import Params, Page
 from fastapi_pagination.ext.sqlmodel import paginate
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import Session, select
 
@@ -12,7 +12,12 @@ from app.models import RerankerModel
 from app.models.chat_engine import ChatEngine
 from app.models.reranker_model import RerankerModelUpdate
 from app.repositories.base_repo import BaseRepo
-from app.repositories.provider_connection import update_provider_model
+from app.repositories.provider_connection import (
+    lock_model_defaults,
+    record_model_action,
+    record_model_creation,
+    update_provider_model,
+)
 
 
 class RerankerModelRepo(BaseRepo):
@@ -37,14 +42,15 @@ class RerankerModelRepo(BaseRepo):
             raise RerankerModelNotFound(model_id)
         return db_model
 
-    def exists_any_model(self, session: Session) -> bool:
-        stmt = select(RerankerModel).with_for_update().limit(1)
-        return session.exec(stmt).one_or_none() is not None
-
-    def create(self, session: Session, reranker_model: RerankerModel) -> RerankerModel:
+    def create(
+        self,
+        session: Session,
+        reranker_model: RerankerModel,
+        actor_id: UUID | None = None,
+    ) -> RerankerModel:
         # If there is no exiting model, the first model will be
         # set as the default model.
-        if not self.exists_any_model(session):
+        if not lock_model_defaults(session, RerankerModel):
             reranker_model.is_default = True
 
         if reranker_model.is_default:
@@ -52,6 +58,9 @@ class RerankerModelRepo(BaseRepo):
 
         reranker_model.id = None
         session.add(reranker_model)
+        record_model_creation(
+            session, reranker_model, actor_id, reranker_model.model_fields_set
+        )
         session.commit()
         session.refresh(reranker_model)
 
@@ -66,7 +75,13 @@ class RerankerModelRepo(BaseRepo):
     ) -> RerankerModel:
         return update_provider_model(session, reranker_model, model_update, actor_id)
 
-    def delete(self, db_session: Session, reranker_model: RerankerModel):
+    def delete(
+        self,
+        db_session: Session,
+        reranker_model: RerankerModel,
+        actor_id: UUID | None = None,
+    ):
+        model_id = reranker_model.id
         # TODO: Support to specify a new reranker model to replace the current reranker model.
         db_session.exec(
             update(ChatEngine)
@@ -74,7 +89,13 @@ class RerankerModelRepo(BaseRepo):
             .values(reranker_id=None)
         )
 
-        db_session.delete(reranker_model)
+        removed = db_session.exec(
+            delete(RerankerModel).where(RerankerModel.id == model_id)
+        )
+        if removed.rowcount != 1:
+            db_session.rollback()
+            raise RerankerModelNotFound(model_id)
+        record_model_action(db_session, reranker_model, "delete_model", actor_id)
         db_session.commit()
 
     # Default model
@@ -95,10 +116,18 @@ class RerankerModelRepo(BaseRepo):
     def unset_default(self, session: Session):
         session.exec(update(RerankerModel).values(is_default=False))
 
-    def set_default(self, session: Session, model: RerankerModel):
+    def set_default(
+        self, session: Session, model: RerankerModel, actor_id: UUID | None = None
+    ):
+        defaults = lock_model_defaults(session, RerankerModel)
+        if model.id not in defaults:
+            raise RerankerModelNotFound(model.id)
         self.unset_default(session)
         model.is_default = True
         flag_modified(model, "is_default")
+        record_model_action(
+            session, model, "set_default_model", actor_id, ["is_default"]
+        )
         session.commit()
         session.refresh(model)
         return model

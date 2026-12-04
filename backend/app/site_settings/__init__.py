@@ -4,13 +4,7 @@ import logging
 from sqlmodel import Session, select
 
 from app.models import SiteSetting as DBSiteSetting
-from app.security.langfuse_settings import (
-    INVALID_HOST_NOTICE,
-    TRACING_SETTINGS,
-    LangfuseConfigurationError,
-    validate_host,
-)
-from app.security.crawl_http import checked_url, origin
+from app.security.langfuse_settings import LEGACY_NAMES
 from app.staff_action import create_staff_action_log
 from app.core.db import engine
 from app.site_settings.default import default_settings
@@ -25,7 +19,7 @@ def get_settings_from_db(session: Session):
         setting.name
         for group in default_settings.setting_groups.values()
         for setting in group
-        if setting.name != "langfuse_secret_key"
+        if setting.name not in LEGACY_NAMES
     ]
     stmt = select(DBSiteSetting.name, DBSiteSetting.value).where(
         DBSiteSetting.name.in_(readable_names)
@@ -139,17 +133,8 @@ class SiteSettingProxy:
         secret.value = None
         secret.default = ""
         secret.client = False
-        host = result["langfuse_host"]
-        if host.value:
-            try:
-                validate_host(host.value)
-            except LangfuseConfigurationError:
-                host.value = ""
-                host.description = INVALID_HOST_NOTICE
-                if force_check_db_cache:
-                    logger.warning(
-                        "Tracing is disabled because the stored Langfuse origin is unregistered"
-                    )
+        result["langfuse_host"].client = False
+        result["langfuse_public_key"].client = False
         return result
 
     def get_client_settings(self) -> dict:
@@ -164,6 +149,8 @@ class SiteSettingProxy:
     def update_setting(
         self, session: Session, name: str, value: SettingType, *, actor_id=None
     ):
+        if name in LEGACY_NAMES:
+            raise ValueError("Save Langfuse settings together through /admin/langfuse")
         _default_setting = default_settings.find_setting(name)
         if _default_setting is None:
             raise AttributeError(f"Setting {name} does not exist.")
@@ -171,14 +158,9 @@ class SiteSettingProxy:
         if not isinstance(value, type_mapping[_default_setting.data_type]):
             raise ValueError(f"{name} must be of type `{_default_setting.data_type}`.")
 
-        if name == "langfuse_host" and value:
-            value = validate_host(value)
-
-        query = select(DBSiteSetting).where(DBSiteSetting.name == name)
-        if name in TRACING_SETTINGS:
-            query = query.with_for_update()
-        db_setting_obj = session.exec(query).first()
-        old = db_setting_obj.value if db_setting_obj else _default_setting.default
+        db_setting_obj = session.exec(
+            select(DBSiteSetting).where(DBSiteSetting.name == name)
+        ).first()
         if db_setting_obj:
             db_setting_obj.value = value
         else:
@@ -187,28 +169,13 @@ class SiteSettingProxy:
             )
             session.add(db_setting_obj)
         session.flush()
-        before = {}
-        after = {"actor_id": str(actor_id) if actor_id else None, "setting": name}
-        if name == "langfuse_host":
-            # Only registered origins may enter the operator audit trail.
-            for info, host in ((before, old), (after, value)):
-                try:
-                    info["origin"] = origin(checked_url(validate_host(host)))
-                except LangfuseConfigurationError:
-                    info["origin"] = None
-        elif name in TRACING_SETTINGS:
-            after["configured"] = bool(value)
         create_staff_action_log(
             session,
-            (
-                "update_tracing_setting"
-                if name in TRACING_SETTINGS
-                else "update_site_setting"
-            ),
+            "update_site_setting",
             "site_settings",
             db_setting_obj.id,
-            before,
-            after,
+            {},
+            {"actor_id": str(actor_id) if actor_id else None, "setting": name},
             commit=False,
         )
         session.commit()

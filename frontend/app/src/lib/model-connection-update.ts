@@ -1,5 +1,6 @@
 export interface ModelConnectionUpdate {
   expected_config?: unknown;
+  expected_config_revision?: string;
   config?: Record<string, unknown>;
   credentials?: string | Record<string, unknown>;
 }

@@ -1,5 +1,6 @@
 import { type ProviderOption, providerOptionSchema } from '@/api/providers';
 import { authenticationHeaders, handleErrors, handleResponse, type Page, type PageParams, requestUrl, zodPage } from '@/lib/request';
+import type { ModelConnectionUpdate } from '@/lib/model-connection-update';
 import { zodJsonDate } from '@/lib/zod';
 import { z, type ZodType } from 'zod';
 
@@ -10,6 +11,7 @@ export interface Reranker {
   model: string;
   top_n: number;
   config?: any;
+  withheld_config_revision?: string | null;
   is_default: boolean;
   created_at: Date | null;
   updated_at: Date | null;
@@ -31,7 +33,7 @@ export interface CreateReranker {
   credentials: string | object;
 }
 
-export interface UpdateReranker {
+export interface UpdateReranker extends Pick<ModelConnectionUpdate, 'expected_config' | 'expected_config_revision'> {
   name?: string;
   config?: any;
   top_n?: number;
@@ -45,6 +47,7 @@ const rerankerSchema = z.object({
   model: z.string(),
   top_n: z.number(),
   config: z.any().optional(),
+  withheld_config_revision: z.string().nullable().optional(),
   is_default: z.boolean(),
   created_at: zodJsonDate().nullable(),
   updated_at: zodJsonDate().nullable(),

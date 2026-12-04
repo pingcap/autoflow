@@ -1,10 +1,11 @@
-from typing import Optional, Any
+from typing import Any, ClassVar, Optional
 
 from sqlmodel import Field, Column, JSON, String
 
 from .base import UpdatableBaseModel, AESEncryptedColumn
 from app.rag.rerankers.provider import RerankerProvider
 from pydantic import BaseModel
+from app.security.model_config_view import PrivateConfigView
 
 
 class BaseRerankerModel(UpdatableBaseModel):
@@ -27,7 +28,8 @@ class RerankerModel(BaseRerankerModel, table=True):
     __tablename__ = "reranker_models"
 
 
-class AdminRerankerModel(BaseRerankerModel):
+class AdminRerankerModel(PrivateConfigView, BaseRerankerModel):
+    config_kind: ClassVar[str] = "reranker"
     id: int
 
 
@@ -35,5 +37,6 @@ class RerankerModelUpdate(BaseModel):
     name: Optional[str] = None
     config: Optional[dict | list] = None
     expected_config: dict | list | None = None
+    expected_config_revision: str | None = None
     credentials: Optional[str | dict] = None
     top_n: Optional[int] = None

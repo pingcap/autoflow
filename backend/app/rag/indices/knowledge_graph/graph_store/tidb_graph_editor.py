@@ -1,4 +1,5 @@
 from typing import Optional, Tuple, List, Type
+from uuid import UUID
 
 from llama_index.core.embeddings import resolve_embed_model
 from llama_index.core.embeddings.utils import EmbedType
@@ -44,7 +45,12 @@ class TiDBGraphEditor:
         return session.get(self._entity_db_model, entity_id)
 
     def update_entity(
-        self, session: Session, entity: SQLModel, new_entity: dict
+        self,
+        session: Session,
+        entity: SQLModel,
+        new_entity: dict,
+        *,
+        actor_id: UUID | None = None,
     ) -> SQLModel:
         old_entity_dict = entity.screenshot()
         for key, value in new_entity.items():
@@ -85,6 +91,7 @@ class TiDBGraphEditor:
             new_entity_dict,
             commit=False,
             knowledge_base_id=self.knowledge_base_id,
+            actor_id=actor_id,
         )
         session.commit()
         session.refresh(entity)
@@ -126,7 +133,12 @@ class TiDBGraphEditor:
         return session.get(self._relationship_db_model, relationship_id)
 
     def update_relationship(
-        self, session: Session, relationship: SQLModel, new_relationship: dict
+        self,
+        session: Session,
+        relationship: SQLModel,
+        new_relationship: dict,
+        *,
+        actor_id: UUID | None = None,
     ) -> SQLModel:
         old_relationship_dict = relationship.screenshot()
         for key, value in new_relationship.items():
@@ -151,6 +163,7 @@ class TiDBGraphEditor:
             new_relationship_dict,
             commit=False,
             knowledge_base_id=self.knowledge_base_id,
+            actor_id=actor_id,
         )
         session.commit()
         session.refresh(relationship)
@@ -175,6 +188,8 @@ class TiDBGraphEditor:
         topic: str,
         meta: dict,
         related_entities_ids: List[int],
+        *,
+        actor_id: UUID | None = None,
     ) -> SQLModel:
         synopsis_entity = self._entity_db_model(
             name=name,
@@ -216,6 +231,7 @@ class TiDBGraphEditor:
             synopsis_entity.screenshot(),
             commit=False,
             knowledge_base_id=self.knowledge_base_id,
+            actor_id=actor_id,
         )
         session.commit()
         return synopsis_entity

@@ -1,11 +1,14 @@
 from uuid import uuid4
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from llama_index.core.embeddings import MockEmbedding
 from sqlalchemy import event
+from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine, select
 
-from app.models import KnowledgeBase, StaffActionLog
+from app.models import KnowledgeBase, StaffActionLog, User
 from app.models.chunk import get_dynamic_chunk_model
 from app.models.entity import get_dynamic_entity_model
 from app.models.relationship import get_dynamic_relationship_model
@@ -15,7 +18,9 @@ from app.rag.indices.knowledge_graph.schema import Relationship
 
 @pytest.fixture
 def graph():
-    database = create_engine("sqlite://")
+    database = create_engine(
+        "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+    )
     entity = get_dynamic_entity_model(3, "synopsis_audit")
     edge = get_dynamic_relationship_model(3, "synopsis_audit", entity)
     for model in (entity, edge, StaffActionLog):
@@ -38,7 +43,7 @@ def graph():
         database.dispose()
 
 
-def create_synopsis(editor, session, related_id):
+def create_synopsis(editor, session, related_id, actor_id=None):
     return editor.create_synopsis_entity(
         session,
         "Summary",
@@ -46,13 +51,15 @@ def create_synopsis(editor, session, related_id):
         "Private topic",
         {"note": "Private note"},
         [related_id],
+        actor_id=actor_id,
     )
 
 
 def test_synopsis_commits_entity_edge_and_scoped_audit(graph):
     database, editor, entity, edge, related_id = graph
+    actor_id = uuid4()
     with Session(database) as session:
-        created_id = create_synopsis(editor, session, related_id).id
+        created_id = create_synopsis(editor, session, related_id, actor_id).id
     with Session(database) as session:
         assert session.get(entity, created_id).synopsis_info["entities"] == [related_id]
         link = session.exec(select(edge)).one()
@@ -70,6 +77,7 @@ def test_synopsis_commits_entity_edge_and_scoped_audit(graph):
         assert log.knowledge_base_id == 17
         assert "name" in log.changed_fields
         assert log.before == {} and log.after == {}
+        assert (log.actor_type, log.actor_id) == ("user", str(actor_id))
 
 
 def test_audit_failure_rolls_back_entity_and_edge(graph):
@@ -132,6 +140,7 @@ def test_graph_store_relationship_preserves_metadata_and_commit_choice(graph):
 @pytest.mark.parametrize("audit_available", [True, False])
 def test_update_and_audit_share_one_transaction(graph, target_type, audit_available):
     database, editor, entity, edge, related_id = graph
+    actor_id = uuid4()
     chunk_id = uuid4()
     with Session(database) as session:
         create_synopsis(editor, session, related_id)
@@ -154,12 +163,19 @@ def test_update_and_audit_share_one_transaction(graph, target_type, audit_availa
         record = session.get(model, record_id)
         original = record.description
         if audit_available:
-            assert update(session, record, {"description": "Revised"}).id == record_id
+            assert (
+                update(
+                    session, record, {"description": "Revised"}, actor_id=actor_id
+                ).id
+                == record_id
+            )
         else:
             event.listen(StaffActionLog, "before_insert", reject_audit)
             try:
                 with pytest.raises(RuntimeError, match="audit unavailable"):
-                    update(session, record, {"description": "Revised"})
+                    update(
+                        session, record, {"description": "Revised"}, actor_id=actor_id
+                    )
             finally:
                 event.remove(StaffActionLog, "before_insert", reject_audit)
 
@@ -173,8 +189,59 @@ def test_update_and_audit_share_one_transaction(graph, target_type, audit_availa
         if audit_available:
             assert len(logs) == 1
             assert (logs[0].target_type, logs[0].target_id) == (target_type, record_id)
-            assert logs[0].before == {} and logs[0].after == {}
+            assert logs[0].before == {}
+            assert logs[0].after == {}
             assert logs[0].knowledge_base_id == 17
             assert logs[0].changed_fields == ["description"]
+            assert (logs[0].actor_type, logs[0].actor_id) == ("user", str(actor_id))
         else:
             assert logs == []
+
+
+def test_graph_http_edits_record_the_authenticated_operator(graph, monkeypatch):
+    from app.api.admin_routes.knowledge_base.graph import routes
+    from app.auth.users import current_superuser
+    from app.core.db import get_db_session
+
+    database, editor, _, edge, related_id = graph
+    app = FastAPI()
+    app.include_router(routes.router)
+    kb = KnowledgeBase(id=17, name="Test graph")
+    monkeypatch.setattr(routes.knowledge_base_repo, "must_get", lambda *_: kb)
+    monkeypatch.setattr(routes, "get_kb_tidb_graph_editor", lambda *_: editor)
+
+    def session():
+        with Session(database) as db:
+            yield db
+
+    creator, reviser = User(id=uuid4()), User(id=uuid4())
+    app.dependency_overrides[get_db_session] = session
+    app.dependency_overrides[current_superuser] = lambda: creator
+    root = "/admin/knowledge_bases/17/graph"
+    with TestClient(app) as client:
+        created = client.post(
+            root + "/entities/synopsis",
+            json={
+                "name": "Summary",
+                "description": "Private text",
+                "topic": "Topic",
+                "meta": {},
+                "entities": [related_id],
+            },
+        )
+        assert created.is_success
+        with Session(database) as db:
+            relationship_id = db.exec(select(edge.id)).one()
+        app.dependency_overrides[current_superuser] = lambda: reviser
+        for target in (f"entities/{related_id}", f"relationships/{relationship_id}"):
+            assert client.put(
+                f"{root}/{target}", json={"description": "Revised text"}
+            ).is_success
+
+    with Session(database) as db:
+        events = db.exec(select(StaffActionLog).order_by(StaffActionLog.id)).all()
+        assert [(e.action, e.target_type, e.actor_id) for e in events] == [
+            ("create_synopsis_entity", "entity", str(creator.id)),
+            ("update", "entity", str(reviser.id)),
+            ("update", "relationship", str(reviser.id)),
+        ]

@@ -13,6 +13,7 @@ def create_staff_action_log(
     commit=True,
     *,
     knowledge_base_id=None,
+    actor_id=None,
 ):
     fields = {
         key
@@ -22,6 +23,10 @@ def create_staff_action_log(
     staff_action_log = make_audit_record(
         action, target_type, target_id, fields, knowledge_base_id
     )
+    if actor_id is not None:
+        staff_action_log.actor_id = str(actor_id)
+        if staff_action_log.actor_type == "system":
+            staff_action_log.actor_type = "user"
     session.add(staff_action_log)
     if commit:
         session.commit()

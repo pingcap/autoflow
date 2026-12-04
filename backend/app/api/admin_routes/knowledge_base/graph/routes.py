@@ -16,7 +16,7 @@ from app.api.admin_routes.knowledge_base.graph.models import (
     GraphQuery,
     GraphResultCount,
 )
-from app.api.deps import SessionDep
+from app.api.deps import CurrentSuperuserDep, SessionDep
 from app.auth.users import current_superuser
 from app.exceptions import KBNotFound, InternalServerError
 from app.models import (
@@ -65,7 +65,10 @@ def search_similar_entities(
     response_model=EntityPublic,
 )
 def create_synopsis_entity(
-    session: SessionDep, kb_id: int, request: SynopsisEntityCreate
+    session: SessionDep,
+    user: CurrentSuperuserDep,
+    kb_id: int,
+    request: SynopsisEntityCreate,
 ):
     try:
         kb = knowledge_base_repo.must_get(session, kb_id)
@@ -77,6 +80,7 @@ def create_synopsis_entity(
             request.topic,
             request.meta,
             request.entities,
+            actor_id=user.id,
         )
     except KBNotFound as e:
         raise e
@@ -112,7 +116,11 @@ def get_entity(session: SessionDep, kb_id: int, entity_id: int):
     response_model=EntityPublic,
 )
 def update_entity(
-    session: SessionDep, kb_id: int, entity_id: int, entity_update: EntityUpdate
+    session: SessionDep,
+    user: CurrentSuperuserDep,
+    kb_id: int,
+    entity_id: int,
+    entity_update: EntityUpdate,
 ):
     try:
         kb = knowledge_base_repo.must_get(session, kb_id)
@@ -124,7 +132,7 @@ def update_entity(
                 detail="Entity not found",
             )
         entity = tidb_graph_editor.update_entity(
-            session, old_entity, entity_update.model_dump()
+            session, old_entity, entity_update.model_dump(), actor_id=user.id
         )
         return entity
     except KBNotFound as e:
@@ -188,6 +196,7 @@ def update_relationship(
     kb_id: int,
     relationship_id: int,
     relationship_update: RelationshipUpdate,
+    user: CurrentSuperuserDep,
 ):
     try:
         kb = knowledge_base_repo.must_get(session, kb_id)
@@ -199,7 +208,10 @@ def update_relationship(
                 detail="Relationship not found",
             )
         relationship = tidb_graph_editor.update_relationship(
-            session, old_relationship, relationship_update.model_dump()
+            session,
+            old_relationship,
+            relationship_update.model_dump(),
+            actor_id=user.id,
         )
         return relationship
     except KBNotFound as e:

@@ -9,7 +9,6 @@ from pydantic import (
     AnyUrl,
     Field,
     HttpUrl,
-    MySQLDsn,
     SecretStr,
     ValidationInfo,
     field_validator,
@@ -170,7 +169,7 @@ class Settings(BaseSettings):
     TIDB_HOST: str = "127.0.0.1"
     TIDB_PORT: int = 4000
     TIDB_USER: str = "root"
-    TIDB_PASSWORD: str = ""
+    TIDB_PASSWORD: SecretStr = SecretStr("")
     TIDB_DATABASE: str
     TIDB_SSL: bool = True
 
@@ -198,31 +197,38 @@ class Settings(BaseSettings):
 
     EVALUATION_OPENAI_API_KEY: str | None = None
 
-    @computed_field  # type: ignore[misc]
-    @property
-    def SQLALCHEMY_DATABASE_URI(self) -> MySQLDsn:
+    @model_validator(mode="after")
+    def _require_deployment_database_credentials(self) -> Self:
+        if self.ENVIRONMENT == Environment.LOCAL:
+            return self
+        # TiDB Cloud prefixes usernames with the cluster identifier.
+        username = self.TIDB_USER.strip()
+        if not username or username.rsplit(".", 1)[-1].lower() == "root":
+            raise ValueError(
+                "Set TIDB_USER to a dedicated application database account"
+            )
+        if not self.TIDB_PASSWORD.get_secret_value().strip():
+            raise ValueError("Set TIDB_PASSWORD for the application database account")
+        return self
+
+    def _database_uri(self, scheme: str) -> MultiHostUrl:
         return MultiHostUrl.build(
-            scheme="mysql+pymysql",
-            username=self.TIDB_USER,
-            # TODO: remove quote after following issue is fixed:
-            # https://github.com/pydantic/pydantic/issues/8061
-            password=quote(self.TIDB_PASSWORD),
+            scheme=scheme,
+            username=quote(self.TIDB_USER, safe=""),
+            password=quote(self.TIDB_PASSWORD.get_secret_value(), safe=""),
             host=self.TIDB_HOST,
             port=self.TIDB_PORT,
             path=self.TIDB_DATABASE,
         )
 
-    @computed_field  # type: ignore[misc]
+    # Connection URIs carry the usable password. Keep them out of settings dumps.
     @property
-    def SQLALCHEMY_ASYNC_DATABASE_URI(self) -> MySQLDsn:
-        return MultiHostUrl.build(
-            scheme="mysql+asyncmy",
-            username=self.TIDB_USER,
-            password=quote(self.TIDB_PASSWORD),
-            host=self.TIDB_HOST,
-            port=self.TIDB_PORT,
-            path=self.TIDB_DATABASE,
-        )
+    def SQLALCHEMY_DATABASE_URI(self) -> MultiHostUrl:
+        return self._database_uri("mysql+pymysql")
+
+    @property
+    def SQLALCHEMY_ASYNC_DATABASE_URI(self) -> MultiHostUrl:
+        return self._database_uri("mysql+asyncmy")
 
     @model_validator(mode="after")
     def _validate_secrets(self) -> Self:

@@ -150,13 +150,13 @@ def admin_roles(user: User) -> frozenset[AdminRole]:
     return settings.ADMIN_ROLE_GRANTS.get(user.id, frozenset())
 
 
-def require_admin_role(role: AdminRole):
+def require_admin_role(role: AdminRole | None = None):
     async def authorize(
         response: Response, user: User | None = Depends(verified_session_user)
     ) -> User:
         if user is None:
             raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED)
-        if not user.is_superuser and role not in admin_roles(user):
+        if not user.is_superuser and (role is None or role not in admin_roles(user)):
             raise HTTPException(status_code=HTTPStatus.FORBIDDEN)
         response.headers["Cache-Control"] = "private, no-store"
         return user
@@ -164,24 +164,13 @@ def require_admin_role(role: AdminRole):
     return authorize
 
 
+current_superuser = require_admin_role()
 usage_analyst = require_admin_role(AdminRole.USAGE_ANALYST)
 knowledge_base_operator = require_admin_role(AdminRole.KNOWLEDGE_BASE_OPERATOR)
 
 
-async def current_superuser(
-    request: Request,
-    user: User = Depends(verified_session_user),
-    session: AsyncSession = Depends(get_db_async_session),
-) -> User:
-    if user:
-        if user.is_superuser:
-            return user
-        raise HTTPException(status_code=HTTPStatus.FORBIDDEN)
-
-    # check for an API key
-    user = await api_key_manager.get_active_user_from_request(session, request)
-    if not user:
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED)
+async def retrieval_user(user: User = Depends(current_user)) -> User:
+    # Retrieval accepts either an administrator session or its explicitly scoped key.
     if not user.is_superuser:
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN)
     return user

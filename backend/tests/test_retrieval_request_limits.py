@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from app.api.admin_routes import legacy_retrieve
 from app.api.admin_routes.knowledge_base.chunk import routes as single_kb
 from app.api.deps import current_superuser, get_db_session
+from app.auth.users import retrieval_user
 from app.api.routes.retrieve import routes
 
 
@@ -17,6 +18,7 @@ def client(monkeypatch):
         app.include_router(router)
     app.dependency_overrides[get_db_session] = lambda: object()
     app.dependency_overrides[current_superuser] = lambda: object()
+    app.dependency_overrides[retrieval_user] = lambda: object()
     chunks = Mock()
     chunks.return_value.retrieve_chunks.return_value = {"chunks": []}
     graph = Mock()

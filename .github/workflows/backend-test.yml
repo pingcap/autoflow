@@ -40,6 +40,7 @@ jobs:
           uv run --no-sync ruff format --check
       - name: Test backend policies and isolated Redis services
         env:
+          TIDB_USER: test_service
           TIDB_DATABASE: test
           LITELLM_LOCAL_MODEL_COST_MAP: 'True'
           AUTOFLOW_TEST_BROKER_ACL: '1'
@@ -47,6 +48,7 @@ jobs:
         run: |
           SECRET_KEY="$(uv run --no-sync python -c 'import secrets;print(secrets.token_hex(32))')"
           DATA_ENCRYPTION_KEY="$(openssl rand -base64 32)"
-          export SECRET_KEY DATA_ENCRYPTION_KEY
+          TIDB_PASSWORD="$(openssl rand -hex 32)"
+          export SECRET_KEY DATA_ENCRYPTION_KEY TIDB_PASSWORD
           # The provider compatibility tests require live models and provider credentials.
           uv run --no-sync python -m pytest -q -o log_cli=false tests --ignore=tests/test_llms.py

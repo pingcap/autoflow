@@ -20,6 +20,7 @@ from app.models import EmbeddingModel, KnowledgeBase, LLM, StaffActionLog, User
 from app.models.chunk import get_kb_chunk_model
 from app.models.entity import get_kb_entity_model
 from app.models.relationship import get_kb_relationship_model
+from app.tasks.knowledge_base import stats_for_knowledge_base
 
 
 def test_owner_file_import(monkeypatch, tmp_path):
@@ -150,8 +151,10 @@ def test_owner_file_import(monkeypatch, tmp_path):
         monkeypatch.setattr(settings, "ADMIN_ROLE_GRANTS", {})
         assert browser.get(base).status_code == 403
 
+    stats_for_knowledge_base.run(kid)
     with Session(engine) as db:
         kb = db.get(KnowledgeBase, kid)
+        assert kb.data_sources_total == 2
         inspector = inspect(engine)
         for model in (
             get_kb_chunk_model,

@@ -104,9 +104,11 @@ async function generateNextAuth () {
           password: { label: 'Password', type: 'password' },
         },
         async authorize (credentials) {
+          const adminPassword = process.env.ADMIN_PASSWORD;
           if (
+            !adminPassword ||
             credentials.username !== 'admin' ||
-            credentials.password !== process.env.ADMIN_PASSWORD
+            credentials.password !== adminPassword
           ) {
             return null;
           }

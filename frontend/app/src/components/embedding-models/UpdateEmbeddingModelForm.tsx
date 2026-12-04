@@ -84,6 +84,7 @@ export function UpdateEmbeddingModelForm ({ embeddingModel }: { embeddingModel: 
       </GeneralSettingsForm>
       <ModelConnectionForm
         config={embeddingModel.config}
+        withheldConfigRevision={embeddingModel.withheld_config_revision}
         key={embeddingModel.id}
         provider={provider}
         disabled={transitioning}

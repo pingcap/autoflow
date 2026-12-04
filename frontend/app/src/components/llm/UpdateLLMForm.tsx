@@ -80,6 +80,7 @@ export function UpdateLlmForm ({ llm }: { llm: LLM }) {
       </GeneralSettingsForm>
       <ModelConnectionForm
         config={llm.config}
+        withheldConfigRevision={llm.withheld_config_revision}
         key={llm.id}
         provider={provider}
         disabled={transitioning}

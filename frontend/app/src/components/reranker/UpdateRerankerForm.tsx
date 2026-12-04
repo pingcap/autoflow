@@ -87,6 +87,7 @@ export function UpdateRerankerForm ({ reranker }: { reranker: Reranker }) {
       </GeneralSettingsForm>
       <ModelConnectionForm
         config={reranker.config}
+        withheldConfigRevision={reranker.withheld_config_revision}
         key={reranker.id}
         provider={provider}
         disabled={transitioning}

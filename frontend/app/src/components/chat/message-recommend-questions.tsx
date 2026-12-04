@@ -1,4 +1,4 @@
-import { ensureChatMessageRecommendedQuestions, getChatMessageRecommendedQuestions, reloadChatMessageRecommendedQuestions } from '@/api/chats';
+import { getChatMessageRecommendedQuestions, reloadChatMessageRecommendedQuestions } from '@/api/chats';
 import { useChatMessageField, useChatMessageStreamState, useCurrentChatController } from '@/components/chat/chat-hooks';
 import type { ChatMessageController } from '@/components/chat/chat-message-controller';
 import { isNotFinished } from '@/components/chat/utils';
@@ -17,10 +17,10 @@ export function MessageRecommendQuestions ({ assistant, canContinue }: { assista
   const finishedAt = useChatMessageField(assistant, 'finished_at');
   const chatId = useChatMessageField(assistant, 'chat_id');
   const shouldPerformRequest = !isNotFinished(state) && !!finishedAt;
-  const { data, mutate, isLoading } = useSWR(
+  const { data, mutate, isLoading, error } = useSWR(
     assistant && chatId && shouldPerformRequest && ['chat-recommendations', chatId, assistant.id, canContinue],
-    () => canContinue ? ensureChatMessageRecommendedQuestions(assistant!.id) : getChatMessageRecommendedQuestions(assistant!.id, chatId),
-    { revalidateOnFocus: false },
+    () => getChatMessageRecommendedQuestions(assistant!.id, chatId, canContinue),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
   );
 
   const [reloading, setReloading] = useState(false);
@@ -30,6 +30,7 @@ export function MessageRecommendQuestions ({ assistant, canContinue }: { assista
     if (!assistant || !shouldPerformRequest) {
       return;
     }
+    setReloadError(undefined);
     setReloading(true);
     reloadChatMessageRecommendedQuestions(assistant.id)
       .then(res => mutate(res, { revalidate: false }), error => setReloadError(error))
@@ -37,6 +38,8 @@ export function MessageRecommendQuestions ({ assistant, canContinue }: { assista
         setReloading(false);
       });
   };
+
+  const requestError = reloadError ?? error;
 
   if (!shouldPerformRequest || (!canContinue && !data?.length)) {
     return null;
@@ -60,10 +63,10 @@ export function MessageRecommendQuestions ({ assistant, canContinue }: { assista
             <RefreshCwIcon className={cn('size-4 repeat-infinite', (isLoading || reloading) && 'animate-spin')} />
           </button>}
         </div>
-        {!!reloadError && (
+        {!!requestError && (
           <Alert>
-            <AlertTitle>Failed to reload recommended questions</AlertTitle>
-            <AlertDescription>{getErrorMessage(reloadError)}</AlertDescription>
+            <AlertTitle>Could not load recommended questions</AlertTitle>
+            <AlertDescription>{getErrorMessage(requestError)}</AlertDescription>
           </Alert>
         )}
         <ul className="">

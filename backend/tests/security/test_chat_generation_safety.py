@@ -183,21 +183,35 @@ def test_read_only_viewer_post_can_only_read_existing_recommendations(monkeypatc
     session = Mock()
     session.exec.return_value.first.return_value = ["Cached question"]
     message = SimpleNamespace(
-        id=1, chat=SimpleNamespace(engine=SimpleNamespace(name="default"))
+        id=1,
+        chat_id=uuid4(),
+        chat=SimpleNamespace(engine=SimpleNamespace(name="default")),
     )
     request = SimpleNamespace(state=SimpleNamespace(browser_id="reader"))
-    monkeypatch.setattr(routes.chat_repo, "must_get_message", lambda *args: message)
+    monkeypatch.setattr(routes.chat_repo, "get_message", lambda *args: message)
     monkeypatch.setattr(routes, "user_can_view_chat", lambda *args: True)
     monkeypatch.setattr(routes, "can_continue_chat", lambda *args: False)
     monkeypatch.setattr(routes, "user_can_use_engine", lambda *args: True)
     load = Mock()
     monkeypatch.setattr(chat_service.ChatEngineConfig, "from_engine", load)
     assert routes.refresh_recommended_questions(
-        request, Response(), session, None, 1, refresh=False
+        request,
+        Response(),
+        session,
+        None,
+        1,
+        refresh=False,
+        shared_chat_id=message.chat_id,
     ) == ["Cached question"]
     with pytest.raises(HTTPException) as error:
         routes.refresh_recommended_questions(
-            request, Response(), session, None, 1, refresh=True
+            request,
+            Response(),
+            session,
+            None,
+            1,
+            refresh=True,
+            shared_chat_id=message.chat_id,
         )
     assert error.value.status_code == 403
     session.add.assert_not_called()

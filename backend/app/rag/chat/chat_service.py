@@ -1,6 +1,7 @@
 from app.auth.chat_access import user_can_view_chat, user_can_edit_chat  # noqa: F401
 from http import HTTPStatus
 import logging
+from collections.abc import Callable
 
 from typing import Generator, List, Optional
 from uuid import UUID
@@ -253,7 +254,7 @@ def get_chat_message_recommend_questions(
     *,
     allow_generate: bool = False,
     refresh: bool = False,
-    on_authorized=None,
+    on_authorized: Callable[[], None] | None = None,
 ) -> List[str]:
     if not refresh:
         questions = read_chat_message_recommend_questions(db_session, chat_message.id)

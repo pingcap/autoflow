@@ -84,7 +84,7 @@ class GenerationScope:
         self.provider_calls = 0
         self.lock = Lock()
 
-    def admit(self):
+    def admit(self, chat_id=None):
         from app.core.config import settings
 
         if self.lease is not None:
@@ -101,7 +101,7 @@ class GenerationScope:
                 client_ip=client_ip(
                     self.request, settings.GENERATION_TRUSTED_PROXY_CIDRS
                 ),
-                resource=self.resource,
+                resource=f"chat:{chat_id}" if chat_id is not None else self.resource,
             )
         except GenerationRateLimited as error:
             raise HTTPException(
@@ -109,7 +109,7 @@ class GenerationScope:
                 "Generation limit reached. Try again later.",
                 headers={"Retry-After": str(error.retry_after)},
             ) from None
-        except GenerationUnavailable:
+        except (GenerationUnavailable, ValueError):
             raise HTTPException(
                 503, "Generation temporarily unavailable.", headers={"Retry-After": "5"}
             ) from None

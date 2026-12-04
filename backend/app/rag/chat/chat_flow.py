@@ -1,5 +1,6 @@
 from fastapi import HTTPException
 import logging
+from collections.abc import Callable
 from datetime import datetime, UTC
 from typing import List, Optional, Generator, Tuple, Any
 from uuid import UUID
@@ -66,7 +67,7 @@ class ChatFlow:
         chat_id: Optional[UUID] = None,
         api_key_id: Optional[int] = None,
         allowed_engine_ids: Optional[List[int]] = None,
-        on_authorized=None,
+        on_authorized: Callable[[UUID], None] | None = None,
         trusted_evaluation: bool = False,
     ) -> None:
         self.chat_id = chat_id
@@ -106,7 +107,7 @@ class ChatFlow:
                 raise HTTPException(status_code=404, detail="Chat engine not found")
             logger.info("Initializing an existing chat")
             if on_authorized:
-                on_authorized()
+                on_authorized(chat_id)
             self.chat_history = [
                 ChatMessage(role=role, content=content, additional_kwargs={})
                 for role, content in chat_repo.get_context_messages(
@@ -122,25 +123,26 @@ class ChatFlow:
                 allowed_engine_ids or []
             ):
                 raise HTTPException(status_code=404, detail="Chat engine not found")
-            if on_authorized:
-                on_authorized()
             # Initial context belongs to the caller, including any quoted replies.
             self.chat_history = [
                 ChatMessage(role=MessageRole.USER, content=message.content)
                 for message in chat_messages[:-1]
             ]
+            new_chat = DBChat(
+                title=self.user_question[:100],
+                engine_id=self.db_chat_engine.id,
+                engine_options=self.engine_config.screenshot(),
+                user_id=self.user.id if self.user else None,
+                api_key_id=api_key_id,
+                browser_id=self.browser_id,
+                origin=origin,
+                visibility=ChatVisibility.PRIVATE,
+            )
+            if on_authorized is not None:
+                on_authorized(new_chat.id)
             self.db_chat_obj = chat_repo.create_with_history(
                 self.db_session,
-                DBChat(
-                    title=self.user_question[:100],
-                    engine_id=self.db_chat_engine.id,
-                    engine_options=self.engine_config.screenshot(),
-                    user_id=self.user.id if self.user else None,
-                    api_key_id=api_key_id,
-                    browser_id=self.browser_id,
-                    origin=origin,
-                    visibility=ChatVisibility.PRIVATE,
-                ),
+                new_chat,
                 [message.content for message in self.chat_history],
             )
             chat_id = self.db_chat_obj.id

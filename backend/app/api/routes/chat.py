@@ -141,9 +141,7 @@ def chats(
         request.headers.get("Origin") or request.headers.get("Referer")
     )
     browser_id = request.state.browser_id
-    generation = GenerationScope(
-        request, user, f"chat:{chat_request.chat_id}" if chat_request.chat_id else None
-    )
+    generation = GenerationScope(request, user)
     transferred = False
     try:
         with generation.activate():
@@ -318,6 +316,21 @@ def get_chat_subgraph(
         raise InternalServerError()
 
 
+def recommendation_message(request, session, user, message_id, shared_chat_id):
+    message = chat_repo.get_message(session, message_id)
+    if (
+        message is not None
+        and user_can_view_chat(message.chat, user, request.state.browser_id)
+        and user_can_use_engine(message.chat.engine, user)
+    ):
+        can_generate = can_continue_chat(message.chat, user, request.state.browser_id)
+        if can_generate or (
+            shared_chat_id is not None and shared_chat_id == message.chat_id
+        ):
+            return message, can_generate
+    raise HTTPException(status_code=404, detail="Message not found")
+
+
 @router.get("/chat-messages/{chat_message_id}/recommended-questions")
 @data_read
 def get_recommended_questions(
@@ -329,26 +342,13 @@ def get_recommended_questions(
     shared_chat_id: Annotated[UUID | None, Header(alias="X-Chat-Id")] = None,
 ) -> List[str]:
     response.headers["Cache-Control"] = "private, no-store"
-    try:
-        chat_message = chat_repo.get_message(session, chat_message_id)
-        if chat_message is None or not user_can_view_chat(
-            chat_message.chat, user, request.state.browser_id
-        ):
-            raise HTTPException(status_code=404, detail="Message not found")
-
-        if not user_can_use_engine(chat_message.chat.engine, user):
-            raise HTTPException(status_code=404, detail="Message not found")
-        if (
-            not can_continue_chat(chat_message.chat, user, request.state.browser_id)
-            and shared_chat_id != chat_message.chat_id
-        ):
-            raise HTTPException(status_code=404, detail="Message not found")
-        return read_chat_message_recommend_questions(session, chat_message_id) or []
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        logger.exception(e, exc_info=True)
-        raise InternalServerError()
+    _, can_generate = recommendation_message(
+        request, session, user, chat_message_id, shared_chat_id
+    )
+    questions = read_chat_message_recommend_questions(session, chat_message_id)
+    if can_generate and questions is None:
+        response.headers["X-Recommendations-Cache"] = "miss"
+    return questions or []
 
 
 @router.post("/chat-messages/{chat_message_id}/recommended-questions")
@@ -358,39 +358,32 @@ def refresh_recommended_questions(
     session: SessionDep,
     user: OptionalUserDep,
     chat_message_id: int,
-    refresh: bool = Query(default=True),
+    refresh: bool = True,
+    shared_chat_id: Annotated[UUID | None, Header(alias="X-Chat-Id")] = None,
 ) -> List[str]:
     response.headers["Cache-Control"] = "private, no-store"
+    message, can_generate = recommendation_message(
+        request, session, user, chat_message_id, shared_chat_id
+    )
+    if not can_generate:
+        if refresh:
+            raise HTTPException(status_code=403, detail="Access denied")
+        return read_chat_message_recommend_questions(session, chat_message_id) or []
+    scope = GenerationScope(request, user, f"chat:{message.chat_id}")
     try:
-        chat_message = chat_repo.must_get_message(session, chat_message_id)
-
-        if not user_can_view_chat(chat_message.chat, user, request.state.browser_id):
-            raise HTTPException(
-                status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
+        with scope.activate():
+            return get_chat_message_recommend_questions(
+                session,
+                message,
+                user,
+                allow_generate=True,
+                refresh=refresh,
+                on_authorized=scope.admit,
             )
-        if not user_can_use_engine(chat_message.chat.engine, user):
-            raise HTTPException(status_code=404, detail="Chat engine not found")
-        if not can_continue_chat(chat_message.chat, user, request.state.browser_id):
-            if refresh:
-                raise HTTPException(
-                    status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
-                )
-            return read_chat_message_recommend_questions(session, chat_message_id) or []
-        generation = GenerationScope(request, user, f"chat:{chat_message.chat_id}")
-        try:
-            with generation.activate():
-                return get_chat_message_recommend_questions(
-                    session,
-                    chat_message,
-                    user,
-                    allow_generate=True,
-                    refresh=refresh,
-                    on_authorized=generation.admit,
-                )
-        finally:
-            generation.close()
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        logger.exception(e, exc_info=True)
+    except HTTPException:
+        raise
+    except Exception as error:
+        logger.error("Recommendation generation failed (%s)", type(error).__name__)
         raise InternalServerError()
+    finally:
+        scope.close()

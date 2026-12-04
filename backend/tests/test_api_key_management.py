@@ -1,16 +1,17 @@
 import asyncio
+from uuid import UUID
 
 from fastapi import FastAPI
 from fastapi_users.password import PasswordHelper
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import create_async_engine
-from sqlmodel import SQLModel
+from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.api.routes import api_key, user
 from app.auth.users import auth_backend, fastapi_users
 from app.core.db import get_db_async_session
-from app.models import ApiKey, User, UserSession
+from app.models import ApiKey, StaffActionLog, User, UserSession
 
 
 def test_key_management_requires_an_administrator_session():
@@ -20,7 +21,12 @@ def test_key_management_requires_an_administrator_session():
             async with db.begin() as conn:
                 await conn.run_sync(
                     SQLModel.metadata.create_all,
-                    tables=[User.__table__, UserSession.__table__, ApiKey.__table__],
+                    tables=[
+                        User.__table__,
+                        UserSession.__table__,
+                        ApiKey.__table__,
+                        StaffActionLog.__table__,
+                    ],
                 )
             password = "local-test-password"
             hashed = PasswordHelper().hash(password)
@@ -64,7 +70,9 @@ def test_key_management_requires_an_administrator_session():
 
                 await login("owner")
                 issued = await client.post(
-                    "/api-keys", json={"description": "test integration"}
+                    "/api-keys",
+                    json={"description": "test integration"},
+                    headers={"X-Request-ID": "incoming-fixture"},
                 )
                 assert issued.status_code == 200
                 assert issued.headers["cache-control"] == "private, no-store"
@@ -96,7 +104,53 @@ def test_key_management_requires_an_administrator_session():
                 assert (await client.delete(item)).is_success
                 await login("owner")
                 assert (await client.get("/api-keys")).json()["total"] == 1
+                removed = await client.delete(
+                    item, headers={"X-Request-ID": "incoming-fixture"}
+                )
+                assert removed.is_success
                 assert (await client.delete(item)).is_success
+                issue_id = str(UUID(issued.headers["X-Request-ID"]))
+                revoke_id = str(UUID(removed.headers["X-Request-ID"]))
+                assert issue_id != revoke_id
+
+                async with AsyncSession(db) as history:
+                    events = (
+                        await history.exec(
+                            select(StaffActionLog).order_by(StaffActionLog.id)
+                        )
+                    ).all()
+                    owner = key["user_id"]
+                    assert [
+                        (e.action, e.target_type, e.target_id, e.before, e.after)
+                        for e in events
+                    ] == [
+                        (
+                            "issue_api_key",
+                            "api_keys",
+                            key["id"],
+                            {},
+                            {
+                                "owner_id": owner,
+                                "actor_id": owner,
+                                "source": "admin_session",
+                                "request_id": issue_id,
+                                "account_credential_version": 0,
+                                "permission_mode": "owner_permissions",
+                            },
+                        ),
+                        (
+                            "revoke_api_key",
+                            "api_keys",
+                            key["id"],
+                            {},
+                            {
+                                "owner_id": owner,
+                                "actor_id": owner,
+                                "source": "admin_session",
+                                "request_id": revoke_id,
+                            },
+                        ),
+                    ]
                 client.cookies.clear()
                 assert (
                     await client.get("/users/me", headers=bearer)

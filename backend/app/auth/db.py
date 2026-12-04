@@ -5,7 +5,8 @@ from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel import delete, update
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.models import ApiKey, User, UserSession
+from app.auth.key_history import revoke_account_keys
+from app.models import User, UserSession
 from app.core.db import get_db_async_session
 
 
@@ -59,9 +60,7 @@ class UserDatabase(SQLModelUserDatabaseAsync):
             await self.session.exec(
                 delete(UserSession).where(UserSession.user_id == user.id)
             )
-            await self.session.exec(
-                update(ApiKey).where(ApiKey.user_id == user.id).values(is_active=False)
-            )
+            await self.session.run_sync(revoke_account_keys, user.id)
             await self.session.commit()
             await self.session.refresh(user)
             return user

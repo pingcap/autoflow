@@ -8,7 +8,7 @@ from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.auth import api_keys
-from app.models import ApiKey, User
+from app.models import ApiKey, StaffActionLog, User
 
 
 def test_invalid_format_avoids_database_and_derivation():
@@ -24,7 +24,7 @@ def test_issued_keys_keep_working_and_revocation_takes_effect(monkeypatch):
             async with db.begin() as conn:
                 await conn.run_sync(
                     SQLModel.metadata.create_all,
-                    tables=[User.__table__, ApiKey.__table__],
+                    tables=[User.__table__, ApiKey.__table__, StaffActionLog.__table__],
                 )
             async with AsyncSession(db, expire_on_commit=False) as session:
                 manager = api_keys.ApiKeyManager()

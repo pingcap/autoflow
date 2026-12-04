@@ -2,7 +2,18 @@
 
 import { Callout } from 'nextra/components'
 
-This document provides instructions for deploying the entire Autoflow application using Docker Compose.
+## Choose the application images
+
+After configuring `.env` as described under [Deploy](#deploy), run `docker compose config --images`. The default Compose file builds the API and worker from the checkout and pulls the frontend image specified in the file. Use frontend and backend images that support the same configuration and credential formats. The migration scripts come from the selected backend image.
+
+To build the API, worker and frontend from your checkout for a new installation or an isolated upgrade rehearsal, run these commands from the repository root before migrating:
+
+```bash
+export COMPOSE_FILE=docker-compose.dev.yml
+docker compose build backend background frontend
+```
+
+Keep `COMPOSE_FILE` set in the same shell for migration, bootstrap and startup. This configuration has a different default Compose project name. Give a rehearsal its own database, Redis data directory and upload storage. Before switching an existing deployment, review the backup and migration instructions and check the [storage mount](#deploy) and [published API port](#upgrade).
 
 ## Broker credentials
 
@@ -112,7 +123,7 @@ Each API worker runs one password derivation at a time and allows one additional
 
     The optional image downloads two pinned model revisions during the build. Build on a host with access to the Python package index and Hugging Face. Inference uses the bundled weights offline. Recreate existing model containers after building. If you use a custom model, review its files, pin its revision in the appropriate table in `backend/local_embedding_reranker/model_manifest.py`, and rebuild before switching over.
 
-6. Done! Now you can open your browser and visit [http://localhost:3000](http://localhost:3000) locally
+6. Open the frontend on the published host port. The default Compose file uses `http://localhost:3000` and `docker-compose.dev.yml` uses `http://localhost:3001`. Run `docker compose port frontend 3000` to check your deployment.
 
 ## Monitoring Celery workers
 
@@ -197,6 +208,10 @@ The verifier uses a token bound to the engine ID and service URL. Deploy updated
 ### Langfuse credentials
 
 Use API and worker images containing the encrypted Langfuse settings and the matching frontend. Back up the database and current keys, then stop all API and worker replicas before upgrading or rotating the data key. Use `python migrate_provider_credentials.py --include-langfuse --include-verification` for a coordinated dry run of all three credential stores. Supply the documented private legacy key file when upgrading legacy provider rows. Add `--apply` only after the dry run succeeds. For an existing deployment that has already migrated its model credentials, the tracing-only command is `python migrate_langfuse_credentials.py`. Run it once to preview, once with `--apply`, then once more to verify that zero records need migration. Start the upgraded services together. Restoring the previous release requires restoring its database backup and keys together.
+
+Older releases could read the Langfuse host, public key and secret from `backend/app/site_settings/default_settings.yml`. If your installation used these defaults, mount a private read-only copy of the file from the **previous deployment** at `/run/secrets/previous-site-settings.yml`. Add `--legacy-site-settings-file /run/secrets/previous-site-settings.yml` to the preview and apply commands. The option works with both the combined command and the tracing-only command. A saved database value takes precedence over its YAML default, including an explicitly cleared secret.
+
+A database credential with no recorded host needs the old file to confirm its destination. The migration stops before committing if the effective host is missing. A zero count without the file covers only database settings. If the file is unavailable, enter a replacement key for the confirmed host in **Settings → Integrations → Langfuse**. Remove any plaintext key from active configuration files after checking the new configuration and keep recovery backups private.
 
 Tracing stays disabled for a legacy plaintext key until it has been migrated or replaced. In **Settings → Integrations → Langfuse**, save the registered host, public key and replacement secret together. A blank secret preserves an existing encrypted key for the same destination. **Remove saved key** stops new traces. If the old key may have been read, revoke it with the Langfuse project and restrict access to historical backups. Older frontends and scripts must upgrade to use the atomic configuration endpoint.
 

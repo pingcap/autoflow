@@ -6,6 +6,7 @@ from private files. All writes commit together or roll back together.
 """
 
 import argparse
+from contextlib import contextmanager
 import base64
 import json
 import os
@@ -21,7 +22,8 @@ from app.utils.legacy_cipher import decrypt_legacy_credentials
 TABLES = ("llms", "embedding_models", "reranker_models")
 
 
-def read_private_file(path: Path) -> bytes:
+@contextmanager
+def open_private_file(path: Path):
     # Inspect and read the same opened file. A renamed path or symbolic link
     # cannot replace the contents between the permission check and the read.
     try:
@@ -34,6 +36,11 @@ def read_private_file(path: Path) -> bytes:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
             raise ValueError("Key files must be private regular files (chmod 600)")
+        yield stream
+
+
+def read_private_file(path: Path) -> bytes:
+    with open_private_file(path) as stream:
         data = stream.read(64 * 1024 + 1)
         if len(data) > 64 * 1024:
             raise ValueError("Key file is too large")
@@ -129,6 +136,11 @@ def main():
         help="Migrate Langfuse settings in the same transaction as provider credentials",
     )
     parser.add_argument(
+        "--legacy-site-settings-file",
+        type=Path,
+        help="Private copy of the previous release's site settings YAML for --include-langfuse",
+    )
+    parser.add_argument(
         "--include-verification",
         action="store_true",
         help="Migrate chat engine verification tokens and remove credential fields from historical chat snapshots",
@@ -146,6 +158,8 @@ def main():
         help="Private file containing the previous base64 DATA_ENCRYPTION_KEY",
     )
     args = parser.parse_args()
+    if args.legacy_site_settings_file and not args.include_langfuse:
+        parser.error("--legacy-site-settings-file requires --include-langfuse")
     try:
         legacy_secret = None
         if args.legacy_signing_key_file:
@@ -187,11 +201,21 @@ def main():
             if args.include_langfuse or args.include_verification:
                 counts = {"providers": counts}
             if args.include_langfuse:
-                from migrate_langfuse_credentials import migrate_session
-
-                counts["langfuse"] = migrate_session(
-                    session, current, previous_key=previous, apply=args.apply
+                from migrate_langfuse_credentials import (
+                    LegacyTracingDestinationRequired,
+                    migrate_session,
                 )
+
+                try:
+                    counts["langfuse"] = migrate_session(
+                        session,
+                        current,
+                        previous_key=previous,
+                        apply=args.apply,
+                        legacy_settings_file=args.legacy_site_settings_file,
+                    )
+                except LegacyTracingDestinationRequired as error:
+                    parser.exit(1, f"{error}\n")
             if args.include_verification:
                 from migrate_verification_tokens import migrate_verification
 

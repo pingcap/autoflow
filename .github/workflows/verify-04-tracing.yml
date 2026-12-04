@@ -62,3 +62,7 @@ jobs:
           node-version-file: frontend/.nvmrc
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter app run test --runInBand --coverage=false --runTestsByPath src/components/settings/IntegrationsSettings.test.tsx
+      - name: Build the standalone application used in the release image
+        run: pnpm run build:docker
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'

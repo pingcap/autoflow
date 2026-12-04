@@ -1,7 +1,10 @@
-from typing import Any, List, Optional
-import requests
+from math import isfinite
+from typing import List, Optional
 
-from llama_index.core.bridge.pydantic import Field, PrivateAttr
+from app.core.config import settings
+from app.security.service_http import post_service_json
+
+from llama_index.core.bridge.pydantic import Field
 from llama_index.core.callbacks import CBEventType, EventPayload
 from llama_index.core.instrumentation import get_dispatcher
 from llama_index.core.instrumentation.events.rerank import (
@@ -20,8 +23,6 @@ class VLLMRerank(BaseNodePostprocessor):
 
     top_n: int = Field(description="Top N nodes to return.")
 
-    _session: Any = PrivateAttr()
-
     def __init__(
         self,
         top_n: int = 2,
@@ -31,7 +32,6 @@ class VLLMRerank(BaseNodePostprocessor):
         super().__init__(top_n=top_n, model=model)
         self.base_url = base_url
         self.model = model
-        self._session = requests.Session()
 
     @classmethod
     def class_name(cls) -> str:
@@ -69,28 +69,35 @@ class VLLMRerank(BaseNodePostprocessor):
                 node.node.get_content(metadata_mode=MetadataMode.EMBED)
                 for node in nodes
             ]
-            resp = self._session.post(  # type: ignore
-                url=f"{self.base_url}/v1/score",
-                json={
+            response = post_service_json(
+                f"{self.base_url.rstrip('/')}/v1/score",
+                {
                     "text_1": query_bundle.query_str,
                     "model": self.model,
                     "text_2": texts,
                 },
+                allowed_origins=settings.RERANKER_ALLOWED_ORIGINS,
+                local_http=True,
+                seconds=60,
             )
-            resp.raise_for_status()
-            resp_json = resp.json()
-            if "data" not in resp_json:
-                raise RuntimeError(f"Got error from reranker: {resp_json}")
-
-            results = zip(range(len(nodes)), resp_json["data"])
-            results = sorted(results, key=lambda x: x[1]["score"], reverse=True)[
+            rows = response.get("data")
+            if not isinstance(rows, list) or len(rows) != len(nodes):
+                raise RuntimeError("Unexpected vLLM reranking response")
+            scores = [
+                row.get("score") if isinstance(row, dict) else None for row in rows
+            ]
+            if not all(
+                type(score) in (int, float) and isfinite(score) for score in scores
+            ):
+                raise RuntimeError("Invalid vLLM reranking scores")
+            results = sorted(enumerate(scores), key=lambda item: item[1], reverse=True)[
                 : self.top_n
             ]
 
             new_nodes = []
             for result in results:
                 new_node_with_score = NodeWithScore(
-                    node=nodes[result[0]].node, score=result[1]["score"]
+                    node=nodes[result[0]].node, score=result[1]
                 )
                 new_nodes.append(new_node_with_score)
             event.on_end(payload={EventPayload.NODES: new_nodes})

@@ -1,7 +1,10 @@
-from typing import Any, List, Optional
-import requests
+from math import isfinite
+from typing import List, Optional
 
-from llama_index.core.bridge.pydantic import Field, PrivateAttr
+from app.core.config import settings
+from app.security.service_http import post_service_json
+
+from llama_index.core.bridge.pydantic import Field
 from llama_index.core.callbacks import CBEventType, EventPayload
 from llama_index.core.instrumentation import get_dispatcher
 from llama_index.core.instrumentation.events.rerank import (
@@ -27,8 +30,6 @@ class BaishengRerank(BaseNodePostprocessor):
 
     top_n: int = Field(description="Top N nodes to return.")
 
-    _session: Any = PrivateAttr()
-
     def __init__(
         self,
         top_n: int = 2,
@@ -40,8 +41,6 @@ class BaishengRerank(BaseNodePostprocessor):
         self.api_key = api_key
         self.api_url = api_url
         self.model = model
-        self._session = requests.Session()
-        self._session.headers.update({"Authorization": f"Bearer {self.api_key}"})
 
     @classmethod
     def class_name(cls) -> str:
@@ -79,18 +78,28 @@ class BaishengRerank(BaseNodePostprocessor):
                 node.node.get_content(metadata_mode=MetadataMode.EMBED)
                 for node in nodes
             ]
-            resp = self._session.post(  # type: ignore
+            response = post_service_json(
                 self.api_url,
-                json={
+                {
                     "query": query_bundle.query_str,
                     "model": self.model,
                     "sentences": texts,
                 },
-            ).json()
-            if "scores" not in resp:
-                raise RuntimeError(f"Got error from reranker: {resp}")
+                token=self.api_key,
+                allowed_origins=settings.RERANKER_ALLOWED_ORIGINS,
+                seconds=60,
+            )
+            scores = response.get("scores")
+            if (
+                not isinstance(scores, list)
+                or len(scores) != len(nodes)
+                or not all(
+                    type(score) in (int, float) and isfinite(score) for score in scores
+                )
+            ):
+                raise RuntimeError("Invalid Baisheng reranking scores")
 
-            results = zip(range(len(nodes)), resp["scores"])
+            results = enumerate(scores)
             results = sorted(results, key=lambda x: x[1], reverse=True)[: self.top_n]
 
             new_nodes = []

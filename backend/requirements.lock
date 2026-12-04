@@ -147,7 +147,7 @@ fastapi==0.115.6
     # via fastapi-users
 fastapi-cli==0.0.5
 fastapi-pagination==0.12.25
-fastapi-users==13.0.0
+fastapi-users==15.0.5
     # via fastapi-users-db-sqlmodel
 fastapi-users-db-sqlmodel==0.3.0
 fastavro==1.9.5
@@ -528,7 +528,7 @@ protobuf==4.25.1
     # via grpcio-status
     # via opentelemetry-proto
     # via proto-plus
-pwdlib==0.2.0
+pwdlib==0.3.0
     # via fastapi-users
 py==1.11.0
     # via retry
@@ -571,7 +571,7 @@ pyee==11.1.0
     # via playwright
 pygments==2.18.0
     # via rich
-pyjwt==2.8.0
+pyjwt==2.15.1
     # via fastapi-users
     # via msal
 pymysql==1.1.1
@@ -598,7 +598,7 @@ python-docx==1.1.2
 python-dotenv==1.0.1
     # via pydantic-settings
     # via uvicorn
-python-multipart==0.0.9
+python-multipart==0.0.32
     # via fastapi-users
 python-pptx==1.0.2
 pytz==2024.1

@@ -14,7 +14,9 @@ def upgrade():
         ("api_keys", "chat_engine_ids", sa.JSON()),
         ("chats", "api_key_id", sa.Integer()),
     ):
-        if name not in {c["name"] for c in sa.inspect(op.get_bind()).get_columns(table)}:
+        if name not in {
+            c["name"] for c in sa.inspect(op.get_bind()).get_columns(table)
+        }:
             op.add_column(table, sa.Column(name, typ, nullable=True))
 
 

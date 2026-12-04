@@ -502,7 +502,8 @@ def test_scoped_key_join_preserves_grants_and_revocation(database):
                     user_id=owner,
                     is_active=active,
                     auth_version=0,
-                    hashed_secret="sha256-v2$" + hashlib.sha256(str(key_id).encode()).hexdigest(),
+                    hashed_secret="sha256-v2$"
+                    + hashlib.sha256(str(key_id).encode()).hexdigest(),
                     api_key_display="fixture",
                     description="Document search",
                     scopes=["retrieve:chunks"],

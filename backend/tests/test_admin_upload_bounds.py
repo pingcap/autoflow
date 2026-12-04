@@ -34,7 +34,7 @@ def batch(tmp_path, monkeypatch):
         with Session(engine) as session:
             yield session
 
-    user = SimpleNamespace(id=uuid4())
+    user = SimpleNamespace(id=uuid4(), is_superuser=True)
     app.dependency_overrides[deps.get_db_session] = get_session
     app.dependency_overrides[deps.knowledge_base_operator] = lambda: user
     with TestClient(app) as client:

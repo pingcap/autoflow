@@ -35,4 +35,8 @@ Administrators can inspect a stored message graph through the message subgraph e
 
 ## Post-verification service
 
+Post-verification is off until an administrator saves `enable_post_verifications` as `true` in site settings. This permits the configured service to receive the question and completed answer from internal evaluation jobs. To include website, widget and direct API chats, also enable `enable_post_verifications_for_widgets`. Turning the global setting off stops submissions from all four sources.
+
+Upgrades preserve saved settings. If your evaluation jobs relied on the previous default, explicitly enable the global setting to resume verification.
+
 Before enabling post-verification or upgrading an installation that already uses it, set `VERIFICATION_ALLOWED_ORIGINS` on the API and worker to a JSON list such as `["https://verify.example.org"]` and restart both processes. Configure the engine with the full HTTPS endpoint on that origin. Use the token field for credentials. The endpoint can include a path and must return a JSON object with a numeric or URL-safe job ID. A failed or unregistered verifier leaves the completed answer available without a verification result.

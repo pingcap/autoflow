@@ -1,0 +1,30 @@
+name: Backend container runtime
+on:
+  pull_request:
+    paths:
+      - 'backend/Dockerfile'
+      - 'backend/app/celery.py'
+      - 'backend/app/logger.py'
+      - 'backend/pyproject.toml'
+      - 'backend/uv.lock'
+      - 'backend/supervisord.conf'
+      - 'docker-compose*.yml'
+      - 'e2e/docker-compose.yml'
+      - '.github/workflows/backend-runtime.yml'
+      - '.github/scripts/check_backend_runtime.py'
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build API and worker from the same lock file
+        run: |
+          docker build --target api -t autoflow-api-check backend
+          docker build --target worker -t autoflow-worker-check backend
+      - name: Run API, worker and shared storage checks without external services
+        run: python .github/scripts/check_backend_runtime.py autoflow-api-check autoflow-worker-check

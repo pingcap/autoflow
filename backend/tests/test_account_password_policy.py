@@ -33,11 +33,11 @@ def test_bootstrap_and_manager_use_the_same_policy(value, allowed):
     manager = UserManager(AsyncMock())
     account = UserCreate(email="fixture@example.com", password=value)
     if allowed:
-        assert bootstrap.admin_password(value) == value
+        assert bootstrap.require_password(value) == value
         asyncio.run(manager.validate_password(value, account))
     else:
         with pytest.raises(click.ClickException) as cli:
-            bootstrap.admin_password(value)
+            bootstrap.require_password(value)
         with pytest.raises(InvalidPasswordException) as model:
             asyncio.run(manager.validate_password(value, account))
         assert str(cli.value) == model.value.reason == PASSWORD_REQUIREMENT

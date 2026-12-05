@@ -1,4 +1,11 @@
+import { chatTestSettings } from '../utils/azure-chat-config.cjs';
+import { readModelVerification } from '../utils/model-verification';
 import { expect, test } from '@playwright/test';
+
+test.use({
+  trace: 'off',
+  video: 'off',
+});
 
 test('Login renders with a fresh document policy', async ({ page }) => {
   const nonces = new Set<string>();
@@ -28,9 +35,6 @@ test('Bootstrap', async ({ browser, page }) => {
   const {
     USERNAME,
     PASSWORD,
-    E2E_LLM_PROVIDER,
-    E2E_LLM_MODEL,
-    E2E_LLM_CREDENTIALS,
     E2E_EMBEDDING_PROVIDER,
     E2E_EMBEDDING_MODEL,
     E2E_EMBEDDING_CREDENTIALS,
@@ -38,6 +42,7 @@ test('Bootstrap', async ({ browser, page }) => {
     E2E_RERANKER_MODEL,
     E2E_RERANKER_CREDENTIALS,
   } = process.env;
+  const chat = chatTestSettings(process.env);
 
   await test.step('Visit home page', async () => {
     await page.goto('/');
@@ -72,7 +77,14 @@ test('Bootstrap', async ({ browser, page }) => {
     await passwordInput.fill(PASSWORD);
 
     // Click login
-    await loginButton.click();
+    const [loginResponse] = await Promise.all([
+      page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/api/v1/auth/login'
+        && response.request().method() === 'POST'),
+      loginButton.click(),
+    ]);
+    // Report only status: response bodies and request data may contain credentials.
+    expect(loginResponse.status(), 'Browser login must succeed before configuring the site').toBe(204);
 
     // Wait for dialog dismiss
     await page.getByRole('dialog', { name: 'Sign In' }).waitFor({ state: 'detached' });
@@ -136,7 +148,7 @@ test('Bootstrap', async ({ browser, page }) => {
     }
   });
 
-  await test.step(`Create Default LLM (${E2E_LLM_PROVIDER} ${E2E_LLM_MODEL})`, async () => {
+  await test.step(`Create Default LLM (${chat.provider} ${chat.model})`, async () => {
     await clickTab('LLMs', '/llms');
 
     await page.getByText('Loading Data').waitFor({ state: 'detached' });
@@ -150,23 +162,50 @@ test('Bootstrap', async ({ browser, page }) => {
       // Select provider
       await page.getByLabel('Provider').locator('..').locator('button').click();
       await page.getByRole('option').filter({
-        has: page.getByText(E2E_LLM_PROVIDER, { exact: true }),
+        has: page.getByText(chat.provider, { exact: true }),
       }).click();
 
       // Fill model if provided
-      if (E2E_LLM_MODEL) {
+      if (chat.model) {
         const modelInput = await page.waitForSelector('[name=model]');
-        await modelInput.fill(E2E_LLM_MODEL);
+        await modelInput.fill(chat.model);
+      }
+
+      if (chat.config) {
+        await page.getByRole('button', { name: 'Advanced Settings' }).click();
+        const config = JSON.stringify(chat.config);
+        const editor = page.locator('div:has(+ input[name="config"]) .monaco-editor');
+        await editor.click();
+        await page.keyboard.press('ControlOrMeta+a');
+        // Paste plain text so Monaco does not add closing quotes or braces while typing.
+        await editor.locator('textarea').evaluate((target, text) => {
+          const clipboard = new DataTransfer();
+          clipboard.setData('text/plain', text);
+          target.dispatchEvent(new ClipboardEvent('paste', {
+            bubbles: true, cancelable: true, clipboardData: clipboard,
+          }));
+        }, config);
+        await expect(page.locator('input[name="config"]')).toHaveValue(config);
       }
 
       // Fill credentials
       const credentialsInput = await page.waitForSelector('[name=credentials]');
-      await credentialsInput.fill(E2E_LLM_CREDENTIALS);
+      await credentialsInput.fill(chat.credentials);
 
       // Click create button
       const createButton = page.getByRole('button', { name: 'Create LLM' });
       await createButton.scrollIntoViewIfNeeded();
-      await createButton.click();
+      const [verification] = await Promise.all([
+        page.waitForResponse(response =>
+          new URL(response.url()).pathname === '/api/v1/admin/llms/test'
+          && response.request().method() === 'POST'),
+        createButton.click(),
+      ]);
+      expect(verification.status(), 'LLM verification request must succeed').toBe(200);
+      // Never print request/response bodies: they may contain provider credentials.
+      const result = await readModelVerification(verification);
+      const { stage, errorType } = result;
+      expect(result.success === true, `LLM verification failed (${stage}/${errorType})`).toBe(true);
 
       // Wait for finish by check the url changes
       await page.waitForURL(/\/llms\/\d+/);

@@ -1,6 +1,7 @@
 import logging
 
 from fastapi import APIRouter
+from app.security.audit import data_read
 from app.api.deps import SessionDep, CurrentSuperuserDep
 from app.rag.retrievers.chunk.simple_retriever import (
     ChunkSimpleRetriever,
@@ -15,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 @router.post("/admin/knowledge_base/{kb_id}/chunks/retrieve")
+@data_read
 def retrieve_chunks(
     db_session: SessionDep,
     user: CurrentSuperuserDep,

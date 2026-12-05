@@ -19,6 +19,7 @@ from app.models.chat_engine import (
 )
 from app.repositories.knowledge_base import knowledge_base_repo
 from app.repositories.base_repo import BaseRepo
+from app.staff_action import record_admin_change
 from app.security.verification_credentials import (
     SEALED_TOKEN,
     TOKEN,
@@ -28,7 +29,6 @@ from app.security.verification_credentials import (
     seal_options,
     stored_options,
 )
-from app.staff_action import create_staff_action_log
 
 
 def verification_options(
@@ -41,7 +41,7 @@ def verification_options(
         )
     result = {**stored, **incoming} if patch else dict(incoming)
     result.pop("post_verification_token_configured", None)
-    url_key, token_key = "post_verification_url", "post_verification_token"
+    url_key, token_key = URL, TOKEN
     previous_url, previous_token = stored.get(url_key), stored.get(token_key)
     if patch and (token_key in incoming or url_key in incoming):
         if (patch.expected_verification_url or "") != (previous_url or ""):
@@ -176,17 +176,8 @@ class ChatEngineRepo(BaseRepo):
         fields: set[str],
     ) -> ChatEngine:
         session.flush()
-        create_staff_action_log(
-            session,
-            action,
-            engine.__tablename__,
-            engine.id,
-            before={},
-            after={
-                "actor_id": str(actor_id) if actor_id else None,
-                "fields": sorted(fields),
-            },
-            commit=False,
+        record_admin_change(
+            session, action, engine.__tablename__, engine.id, actor_id, fields
         )
         session.commit()
         session.refresh(engine)
@@ -196,8 +187,9 @@ class ChatEngineRepo(BaseRepo):
         self, session: Session, obj: ChatEngine, *, actor_id: UUID | None = None
     ):
         changed_fields = obj.model_fields_set & ChatEngineUpdate.model_fields.keys()
-        options = verification_options({}, obj.engine_options or {})
-        # Bind the encrypted credential to the ID allocated by the first INSERT.
+        options = _validate_options(verification_options({}, obj.engine_options or {}))
+        # The first INSERT assigns the engine ID used as authenticated context.
+        # Keep the token out of that INSERT and its SQL parameters.
         token = options.pop(TOKEN, None)
         obj.engine_options = options
         self.lock_linked_knowledge_bases(session, obj.engine_options)
@@ -269,7 +261,9 @@ class ChatEngineRepo(BaseRepo):
                         incoming = {**incoming, URL: previous.get(URL)}
                 else:
                     previous = open_options(current.id, stored, allow_legacy=True)
-                validated = verification_options(previous, incoming, options_patch)
+                validated = _validate_options(
+                    verification_options(previous, incoming, options_patch)
+                )
                 if (
                     stored.get(SEALED_TOKEN)
                     and validated.get(TOKEN)
@@ -312,3 +306,14 @@ class ChatEngineRepo(BaseRepo):
 
 
 chat_engine_repo = ChatEngineRepo()
+
+
+def _validate_options(options):
+    from app.rag.chat.config import ChatEngineConfig
+
+    try:
+        return ChatEngineConfig.model_validate(options or {}).model_dump()
+    except ValidationError:
+        raise HTTPException(
+            400, "Invalid chat-engine configuration or unsafe prompt template"
+        ) from None

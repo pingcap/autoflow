@@ -49,16 +49,16 @@ export function ModelConnectionForm ({ config, withheldConfigRevision, provider,
       <div className="space-y-2">
         <label htmlFor={`${id}-config`} className="text-sm font-medium">Model configuration</label>
         {provider?.config_description && <p className="text-sm text-muted-foreground">{provider.config_description}</p>}
-        {withheldConfigRevision && <p className="text-sm text-muted-foreground">The stored settings may contain private values. Leave configuration blank to keep these settings when rotating credentials, or enter a complete replacement.</p>}
-        <Textarea id={`${id}-config`} value={configText} onChange={event => setConfigText(event.target.value)} rows={8} disabled={locked} className="font-mono" />
+        {withheldConfigRevision && <p className="text-sm text-muted-foreground">The stored settings may contain private values. Enter a complete replacement for legacy options. Leave this field blank to rotate credentials if the stored configuration meets the current provider requirements.</p>}
+        <Textarea id={`${id}-config`} value={configText} onChange={event => setConfigText(event.target.value)} rows={8} maxLength={65536} disabled={locked} className="font-mono" />
       </div>
       <div className="space-y-2">
         <label htmlFor={`${id}-credentials`} className="text-sm font-medium">New credentials</label>
         <p className="text-sm text-muted-foreground">Re-enter credentials when changing connection settings. For tuning changes, leave this field blank to keep the current credentials.</p>
         {provider?.credentials_description && <p className="text-sm text-muted-foreground">{provider.credentials_description}</p>}
         {provider?.credentials_type === 'dict'
-          ? <Textarea id={`${id}-credentials`} value={credential} onChange={event => setCredential(event.target.value)} rows={4} disabled={locked} autoComplete="off" spellCheck={false} placeholder="Credentials JSON" />
-          : <Input id={`${id}-credentials`} type="password" value={credential} onChange={event => setCredential(event.target.value)} disabled={locked} autoComplete="new-password" />}
+          ? <Textarea id={`${id}-credentials`} value={credential} onChange={event => setCredential(event.target.value)} rows={4} maxLength={65536} disabled={locked} autoComplete="off" spellCheck={false} placeholder="Credentials JSON" />
+          : <Input id={`${id}-credentials`} type="password" value={credential} onChange={event => setCredential(event.target.value)} maxLength={65536} disabled={locked} autoComplete="new-password" />}
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <Button type="submit" disabled={locked || (!configChanged && !credential.trim())}>{saving ? 'Saving' : 'Save model connection'}</Button>

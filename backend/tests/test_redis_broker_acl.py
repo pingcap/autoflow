@@ -78,26 +78,33 @@ def test_broker_identity_is_scoped_and_login_limiter_works(broker_url):
             login_limits.reserve_login("fixture@example.test", "127.0.0.1")
 
 
-def test_broker_acl_permits_shared_generation_quota(broker_url):
+def test_generation_limiter_can_reserve_and_release_with_broker_acl(broker_url):
     from app.security.generation_limits import (
         GenerationLimiter,
         GenerationLimits,
         GenerationRateLimited,
     )
 
-    with Redis.from_url(broker_url) as client:
+    with Redis.from_url(broker_url, decode_responses=True) as client:
         limiter = GenerationLimiter(
-            client, "fixture", GenerationLimits(guest_per_day=1), "test-acl"
+            client,
+            "test-secret-" * 4,
+            GenerationLimits(global_concurrent=1),
+            namespace="acl-test",
         )
-        params = dict(
-            actor="guest:fixture",
-            client_ip="192.0.2.1",
-            resource=None,
-            authenticated=False,
+        args = dict(
+            actor="user:1",
+            client_ip="127.0.0.1",
+            resource="fixture",
+            authenticated=True,
         )
-        limiter.acquire(**params).close()
-        with pytest.raises(GenerationRateLimited):
-            limiter.acquire(**params)
+        lease = limiter.acquire(**args)
+        try:
+            with pytest.raises(GenerationRateLimited):
+                limiter.acquire(**args)
+        finally:
+            lease.close()
+        limiter.acquire(**args).close()
 
 
 def test_worker_queues_results_control_and_restore_lock(broker_url):

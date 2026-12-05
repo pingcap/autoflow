@@ -2,7 +2,12 @@
 
 set -e
 set -o pipefail
+umask 077
 
+E2E_PROVIDER_ALLOWED_ORIGINS=$(node utils/azure-chat-config.cjs)
+export E2E_PROVIDER_ALLOWED_ORIGINS
+
+# Use separate, ephemeral signing and encryption keys for each isolated run.
 E2E_BACKEND_SECRET_KEY=$(openssl rand -hex 32)
 E2E_DATA_ENCRYPTION_KEY=$(openssl rand -base64 32)
 E2E_TIDB_PASSWORD=$(openssl rand -hex 32)
@@ -49,7 +54,6 @@ function clean_up {
   # Stop dockers
   echo -e "$TAG Shutdown dockers..."
   docker compose down frontend background backend redis static-web-server || ARG=1
-
   if docker volume inspect "$E2E_STORAGE_VOLUME" >/dev/null 2>&1; then
     docker volume rm "$E2E_STORAGE_VOLUME" >/dev/null || ARG=1
   fi
@@ -62,6 +66,8 @@ function clean_up {
     wait "$TIDB_PID" || true
     "$tiup_binary" clean "$CLUSTER_TAG" || ARG=1
   fi
+
+  rm -f .credentials bootstrap.stdout
 
   # Remove temp dirs
   echo -e "$TAG Cleaning temp data dirs"
@@ -115,7 +121,13 @@ do
   sleep 1
 done
 
-USERNAME=admin@example.com PASSWORD="$admin_password" npx playwright test ${PLAYWRIGHT_ARGS}
+if USERNAME=admin@example.com PASSWORD="$admin_password" npx playwright test ${PLAYWRIGHT_ARGS}; then
+  :
+else
+  e2e_test_status=$?
+  docker compose logs --no-color --tail 1000 backend 2>/dev/null | python3 safe-model-diagnostics.py
+  exit "$e2e_test_status"
+fi
 
 if [ ! "${CI}" ]; then
   npx playwright show-report

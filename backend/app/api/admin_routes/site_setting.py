@@ -1,12 +1,15 @@
 from typing import Dict
 from pydantic import BaseModel
 from http import HTTPStatus
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlmodel import select
 
-from app.api.deps import CurrentSuperuserDep, SessionDep
-from app.site_settings import SiteSetting, SettingValue, SettingType
-
+from app.auth.session_strategy import session_time_ago, session_token_digest
+from app.api.deps import AsyncSessionDep, CurrentSuperuserDep, SessionDep
+from app.core.config import settings
+from app.models import UserSession
 from app.security.langfuse_settings import read_public_configuration
+from app.site_settings import SiteSetting, SettingValue, SettingType
 
 router = APIRouter()
 
@@ -26,9 +29,42 @@ class SettingUpdate(BaseModel):
     value: SettingType
 
 
+async def require_recent_site_login(
+    setting_name: str,
+    request: Request,
+    user: CurrentSuperuserDep,
+    session: AsyncSessionDep,
+) -> None:
+    # These settings change shared widget content, external destinations or analytics.
+    protected = setting_name.startswith(("custom_js_", "social_", "logo_in_")) or (
+        setting_name in {"ga_id", "homepage_footer_links"}
+    )
+    if not protected:
+        return
+    token = request.cookies.get(settings.SESSION_COOKIE_NAME)
+    if token and len(token) <= 43:
+        recent = await session.exec(
+            select(UserSession.user_id).where(
+                UserSession.token == session_token_digest(token),
+                UserSession.user_id == user.id,
+                UserSession.auth_version == user.auth_version,
+                UserSession.created_at >= session_time_ago(session, 600),
+                UserSession.created_at <= session_time_ago(session, 0),
+            )
+        )
+        if recent.first() is not None:
+            return
+    raise HTTPException(
+        status_code=HTTPStatus.FORBIDDEN,
+        detail="Sign in again, then return to this tab and save your change.",
+        headers={"X-Autoflow-Reauthentication": "required"},
+    )
+
+
 @router.put(
     "/admin/site-settings/{setting_name}",
     status_code=HTTPStatus.NO_CONTENT,
+    dependencies=[Depends(require_recent_site_login)],
     responses={
         HTTPStatus.BAD_REQUEST: {
             "content": {

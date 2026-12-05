@@ -1,38 +1,25 @@
 import asyncio
+from contextlib import asynccontextmanager
 import hmac
 import logging
 import os
 import re
-from contextlib import asynccontextmanager, contextmanager
 from threading import BoundedSemaphore, Lock
 from typing import Annotated
 
 import uvicorn
 from fastapi import APIRouter, FastAPI, HTTPException
-from pydantic import BaseModel, Field, TypeAdapter, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.responses import JSONResponse
 
-if __package__:
+try:
     from .limits import MAX_BODY_BYTES, MAX_CHARACTERS, MAX_ITEMS, MAX_TEXT
     from .model_manifest import EMBEDDING_MODELS, RERANKER_MODELS
-else:
+except ImportError:
     from limits import MAX_BODY_BYTES, MAX_CHARACTERS, MAX_ITEMS, MAX_TEXT
     from model_manifest import EMBEDDING_MODELS, RERANKER_MODELS
 
-
-logging.basicConfig(
-    format="%(asctime)s - %(name)s:%(lineno)d - %(levelname)s - %(message)s",
-    level=logging.INFO,
-)
 logger = logging.getLogger(__name__)
-
-
-PRE_LOAD_DEFAULT_EMBEDDING_MODEL = TypeAdapter(bool).validate_python(
-    os.getenv("PRE_LOAD_DEFAULT_EMBEDDING_MODEL", "true")
-)
-PRE_LOAD_DEFAULT_RERANKER_MODEL = TypeAdapter(bool).validate_python(
-    os.getenv("PRE_LOAD_DEFAULT_RERANKER_MODEL", "false")
-)
 DEFAULT_EMBEDDING_MODEL = os.getenv(
     "DEFAULT_EMBEDDING_MODEL", next(iter(EMBEDDING_MODELS))
 )
@@ -44,29 +31,68 @@ if (
     or DEFAULT_RERANKER_MODEL not in RERANKER_MODELS
 ):
     raise ValueError("Default models must be listed in the image's model manifest")
-
-router = APIRouter()
-
-
-@router.get("/healthz")
-def healthz():
-    return "OK"
-
-
 EMBEDDING_MODEL_DICT = {}
 RERANKER_MODEL_DICT = {}
 MODEL_LOCK = Lock()
 INFERENCE_SLOT = BoundedSemaphore(1)
 
 
-@contextmanager
-def inference_slot():
-    if not INFERENCE_SLOT.acquire(blocking=False):
-        raise HTTPException(429, "Model service is busy", headers={"Retry-After": "1"})
-    try:
-        yield
-    finally:
-        INFERENCE_SLOT.release()
+def authentication_token():
+    token = os.environ.get("SIDECAR_AUTH_TOKEN", "")
+    if not re.fullmatch(r"[A-Za-z0-9._~+/-]{32,128}={0,2}", token):
+        raise RuntimeError(
+            "Configure a strong SIDECAR_AUTH_TOKEN before starting the model service"
+        )
+    return token
+
+
+class RequestBoundary:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        if not (scope["method"] == "GET" and scope["path"] == "/api/v1/healthz"):
+            credentials = [v for k, v in scope["headers"] if k == b"authorization"]
+            expected = ("Bearer " + authentication_token()).encode()
+            if len(credentials) != 1 or not hmac.compare_digest(
+                credentials[0], expected
+            ):
+                return await JSONResponse(
+                    {"detail": "Authentication required"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )(scope, receive, send)
+        body = bytearray()
+        try:
+            async with asyncio.timeout(15):
+                while True:
+                    message = await receive()
+                    if message["type"] == "http.disconnect":
+                        return
+                    chunk = message.get("body", b"")
+                    if len(body) + len(chunk) > MAX_BODY_BYTES:
+                        return await JSONResponse(
+                            {"detail": "Request too large"}, status_code=413
+                        )(scope, receive, send)
+                    body.extend(chunk)
+                    if not message.get("more_body", False):
+                        break
+        except TimeoutError:
+            return await JSONResponse({"detail": "Request timed out"}, status_code=408)(
+                scope, receive, send
+            )
+        consumed = False
+
+        async def bounded_receive():
+            nonlocal consumed
+            if consumed:
+                return await receive()
+            consumed = True
+            return {"type": "http.request", "body": bytes(body), "more_body": False}
+
+        await self.app(scope, bounded_receive, send)
 
 
 def get_embedding_model(model_name):
@@ -82,6 +108,7 @@ def get_embedding_model(model_name):
                 trust_remote_code=False,
                 local_files_only=True,
             )
+            model.max_seq_length = 2048
             EMBEDDING_MODEL_DICT[model_name] = model
         return EMBEDDING_MODEL_DICT[model_name]
 
@@ -99,6 +126,7 @@ def get_reranker_model(model_name):
                 model_kwargs={"torch_dtype": "auto", "use_safetensors": True},
                 trust_remote_code=False,
                 local_files_only=True,
+                max_length=2048,
             )
         return RERANKER_MODEL_DICT[model_name]
 
@@ -108,49 +136,40 @@ Texts = Annotated[list[Text], Field(min_length=1, max_length=MAX_ITEMS)]
 
 
 class EmbeddingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     sentences: Texts
     model: str = Field(default=DEFAULT_EMBEDDING_MODEL, max_length=128)
     normalize_embeddings: bool = True
 
     @model_validator(mode="after")
-    def validate_batch_size(self):
+    def bounded(self):
         if sum(map(len, self.sentences)) > MAX_CHARACTERS:
-            raise ValueError("Embedding batch is too large")
+            raise ValueError("Too much embedding input")
+        if self.model not in EMBEDDING_MODELS:
+            raise ValueError("Embedding model is not approved")
         return self
 
 
 class EmbeddingResponse(BaseModel):
     model: str
-    embeddings: list[list]
-
-
-@router.post("/embedding")
-def get_texts_embedding(request: EmbeddingRequest) -> EmbeddingResponse:
-    with inference_slot():
-        embed_model = get_embedding_model(model_name=request.model)
-        embeddings = embed_model.encode(
-            sentences=request.sentences,
-            batch_size=4,
-            normalize_embeddings=request.normalize_embeddings,
-        )
-        return EmbeddingResponse(
-            model=request.model,
-            embeddings=embeddings.tolist(),
-        )
+    embeddings: list[list[float]]
 
 
 class RerankerRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     model: str = Field(default=DEFAULT_RERANKER_MODEL, max_length=128)
     query: Text
     passages: Texts
 
     @model_validator(mode="after")
-    def validate_batch_size(self):
+    def bounded(self):
         if (
             len(self.query) * len(self.passages) + sum(map(len, self.passages))
             > MAX_CHARACTERS
         ):
-            raise ValueError("Reranking batch is too large")
+            raise ValueError("Too much reranker input")
+        if self.model not in RERANKER_MODELS:
+            raise ValueError("Reranker model is not approved")
         return self
 
 
@@ -159,100 +178,82 @@ class RerankerResponse(BaseModel):
     scores: list[float]
 
 
+router = APIRouter()
+
+
+@router.get("/healthz")
+def healthz():
+    return "OK"
+
+
+@router.post("/embedding")
+def get_texts_embedding(request: EmbeddingRequest) -> EmbeddingResponse:
+    if not INFERENCE_SLOT.acquire(blocking=False):
+        raise HTTPException(429, "Model service is busy", headers={"Retry-After": "1"})
+    try:
+        model = get_embedding_model(request.model)
+        result = model.encode(
+            request.sentences,
+            batch_size=4,
+            show_progress_bar=False,
+            normalize_embeddings=request.normalize_embeddings,
+        )
+        return EmbeddingResponse(model=request.model, embeddings=result.tolist())
+    except HTTPException:
+        raise
+    except Exception as error:
+        logger.error(
+            "Local model inference failed", extra={"error_type": type(error).__name__}
+        )
+        raise HTTPException(503, "Local model inference is unavailable") from None
+    finally:
+        INFERENCE_SLOT.release()
+
+
 @router.post("/reranker")
 def reranker_texts(request: RerankerRequest) -> RerankerResponse:
-    with inference_slot():
-        reranker_model = get_reranker_model(request.model)
-        sentence_pairs = [(request.query, p) for p in request.passages]
-        scores = reranker_model.predict(
-            sentence_pairs, batch_size=4, convert_to_tensor=True
+    if not INFERENCE_SLOT.acquire(blocking=False):
+        raise HTTPException(429, "Model service is busy", headers={"Retry-After": "1"})
+    try:
+        model = get_reranker_model(request.model)
+        result = model.predict(
+            [(request.query, passage) for passage in request.passages],
+            batch_size=4,
+            show_progress_bar=False,
+            convert_to_tensor=True,
         )
-        return RerankerResponse(model=request.model, scores=scores.tolist())
+        return RerankerResponse(model=request.model, scores=result.tolist())
+    except HTTPException:
+        raise
+    except Exception as error:
+        logger.error(
+            "Local model inference failed", extra={"error_type": type(error).__name__}
+        )
+        raise HTTPException(503, "Local model inference is unavailable") from None
+    finally:
+        INFERENCE_SLOT.release()
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    token = os.environ.get("SIDECAR_AUTH_TOKEN", "")
-    if not re.fullmatch(r"[A-Za-z0-9._~+/-]{32,128}={0,2}", token):
-        raise RuntimeError(
-            "Set a random SIDECAR_AUTH_TOKEN before starting the model service"
-        )
-    app.state.authorization = ("Bearer " + token).encode("ascii")
-    if PRE_LOAD_DEFAULT_EMBEDDING_MODEL:
-        logger.info(f"Loading default embedding model: {DEFAULT_EMBEDDING_MODEL}")
+async def lifespan(app):
+    authentication_token()
+    if os.environ.get("PRE_LOAD_DEFAULT_EMBEDDING_MODEL", "true").lower() == "true":
         get_embedding_model(DEFAULT_EMBEDDING_MODEL)
-        logger.info("Default embedding model loaded")
-    if PRE_LOAD_DEFAULT_RERANKER_MODEL:
-        logger.info(f"Loading default reranker model: {DEFAULT_RERANKER_MODEL}")
+    if os.environ.get("PRE_LOAD_DEFAULT_RERANKER_MODEL", "false").lower() == "true":
         get_reranker_model(DEFAULT_RERANKER_MODEL)
-        logger.info("Default reranker model loaded")
     yield
 
 
-class InferenceAuthentication:
-    def __init__(self, app):
-        self.app = app
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or (
-            scope["method"] == "GET" and scope["path"] == "/api/v1/healthz"
-        ):
-            return await self.app(scope, receive, send)
-
-        expected = getattr(scope["app"].state, "authorization", None)
-        credentials = [
-            value for name, value in scope["headers"] if name == b"authorization"
-        ]
-        if (
-            expected is None
-            or len(credentials) != 1
-            or not hmac.compare_digest(credentials[0], expected)
-        ):
-            response = JSONResponse(
-                {"detail": "Authentication required"},
-                status_code=401,
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-            return await response(scope, receive, send)
-        if scope["method"] != "POST":
-            return await self.app(scope, receive, send)
-        body = bytearray()
-        try:
-            async with asyncio.timeout(15):
-                while True:
-                    message = await receive()
-                    if message["type"] == "http.disconnect":
-                        return
-                    chunk = message.get("body", b"")
-                    if len(chunk) + len(body) > MAX_BODY_BYTES:
-                        return await JSONResponse(
-                            {"detail": "Request body too large"}, 413
-                        )(scope, receive, send)
-                    body.extend(chunk)
-                    if not message.get("more_body", False):
-                        break
-        except TimeoutError:
-            return await JSONResponse({"detail": "Request body timed out"}, 408)(
-                scope, receive, send
-            )
-
-        buffered = bytes(body)
-
-        async def bounded_receive():
-            nonlocal buffered
-            if buffered is None:
-                return await receive()
-            message = {"type": "http.request", "body": buffered, "more_body": False}
-            buffered = None
-            return message
-
-        return await self.app(scope, bounded_receive, send)
-
-
-app = FastAPI(lifespan=lifespan)
-app.add_middleware(InferenceAuthentication)
-app.include_router(router=router, prefix="/api/v1")
-
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(RequestBoundary)
+app.include_router(router, prefix="/api/v1")
 
 if __name__ == "__main__":
-    uvicorn.run("main:app", host="0.0.0.0", port=5001, reload=True)
+    uvicorn.run(
+        "main:app",
+        host="0.0.0.0",
+        port=5001,
+        workers=1,
+        limit_concurrency=16,
+        timeout_keep_alive=5,
+    )

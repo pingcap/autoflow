@@ -57,7 +57,7 @@ jobs:
         GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
         OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         TIDB_HOST: "127.0.0.1"
-        TIDB_USER: regression_fixture
+        TIDB_USER: "regression_fixture"
         TIDB_DATABASE: "test"
       run: |
         SECRET_KEY="$(openssl rand -hex 32)"

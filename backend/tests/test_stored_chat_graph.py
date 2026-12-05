@@ -28,7 +28,7 @@ def test_chat_graph_requires_an_administrator_and_visible_sources(monkeypatch):
         chat=SimpleNamespace(
             deleted_at=None,
             engine_options={},
-            engine=SimpleNamespace(engine_options={}),
+            engine=SimpleNamespace(engine_options={}, deleted_at=None, is_public=True),
         )
     )
 

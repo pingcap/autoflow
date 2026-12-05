@@ -15,7 +15,7 @@ from datetime import datetime
 from langfuse import Langfuse
 from langfuse.client import DatasetItemClient
 from langfuse.model import DatasetStatus
-from tenacity import retry, stop_after_attempt, wait_fixed
+from tenacity import retry, retry_if_not_exception_type, stop_after_attempt, wait_fixed
 from llama_index.llms.google_genai import GoogleGenAI
 from llama_index.llms.openai import OpenAI
 
@@ -41,6 +41,10 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_METRICS = ["toxicity", "language"]
 DEFAULT_TIDB_AI_CHAT_ENGINE = "default"
+
+
+class EvaluationConfigurationError(ValueError):
+    pass
 
 
 @contextmanager
@@ -180,6 +184,9 @@ class Evaluation:
             messages = [{"role": "user", "content": item["query"]}]
             try:
                 response, _ = self._generate_answer_by_tidb_ai(messages)
+            except EvaluationConfigurationError:
+                # A missing deployment credential is independent of the dataset rows.
+                raise
             except Exception:
                 logger.warning("Evaluation answer unavailable")
                 errored_queries.add(fingerprint)
@@ -324,12 +331,14 @@ class Evaluation:
         return sample_data
 
     def _chat_request_headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
-        if settings.TIDB_AI_API_KEY:
-            headers["Authorization"] = (
-                f"Bearer {settings.TIDB_AI_API_KEY.get_secret_value()}"
+        if not settings.TIDB_AI_API_KEY:
+            raise EvaluationConfigurationError(
+                "A scoped chat API key is required for evaluation"
             )
-        return headers
+        return {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {settings.TIDB_AI_API_KEY.get_secret_value()}",
+        }
 
     def _post_chat(self, messages: list, *, evaluation_origin: bool = False):
         headers = self._chat_request_headers()
@@ -351,7 +360,11 @@ class Evaluation:
         response.raise_for_status()
         return response
 
-    @retry(stop=stop_after_attempt(2), wait=wait_fixed(5))
+    @retry(
+        retry=retry_if_not_exception_type(EvaluationConfigurationError),
+        stop=stop_after_attempt(2),
+        wait=wait_fixed(5),
+    )
     def _generate_answer_by_tidb_ai(self, messages: list) -> (str, str):
         response = self._post_chat(messages, evaluation_origin=True)
         data = response.json()

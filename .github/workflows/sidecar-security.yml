@@ -3,12 +3,14 @@ on:
   pull_request:
     paths:
       - 'backend/local_embedding_reranker/**'
+      - '.github/scripts/security_sidecar_smoke.py'
       - '.github/scripts/check_bundled_models.py'
       - '.github/workflows/sidecar-security.yml'
   push:
     branches: [main]
     paths:
       - 'backend/local_embedding_reranker/**'
+      - '.github/scripts/security_sidecar_smoke.py'
       - '.github/scripts/check_bundled_models.py'
       - '.github/workflows/sidecar-security.yml'
 permissions:
@@ -21,11 +23,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Build model service with pinned weights
-        run: docker build -t autoflow-local-model-test backend/local_embedding_reranker
-      - name: Run both bundled models offline
+      - name: Build locked model-service runtime
+        run: docker build --tag autoflow-sidecar-security-test backend/local_embedding_reranker
+      - name: Verify container boundary and both approved models
+        run: python .github/scripts/security_sidecar_smoke.py
+
+      - name: Run both bundled models without external network access
         run: >
           docker run --rm -i --network none --memory 8g --cpus 2
           --cap-drop ALL --security-opt no-new-privileges
           --env PRE_LOAD_DEFAULT_EMBEDDING_MODEL=false
-          --entrypoint python autoflow-local-model-test - < .github/scripts/check_bundled_models.py
+          --entrypoint python autoflow-sidecar-security-test - < .github/scripts/check_bundled_models.py

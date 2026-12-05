@@ -5,11 +5,11 @@ from pydantic import BaseModel
 
 from app.models import ChatMessage, Chat
 from app.rag.chat.source_visibility import (
-    chat_sources_visible,
     message_for_reader,
     chat_for_reader,
 )
 from app.rag.types import ChatEventType, ChatMessageSate
+from app.rag.chat.public_options import chat_sources_visible
 
 
 class ChatStreamPayload:

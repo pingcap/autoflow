@@ -6,6 +6,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import time
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -29,9 +30,15 @@ class GenerationLimits(BaseModel):
     ip_concurrent: int = Field(default=5, ge=1, le=100, strict=True)
     user_concurrent: int = Field(default=2, ge=1, le=20, strict=True)
     guest_concurrent: int = Field(default=1, ge=1, le=20, strict=True)
+    timeout_seconds: int = Field(default=180, ge=10, le=600, strict=True)
+    provider_calls_per_request: int = Field(default=16, ge=1, le=64, strict=True)
 
 
 class GenerationUnavailable(RuntimeError):
+    pass
+
+
+class GenerationExpired(TimeoutError):
     pass
 
 
@@ -101,7 +108,14 @@ class GenerationLease:
     limiter: "GenerationLimiter" = field(repr=False)
     keys: list[str] = field(repr=False)
     token: str = field(repr=False)
+    deadline: float
     closed: bool = False
+
+    def remaining(self):
+        remaining = self.deadline - time.monotonic()
+        if self.closed or remaining <= 0:
+            raise GenerationExpired("Generation deadline exceeded")
+        return remaining
 
     def close(self):
         if self.closed:
@@ -180,11 +194,13 @@ class GenerationLimiter:
                 10,
                 *keys,
                 json.dumps(limits),
-                300_000,  # Recover a stale lease after five minutes if a worker dies.
+                (policy.timeout_seconds + 120) * 1000,
                 token,
             )
         except RedisError:
             raise GenerationUnavailable("Generation temporarily unavailable") from None
         if result[0] != 1:
             raise GenerationRateLimited(result[1])
-        return GenerationLease(self, keys, token)
+        return GenerationLease(
+            self, keys, token, time.monotonic() + policy.timeout_seconds
+        )

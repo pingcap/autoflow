@@ -3,13 +3,14 @@ from functools import partial
 from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlmodel import select
 
 from app.api.deps import OptionalUserDep, SessionDep
-from app.rag.chat.source_visibility import sources_visible
+from app.rag.chat.public_options import sources_visible
+from app.security.audit import data_read
 from app.file_storage import get_file_storage
 from app.models import (
     Chat,
@@ -45,8 +46,13 @@ class UploadResponse(StreamingResponse):
 
 
 @router.get("/documents/{doc_id}/download")
+@data_read
 def download_file(
-    doc_id: int, session: SessionDep, user: OptionalUserDep, chat_id: UUID | None = None
+    request: Request,
+    doc_id: int,
+    session: SessionDep,
+    user: OptionalUserDep,
+    chat_id: UUID | None = None,
 ):
     missing = HTTPException(status_code=404, detail="File not found")
     query = (
@@ -71,6 +77,15 @@ def download_file(
         visible = Chat.visibility == ChatVisibility.PUBLIC
         if verified:
             visible = or_(visible, Chat.user_id == user.id)
+        # Same guest rule as app.auth.chat_access.can_continue_chat: only an
+        # h2 guest-session fingerprint (never a published legacy browser ID)
+        # reaches that session's private guest chats.
+        browser_id = getattr(request.state, "browser_id", None)
+        if browser_id and str(browser_id).startswith("h2."):
+            visible = or_(
+                visible,
+                and_(Chat.user_id.is_(None), Chat.browser_id == browser_id),
+            )
         query = (
             query.add_columns(Chat.engine_options, ChatEngine.engine_options)
             .join(Chat, Chat.id == chat_id)

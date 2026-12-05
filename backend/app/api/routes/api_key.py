@@ -2,20 +2,23 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from fastapi_pagination import Page, Params
 from pydantic import BaseModel, Field
 from sqlmodel import select
 
+from app.auth.key_policy import ApiKeyGrant
+from app.security.audit import audit_context
+from fastapi_pagination import Params, Page
+
 from app.api.deps import AdminSessionDep, AsyncSessionDep
 from app.auth.api_keys import api_key_manager
-from app.auth.key_policy import ApiKeyGrant
 from app.models import ChatEngine, KnowledgeBase, PublicApiKey
 
 router = APIRouter()
 
 
 def key_request_id(response: Response) -> UUID:
-    request_id = uuid4()
+    context = audit_context.get()
+    request_id = UUID(context.request_id) if context else uuid4()
     response.headers["X-Request-ID"] = str(request_id)
     return request_id
 

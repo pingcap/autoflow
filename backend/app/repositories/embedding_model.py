@@ -1,4 +1,5 @@
 from uuid import UUID
+from app.security.provider_config import validate_provider_write
 from typing import Optional, Type
 
 from fastapi_pagination import Params, Page
@@ -56,6 +57,7 @@ class EmbeddingModelRepo(BaseRepo):
         create: EmbeddingModelCreate,
         actor_id: UUID | None = None,
     ):
+        create.config = validate_provider_write("embedding", create)
         # If there is currently no model, the first model will be
         # set as the default model.
         defaults = lock_model_defaults(session, EmbeddingModel)

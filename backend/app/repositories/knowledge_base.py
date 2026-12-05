@@ -34,7 +34,7 @@ from app.models.knowledge_base import (
 from app.repositories.base_repo import BaseRepo
 from app.repositories.chunk import ChunkRepo
 from app.repositories.graph import get_kb_graph_repo
-from app.staff_action import create_staff_action_log
+from app.staff_action import record_admin_change
 
 
 def _update_history(values: dict) -> dict:
@@ -117,19 +117,28 @@ class KnowledgeBaseRepo(BaseRepo):
     def create(self, session: Session, obj: KnowledgeBase) -> KnowledgeBase:
         session.add(obj)
         session.flush()
-        create_staff_action_log(
+        entry = record_admin_change(
             session,
             "create_knowledge_base",
             obj.__tablename__,
             obj.id,
-            before={},
-            after={
-                "actor_id": str(obj.created_by) if obj.created_by else None,
-                "active": True,
-                "data_source_count": len(obj.data_sources),
+            obj.created_by,
+            obj.model_fields_set
+            & {
+                "name",
+                "description",
+                "index_methods",
+                "llm_id",
+                "embedding_model_id",
+                "chunking_config",
             },
-            commit=False,
         )
+        entry.knowledge_base_id = obj.id
+        entry.after = {
+            "actor_id": entry.actor_id,
+            "active": True,
+            "data_source_count": len(obj.data_sources),
+        }
         session.commit()
         session.refresh(obj)
         return obj
@@ -168,19 +177,17 @@ class KnowledgeBaseRepo(BaseRepo):
                 flag_modified(kb, field)
             if actor_id is not None:
                 kb.updated_by = actor_id
-            create_staff_action_log(
+            entry = record_admin_change(
                 session,
                 "update_knowledge_base",
                 kb.__tablename__,
                 kb.id,
-                before=_update_history(previous),
-                after={
-                    **_update_history(changes),
-                    "actor_id": str(actor_id) if actor_id else None,
-                    "fields": sorted(changes),
-                },
-                commit=False,
+                actor_id,
+                changes.keys(),
             )
+            entry.knowledge_base_id = kb.id
+            entry.before = _update_history(previous)
+            entry.after = {**entry.after, **_update_history(changes)}
         session.commit()
         session.refresh(kb)
         return kb
@@ -216,15 +223,17 @@ class KnowledgeBaseRepo(BaseRepo):
         knowledge_base.deleted_at = datetime.now(UTC)
         knowledge_base.deleted_by = actor_id
         session.add(knowledge_base)
-        create_staff_action_log(
+        entry = record_admin_change(
             session,
             "delete_knowledge_base",
             knowledge_base.__tablename__,
             knowledge_base.id,
-            before={"active": True},
-            after={"actor_id": str(actor_id) if actor_id else None, "active": False},
-            commit=False,
+            actor_id,
+            ["deleted_at", "deleted_by"],
         )
+        entry.knowledge_base_id = knowledge_base.id
+        entry.before = {"active": True}
+        entry.after = {"actor_id": entry.actor_id, "active": False}
         session.commit()
 
     def get_index_overview(self, session: Session, kb: KnowledgeBase) -> dict:
@@ -504,15 +513,16 @@ class KnowledgeBaseRepo(BaseRepo):
             kb.data_sources.append(data_source)
             session.add(kb)
             session.flush()
-            create_staff_action_log(
+            entry = record_admin_change(
                 session,
                 "attach_knowledge_base_source",
                 kb.__tablename__,
                 kb.id,
-                before={},
-                after={"actor_id": str(actor_id), "data_source_id": data_source.id},
-                commit=False,
+                actor_id,
+                {"data_source_id"},
             )
+            entry.knowledge_base_id = kb.id
+            entry.after = {"actor_id": entry.actor_id, "data_source_id": data_source.id}
             session.commit()
         except Exception:
             session.rollback()

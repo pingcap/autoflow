@@ -17,7 +17,7 @@ RUN groupadd --gid 10001 autoflow \
     && install -d -m 0700 -o autoflow -g autoflow /shared/data \
     && python -c 'import nltk; [nltk.download(name, download_dir="/opt/nltk_data", raise_on_error=True) for name in ("stopwords", "punkt", "punkt_tab")]'
 EXPOSE 8080
-CMD ["sh", "-c", "exec uvicorn app.api_server:app --host 0.0.0.0 --port \"${AUTOFLOW_PORT}\" --workers \"${WEB_CONCURRENCY}\""]
+CMD ["sh", "-c", "exec uvicorn app.api_server:app --host 0.0.0.0 --port \"${AUTOFLOW_PORT}\" --no-proxy-headers --workers \"${WEB_CONCURRENCY}\""]
 
 FROM runtime AS api
 COPY . /app/

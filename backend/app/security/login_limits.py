@@ -3,7 +3,6 @@
 import asyncio
 import hashlib
 import hmac
-import ipaddress
 import logging
 from functools import lru_cache
 from collections.abc import AsyncIterator
@@ -16,32 +15,25 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.logger import PASSWORD_LOGIN_EVENT
+from app.security.generation import client_ip, get_quota_redis
+from app.security.generation_limits import ip_bucket
 
 
 logger = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=1)
-def get_login_redis() -> Redis:
-    url = settings.LOGIN_REDIS_URL
+def dedicated_login_redis():
     return Redis.from_url(
-        url.get_secret_value() if url else settings.CELERY_BROKER_URL,
+        settings.LOGIN_REDIS_URL.get_secret_value(),
         socket_connect_timeout=2,
         socket_timeout=2,
         max_connections=40,
     )
 
 
-def ip_bucket(peer: str) -> str:
-    try:
-        address = ipaddress.ip_address(peer)
-    except ValueError:
-        return "unknown"
-    if isinstance(address, ipaddress.IPv6Address):
-        if address.ipv4_mapped:
-            return str(address.ipv4_mapped)
-        return str(ipaddress.ip_network(f"{address}/64", strict=False))
-    return str(address)
+def get_login_redis():
+    return dedicated_login_redis() if settings.LOGIN_REDIS_URL else get_quota_redis()
 
 
 # Both keys share a cluster slot. Each expires one minute after its first use.
@@ -63,16 +55,19 @@ return 0
 
 def login_ref(kind: str, identity: str) -> str:
     data = f"autoflow-login-v1\0{kind}:{identity}".encode()
-    return hmac.new(settings.SECRET_KEY.encode(), data, hashlib.sha256).hexdigest()
+    return hmac.new(
+        settings.SECRET_KEY.get_secret_value().encode(), data, hashlib.sha256
+    ).hexdigest()
 
 
 def reserve_login(account: str, peer: str) -> None:
+    prefix = "af:login:{" + settings.GENERATION_QUOTA_NAMESPACE + "}:v1:"
     try:
         retry = get_login_redis().eval(
             RESERVE,
             2,
-            "af:login:{autoflow}:v1:account:" + login_ref("account", account),
-            "af:login:{autoflow}:v1:ip:" + login_ref("ip", ip_bucket(peer)),
+            prefix + "account:" + login_ref("account", account),
+            prefix + "ip:" + login_ref("ip", ip_bucket(peer)),
             10,
             60,
         )
@@ -94,8 +89,7 @@ async def admit_password_login(request: Request) -> AsyncIterator[None]:
     form = await request.form()
     raw = form.get("username")
     account = raw.strip().casefold() if isinstance(raw, str) and len(raw) <= 320 else ""
-    # The ASGI server resolves forwarded addresses only from its trusted proxies.
-    peer = request.client.host if request.client else "unknown"
+    peer = client_ip(request, settings.GENERATION_TRUSTED_PROXY_CIDRS)
     status = 500
     try:
         await run_in_threadpool(reserve_login, account, peer)

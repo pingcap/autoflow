@@ -5,11 +5,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
 import time
+from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
 import pytest
 
+from app.core.config import settings
 from app.rag.chat import external_stream as stream
 
 
@@ -48,7 +50,9 @@ def engine(body=b"", *, status=200, headers=None, delay=0, pause_after=None):
     )
     thread.start()
     try:
-        yield f"http://127.0.0.1:{server.server_port}/answer", requests, resume
+        origin = f"http://127.0.0.1:{server.server_port}"
+        with patch.object(settings, "EXTERNAL_ENGINE_ALLOWED_ORIGINS", [origin]):
+            yield origin + "/answer", requests, resume
     finally:
         resume.set()
         server.shutdown()
@@ -205,15 +209,15 @@ def test_external_chat_persists_the_answer_and_emits_only_application_events(
     flow.db_session.commit.assert_called_once()
 
 
-def test_request_logging_omits_the_configured_path_and_query(caplog):
+def test_request_logging_omits_the_configured_path(caplog):
     import logging
 
     with engine(b'0:"answer"\n') as (url, _, _):
         with caplog.at_level(logging.INFO):
-            assert list(stream.external_answer_parts(url + "?mode=fixture", {})) == [
-                stream.ExternalPart(text="answer")
-            ]
-    assert "mode=fixture" not in caplog.text
+            assert list(
+                stream.external_answer_parts(url + "/fixture-resource", {})
+            ) == [stream.ExternalPart(text="answer")]
+    assert "fixture-resource" not in caplog.text
 
 
 def test_task_links_preserve_the_service_path_and_omit_private_endpoint_components():
@@ -260,3 +264,48 @@ def test_hidden_source_policy_omits_stored_task_references_without_changing_the_
     assert message.meta["Lang"] == "English"
     assert reader.trace_url is None
     assert message_for_reader(message, True).meta["task_id"] == reference
+
+
+def test_stream_enforces_registered_origin_and_shares_the_active_generation_allowance(
+    monkeypatch,
+):
+    from unittest.mock import Mock
+    from app.security.provider_config import ProviderConfigurationError
+
+    with engine(b'0:"answer"\n') as (url, calls, _):
+        scope = Mock()
+        scope.before_outbound.return_value = 3
+        token = stream.current_generation.set(scope)
+        try:
+            assert list(stream.external_answer_parts(url, {})) == [
+                stream.ExternalPart(text="answer")
+            ]
+            scope.before_outbound.assert_called_once()
+            assert scope.check.called
+            monkeypatch.setattr(settings, "EXTERNAL_ENGINE_ALLOWED_ORIGINS", [])
+            with pytest.raises(ProviderConfigurationError):
+                list(stream.external_answer_parts(url, {}))
+            scope.before_outbound.assert_called_once()
+            assert len(calls) == 1
+        finally:
+            stream.current_generation.reset(token)
+
+
+def test_revoked_generation_stops_a_live_external_stream_before_another_part():
+    from unittest.mock import Mock
+    from app.security.generation_limits import GenerationExpired
+
+    first = b'0:"first"\n'
+    with engine(first + b'0:"second"\n', pause_after=len(first)) as (url, _, _):
+        scope = Mock()
+        scope.before_outbound.return_value = 2
+        token = stream.current_generation.set(scope)
+        answer = stream.external_answer_parts(url, {})
+        try:
+            assert next(answer) == stream.ExternalPart(text="first")
+            scope.check.side_effect = GenerationExpired("Stopped")
+            with pytest.raises(GenerationExpired):
+                next(answer)
+        finally:
+            answer.close()
+            stream.current_generation.reset(token)

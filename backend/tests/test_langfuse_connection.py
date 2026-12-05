@@ -7,8 +7,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core.config import settings
 from app.api import deps
+from app.core.config import settings
 from app.api.admin_routes import langfuse
 
 

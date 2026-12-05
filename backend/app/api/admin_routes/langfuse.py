@@ -7,10 +7,8 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field, SecretStr, ValidationError, WrapValidator
 
 from app.api.deps import AdminSessionDep, CurrentSuperuserDep, SessionDep
-from sqlmodel import select
-from app.models import SiteSetting
-from app.security.crawl_http import checked_url, origin
-from app.staff_action import create_staff_action_log
+from app.security.audit import make_audit_record
+from app.security.provider_config import endpoint_origin
 from app.security.langfuse_settings import (
     CONFIG_NAME,
     ConfigurationConflict,
@@ -106,29 +104,20 @@ def update_langfuse(
         fields = ["host", "public_key"]
         if request.secret_key is not None or request.clear_secret:
             fields.append("credentials")
-        setting_id = session.exec(
-            select(SiteSetting.id).where(SiteSetting.name == CONFIG_NAME)
-        ).one()
-        create_staff_action_log(
-            session,
-            "update_tracing_setting",
-            "site_settings",
-            setting_id,
-            {
-                "origin": (
-                    origin(checked_url(previous["host"]))
-                    if previous["registered"]
-                    else None
-                )
-            },
-            {
-                "origin": origin(checked_url(result["host"])),
-                "configured": result["configured"],
-                "actor_id": str(user.id),
-                "fields": fields,
-            },
-            commit=False,
+        record = make_audit_record(
+            "update_tracing_setting", "site_settings", CONFIG_NAME, fields
         )
+        record.actor_id = str(user.id)
+        record.before = {
+            "origin": endpoint_origin(previous["host"])
+            if previous["registered"]
+            else None
+        }
+        record.after = {
+            "origin": endpoint_origin(result["host"]),
+            "configured": result["configured"],
+        }
+        session.add(record)
         session.commit()
         return result
     except ConfigurationConflict as error:

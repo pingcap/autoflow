@@ -1,7 +1,7 @@
-import base64
 import enum
+import base64
+import hashlib
 import json
-import warnings
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
@@ -10,16 +10,15 @@ from pydantic import (
     Field,
     HttpUrl,
     SecretStr,
-    ValidationInfo,
-    field_validator,
     computed_field,
+    field_validator,
     model_validator,
 )
 from pydantic_core import MultiHostUrl
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing_extensions import Self
-
 from app.security.generation_limits import GenerationLimits
+from app.security.chat_challenge import ChatChallengeConfig
 from app.utils.aes import validate_separate_keys
 
 
@@ -31,6 +30,7 @@ class Environment(str, enum.Enum):
 
 class AdminRole(str, enum.Enum):
     USAGE_ANALYST = "usage_analyst"
+    MODEL_OPERATOR = "model_operator"
     KNOWLEDGE_BASE_OPERATOR = "knowledge_base_operator"
 
 
@@ -42,7 +42,7 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
     API_V1_STR: str = "/api/v1"
-    SECRET_KEY: str
+    SECRET_KEY: SecretStr
     DATA_ENCRYPTION_KEY: SecretStr
     SIDECAR_AUTH_TOKEN: SecretStr | None = None
     LOCAL_MODEL_SERVICE_ORIGIN: str = "http://local-embedding-reranker:5001"
@@ -59,55 +59,12 @@ class Settings(BaseSettings):
     SESSION_COOKIE_MAX_AGE: int = Field(default=3600 * 24, ge=60, le=3600 * 24 * 90)
     SESSION_COOKIE_SECURE: bool = True
 
-    @field_validator("SESSION_COOKIE_SECURE")
-    @classmethod
-    def _validate_session_cookie_secure(
-        cls, secure: bool, info: ValidationInfo
-    ) -> bool:
-        if not secure and info.data.get("ENVIRONMENT") != Environment.LOCAL:
-            raise ValueError("Secure cookies are required outside local development.")
-        return secure
-
-    CRAWLER_ALLOWED_PRIVATE_ORIGINS: list[str] = Field(
-        default_factory=list, max_length=100
-    )
-
-    LANGFUSE_ALLOWED_ORIGINS: list[str] = Field(default_factory=list, max_length=100)
-
-    VERIFICATION_ALLOWED_ORIGINS: list[str] = Field(
-        default_factory=list, max_length=100
-    )
-    RERANKER_ALLOWED_ORIGINS: list[str] = Field(default_factory=list, max_length=100)
-
-    @field_validator(
-        "CRAWLER_ALLOWED_PRIVATE_ORIGINS",
-        "LANGFUSE_ALLOWED_ORIGINS",
-        "VERIFICATION_ALLOWED_ORIGINS",
-        "RERANKER_ALLOWED_ORIGINS",
-    )
-    @classmethod
-    def validate_exact_origins(cls, values):
-        for value in values:
-            parsed = urlsplit(value)
-            if (
-                parsed.scheme not in {"http", "https"}
-                or not parsed.hostname
-                or parsed.username is not None
-                or parsed.password is not None
-                or parsed.path not in {"", "/"}
-                or parsed.query
-                or parsed.fragment
-                or "*" in value
-                or "\\" in value
-                or any(ord(c) < 33 for c in value)
-            ):
-                raise ValueError("Expected an exact HTTP(S) origin")
-            # Parsing the port also rejects malformed or out-of-range values.
-            _ = parsed.port
-        return values
-
+    # UTC Unix timestamp of this upgrade, shared by every API replica.
+    BROWSER_V2_MIGRATION_STARTED_AT: int | None = Field(default=None, ge=0)
     BROWSER_ID_COOKIE_NAME: str = "bid"
-    BROWSER_ID_COOKIE_MAX_AGE: int = 3600 * 24 * 365 * 2
+    BROWSER_ID_COOKIE_MAX_AGE: int = Field(
+        default=3600 * 24 * 14, ge=60, le=3600 * 24 * 90
+    )
 
     @property
     def openapi_url(self) -> str | None:
@@ -126,32 +83,72 @@ class Settings(BaseSettings):
 
     @field_validator("BACKEND_CORS_ORIGINS", mode="before")
     @classmethod
-    def _validate_cors_origins(cls, value):
-        if isinstance(value, str):
-            if value.lstrip().startswith("["):
-                value = json.loads(value)
+    def cors_origins_must_be_exact(cls, values):
+        from app.security.csrf import canonical_origin
+
+        if isinstance(values, str):
+            if values.lstrip().startswith("["):
+                values = json.loads(values)
             else:
-                value = [origin.strip() for origin in value.split(",")]
-        if not isinstance(value, list):
-            raise ValueError("Expected a list of HTTP(S) origins")
-        return cls.validate_exact_origins([str(origin) for origin in value])
+                values = [origin.strip() for origin in values.split(",")]
+        if not isinstance(values, list) or len(values) > 100:
+            raise ValueError("CORS requires a bounded list of exact origins")
+        return [AnyUrl(canonical_origin(str(value))) for value in values]
 
     @field_validator("BACKEND_CORS_ORIGIN_REGEXP")
     @classmethod
-    def _ignore_cors_regex(cls, value: str | None) -> None:
+    def reject_cors_regex(cls, value):
         if value:
-            warnings.warn(
-                "BACKEND_CORS_ORIGIN_REGEXP is ignored. Register exact browser "
-                "origins in BACKEND_CORS_ORIGINS.",
-                UserWarning,
-                stacklevel=2,
+            raise ValueError(
+                "Use exact BACKEND_CORS_ORIGINS instead of a regular expression"
             )
         return None
+
+    # Exact additional origins trusted by the deployment operator, never by API input.
+    PROVIDER_ALLOWED_ORIGINS: list[str] = []
+    LANGFUSE_ALLOWED_ORIGINS: list[str] = []
+    EXTERNAL_ENGINE_ALLOWED_ORIGINS: list[str] = []
+    VERIFICATION_ALLOWED_ORIGINS: list[str] = []
+    RERANKER_ALLOWED_ORIGINS: list[str] = []
+    CRAWLER_ALLOWED_PRIVATE_ORIGINS: list[str] = []
+
+    @field_validator(
+        "PROVIDER_ALLOWED_ORIGINS",
+        "CRAWLER_ALLOWED_PRIVATE_ORIGINS",
+        "LANGFUSE_ALLOWED_ORIGINS",
+        "EXTERNAL_ENGINE_ALLOWED_ORIGINS",
+        "VERIFICATION_ALLOWED_ORIGINS",
+        "RERANKER_ALLOWED_ORIGINS",
+    )
+    @classmethod
+    def provider_origins_must_be_exact(cls, values):
+        if len(values) > 100:
+            raise ValueError("Too many provider origins")
+        for value in values:
+            parsed = urlsplit(value)
+            if (
+                parsed.scheme not in {"http", "https"}
+                or not parsed.hostname
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.path not in {"", "/"}
+                or parsed.query
+                or parsed.fragment
+                or "*" in value
+                or "\\" in value
+                or any(ord(char) < 33 for char in value)
+            ):
+                raise ValueError(
+                    "Provider origins must be exact HTTP(S) origins without paths or credentials"
+                )
+            _ = parsed.port
+        return values
 
     PROJECT_NAME: str = "TiDB.AI"
     SENTRY_DSN: HttpUrl | None = None
     SENTRY_TRACES_SAMPLE_RATE: float = 1.0
-    # Retained for configuration compatibility. Profiles use a separate envelope.
+    # Kept for configuration compatibility. Profiles remain disabled until their
+    # separate envelope has a verified privacy boundary (see security/telemetry).
     SENTRY_PROFILES_SAMPLE_RATE: float = 0.0
 
     @model_validator(mode="after")
@@ -173,16 +170,46 @@ class Settings(BaseSettings):
     TIDB_DATABASE: str
     TIDB_SSL: bool = True
 
+    @model_validator(mode="after")
+    def _require_deployment_database_credentials(self) -> Self:
+        if self.ENVIRONMENT == Environment.LOCAL:
+            return self
+        user = self.TIDB_USER.strip()
+        # TiDB Cloud prefixes the database username with the cluster identifier.
+        if not user or user.lower().rsplit(".", 1)[-1] == "root":
+            raise ValueError(
+                "Set TIDB_USER to a dedicated application database account"
+            )
+        if not self.TIDB_PASSWORD.get_secret_value().strip():
+            raise ValueError("Set TIDB_PASSWORD for the application database account")
+        return self
+
     ENABLE_QUESTION_CACHE: bool = False
 
     LOGIN_REDIS_URL: SecretStr | None = None
-    GENERATION_REDIS_URL: SecretStr | None = None
+    CELERY_BROKER_URL: str = "redis://redis:6379/0"
+    CELERY_RESULT_BACKEND: str = "redis://redis:6379/0"
+
     GENERATION_LIMITS: GenerationLimits = Field(default_factory=GenerationLimits)
+    CHAT_RECAPTCHA: ChatChallengeConfig | None = None
+    GENERATION_REDIS_URL: SecretStr | None = None
     GENERATION_QUOTA_NAMESPACE: str = Field(
         default="autoflow", pattern=r"^[a-zA-Z0-9_-]{1,32}$"
     )
-    CELERY_BROKER_URL: str = "redis://redis:6379/0"
-    CELERY_RESULT_BACKEND: str = "redis://redis:6379/0"
+    GENERATION_TRUSTED_PROXY_CIDRS: list[str] = Field(default_factory=list)
+
+    @field_validator("GENERATION_TRUSTED_PROXY_CIDRS")
+    @classmethod
+    def validate_generation_proxies(cls, values):
+        import ipaddress
+
+        if len(values) > 32:
+            raise ValueError("Too many trusted proxies")
+        for value in values:
+            network = ipaddress.ip_network(value, strict=True)
+            if network.prefixlen == 0:
+                raise ValueError("A trusted proxy must not include every address")
+        return values
 
     TIDB_AI_CHAT_ENDPOINT: str | None = None
     TIDB_AI_API_KEY: SecretStr | None = None
@@ -195,21 +222,7 @@ class Settings(BaseSettings):
     EMBEDDING_DIMS: int = 1536
     EMBEDDING_MAX_TOKENS: int = 2048
 
-    EVALUATION_OPENAI_API_KEY: str | None = None
-
-    @model_validator(mode="after")
-    def _require_deployment_database_credentials(self) -> Self:
-        if self.ENVIRONMENT == Environment.LOCAL:
-            return self
-        # TiDB Cloud prefixes usernames with the cluster identifier.
-        username = self.TIDB_USER.strip()
-        if not username or username.rsplit(".", 1)[-1].lower() == "root":
-            raise ValueError(
-                "Set TIDB_USER to a dedicated application database account"
-            )
-        if not self.TIDB_PASSWORD.get_secret_value().strip():
-            raise ValueError("Set TIDB_PASSWORD for the application database account")
-        return self
+    EVALUATION_OPENAI_API_KEY: SecretStr | None = None
 
     def _database_uri(self, scheme: str) -> MultiHostUrl:
         return MultiHostUrl.build(
@@ -232,19 +245,19 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_secrets(self) -> Self:
-        secret = self.SECRET_KEY
+        if self.ENVIRONMENT != Environment.LOCAL and not self.SESSION_COOKIE_SECURE:
+            raise ValueError("Secure cookies are required outside local development.")
+        secret = self.SECRET_KEY.get_secret_value()
         if not secret:
             raise ValueError(
                 "Please set a secret key using the SECRET_KEY environment variable."
             )
 
-        min_length = 32
-        if len(secret.encode()) < min_length:
-            message = (
-                "The SECRET_KEY is too short, "
-                f"please use a longer secret, at least {min_length} characters."
-            )
-            raise ValueError(message)
+        if (
+            hashlib.sha256(secret.encode()).hexdigest()
+            == "ddb3bf032f1cf4833b5fdfbdd6dba219974500c3fdce7f57586874018a8fac6a"
+        ):
+            raise ValueError("The retired example signing key must be replaced")
         try:
             encryption_key = base64.b64decode(
                 self.DATA_ENCRYPTION_KEY.get_secret_value(), validate=True
@@ -258,6 +271,14 @@ class Settings(BaseSettings):
                 "DATA_ENCRYPTION_KEY must contain 32 securely generated bytes"
             )
         validate_separate_keys(encryption_key, secret.encode())
+
+        min_length = 32
+        if len(secret.encode()) < min_length:
+            message = (
+                "The SECRET_KEY is too short, "
+                f"please use a longer secret, at least {min_length} characters."
+            )
+            raise ValueError(message)
         return self
 
 

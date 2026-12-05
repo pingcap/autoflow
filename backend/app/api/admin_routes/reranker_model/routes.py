@@ -1,3 +1,4 @@
+from app.security.provider_config import ProviderConfigurationError
 from typing import List
 
 from fastapi import Depends, APIRouter
@@ -6,7 +7,7 @@ from pydantic import BaseModel
 from llama_index.core.schema import NodeWithScore, TextNode
 
 from app.api.admin_routes.llm.routes import LLMTestResult
-from app.api.deps import AdminSessionDep, CurrentSuperuserDep, SessionDep
+from app.api.deps import ModelOperatorDep, SessionDep
 from app.models import RerankerModel, AdminRerankerModel
 from app.models.reranker_model import RerankerModelUpdate
 from app.repositories.reranker_model import reranker_model_repo
@@ -21,7 +22,7 @@ router = APIRouter()
 
 @router.get("/admin/reranker-models/providers/options")
 def list_reranker_model_provider_options(
-    user: CurrentSuperuserDep,
+    user: ModelOperatorDep,
 ) -> List[RerankerProviderOption]:
     return reranker_provider_options
 
@@ -29,7 +30,7 @@ def list_reranker_model_provider_options(
 @router.get("/admin/reranker-models")
 def list_reranker_models(
     db_session: SessionDep,
-    user: CurrentSuperuserDep,
+    user: ModelOperatorDep,
     params: Params = Depends(),
 ) -> Page[AdminRerankerModel]:
     return reranker_model_repo.paginate(db_session, params)
@@ -42,7 +43,7 @@ class RerankerModelTestResult(BaseModel):
 
 @router.post("/admin/reranker-models/test")
 def test_reranker_model(
-    db_reranker_model: RerankerModel, user: CurrentSuperuserDep
+    db_reranker_model: RerankerModel, user: ModelOperatorDep
 ) -> LLMTestResult:
     try:
         reranker = resolve_reranker(
@@ -81,16 +82,20 @@ def test_reranker_model(
         success = True
         error = ""
     except Exception as e:
-        logger.warning("Model test failed (%s)", type(e).__name__)
+        logger.info("Model test failed", extra={"error_type": type(e).__name__})
         success = False
-        error = "Model test failed. Check the endpoint, credentials and model configuration."
+        error = (
+            str(e)
+            if isinstance(e, ProviderConfigurationError)
+            else "Model test failed. Check the endpoint, credentials and model configuration."
+        )
     return RerankerModelTestResult(success=success, error=error)
 
 
 @router.post("/admin/reranker-models")
 def create_reranker_model(
     db_session: SessionDep,
-    user: CurrentSuperuserDep,
+    user: ModelOperatorDep,
     reranker_model: RerankerModel,
 ) -> AdminRerankerModel:
     return reranker_model_repo.create(db_session, reranker_model, actor_id=user.id)
@@ -99,7 +104,7 @@ def create_reranker_model(
 @router.get("/admin/reranker-models/{model_id}")
 def get_reranker_model(
     db_session: SessionDep,
-    user: CurrentSuperuserDep,
+    user: ModelOperatorDep,
     model_id: int,
 ) -> AdminRerankerModel:
     return reranker_model_repo.must_get(db_session, model_id)
@@ -108,7 +113,7 @@ def get_reranker_model(
 @router.put("/admin/reranker-models/{model_id}")
 def update_reranker_model(
     db_session: SessionDep,
-    user: AdminSessionDep,
+    user: ModelOperatorDep,
     model_id: int,
     model_update: RerankerModelUpdate,
 ) -> AdminRerankerModel:
@@ -119,7 +124,7 @@ def update_reranker_model(
 @router.delete("/admin/reranker-models/{model_id}")
 def delete_reranker_model(
     db_session: SessionDep,
-    user: CurrentSuperuserDep,
+    user: ModelOperatorDep,
     model_id: int,
 ) -> None:
     reranker_model = reranker_model_repo.must_get(db_session, model_id)
@@ -128,7 +133,7 @@ def delete_reranker_model(
 
 @router.put("/admin/reranker-models/{model_id}/set_default")
 def set_default_reranker_model(
-    db_session: SessionDep, user: CurrentSuperuserDep, model_id: int
+    db_session: SessionDep, user: ModelOperatorDep, model_id: int
 ) -> AdminRerankerModel:
     reranker_model = reranker_model_repo.must_get(db_session, model_id)
     return reranker_model_repo.set_default(db_session, reranker_model, actor_id=user.id)

@@ -96,7 +96,7 @@ def model_settings(is_default=False):
         model="fixture",
         vector_dimension=32,
         config={},
-        credentials=None,
+        credentials="test-only-embedding-credential",
         is_default=is_default,
     )
 

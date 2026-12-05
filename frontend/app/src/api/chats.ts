@@ -1,9 +1,10 @@
+import { chatChallengeHeaders } from '@/lib/chat-challenge';
 import type { ChatEngineOptions } from '@/api/chat-engines';
 import { type KnowledgeGraph, KnowledgeGraphEntityType, knowledgeGraphSchema } from '@/api/graph';
 import { bufferedReadableStreamTransformer } from '@/lib/buffered-readable-stream';
 import { authenticationHeaders, handleErrors, handleResponse, type Page, type PageParams, requestUrl, zodPage } from '@/lib/request';
+import { parseStreamPart } from '@/lib/stream-parts';
 import { zodJsonDate } from '@/lib/zod';
-import { parseStreamPart } from 'ai';
 import { z, type ZodType } from 'zod';
 
 type ClientEngineOptions = Omit<ChatEngineOptions, 'post_verification_token'>;
@@ -158,16 +159,17 @@ export async function getChatMessageRecommendedQuestions (chatMessageId: number,
   const response = await fetch(url, { headers, credentials: 'include' });
   const questions = await handleResponse(z.string().array())(response);
   if (generateIfMissing && response.headers.get('X-Recommendations-Cache') === 'miss') {
-    return await fetch(`${url}?refresh=false`, { method: 'POST', headers, credentials: 'include' })
+    const writeHeaders = await chatChallengeHeaders(requestUrl('/api/v1/chat-challenge'), new Headers(headers));
+    return await fetch(`${url}?refresh=false`, { method: 'POST', headers: writeHeaders, credentials: 'include' })
       .then(handleResponse(z.string().array()));
   }
   return questions;
 }
 
 export async function reloadChatMessageRecommendedQuestions (chatMessageId: number) {
-  return await fetch(requestUrl(`/api/v1/chat-messages/${chatMessageId}/recommended-questions`), {
+  return await fetch(requestUrl(`/api/v1/chat-messages/${chatMessageId}/recommended-questions?refresh=true`), {
     method: 'POST',
-    headers: await authenticationHeaders(),
+    headers: await chatChallengeHeaders(requestUrl('/api/v1/chat-challenge'), new Headers(await authenticationHeaders())),
     credentials: 'include',
   })
     .then(handleResponse(z.string().array()));
@@ -181,6 +183,7 @@ export async function* chat ({ chat_id, chat_engine, content, headers: headersIn
     headers.set(key, value);
   }
 
+  await chatChallengeHeaders(requestUrl('/api/v1/chat-challenge'), headers, signal);
   const response = await fetch(requestUrl(`/api/v1/chats`), {
     method: 'POST',
     headers,

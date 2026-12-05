@@ -1,7 +1,7 @@
 """Exercise the image entry points as their default user on an isolated network."""
 
-from pathlib import Path
 import base64
+from pathlib import Path
 import os
 import secrets
 import subprocess

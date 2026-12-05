@@ -21,10 +21,11 @@ from app.tasks.knowledge_base import (
 
 
 router = APIRouter()
+operator_router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-@router.post("/admin/knowledge_bases/{kb_id}/datasources")
+@operator_router.post("/admin/knowledge_bases/{kb_id}/datasources")
 def create_kb_datasource(
     session: SessionDep,
     user: KnowledgeBaseOperatorDep,

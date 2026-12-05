@@ -47,27 +47,20 @@ def test_cors_requires_bare_http_origins(origin):
         Settings(_env_file=None, BACKEND_CORS_ORIGINS=[origin])
 
 
-def test_legacy_regex_alone_leaves_cross_origin_access_disabled():
-    with pytest.warns(UserWarning, match="BACKEND_CORS_ORIGIN_REGEXP is ignored"):
-        settings = Settings(
-            _env_file=None, BACKEND_CORS_ORIGINS=[], BACKEND_CORS_ORIGIN_REGEXP=".*"
-        )
+def test_empty_origin_list_leaves_cross_origin_access_disabled():
+    settings = Settings(_env_file=None, BACKEND_CORS_ORIGINS=[])
     app = FastAPI()
     add_credentialed_cors(app, settings)
     response = TestClient(app).get("/", headers={"Origin": "https://widget.example"})
     assert "access-control-allow-origin" not in response.headers
 
 
-@pytest.mark.parametrize("entrypoint", ["app/api_server.py", "main.py"])
-def test_entrypoint_credentialed_origins(monkeypatch, entrypoint):
-    with pytest.warns(UserWarning, match="BACKEND_CORS_ORIGIN_REGEXP is ignored"):
-        settings = Settings(
-            _env_file=None,
-            BACKEND_CORS_ORIGINS=["https://widget.example"],
-            BACKEND_CORS_ORIGIN_REGEXP=".*",
-        )
+def test_entrypoint_credentialed_origins(monkeypatch):
+    settings = Settings(_env_file=None, BACKEND_CORS_ORIGINS=["https://widget.example"])
     monkeypatch.setattr("app.core.config.settings", settings)
-    app = run_path(str(Path(__file__).resolve().parents[1] / entrypoint))["app"]
+    app = run_path(str(Path(__file__).resolve().parents[1] / "app/api_server.py"))[
+        "app"
+    ]
     client = TestClient(app)  # Lifespan requires a database; CORS does not.
     for origin, allowed in [
         ("https://widget.example", True),

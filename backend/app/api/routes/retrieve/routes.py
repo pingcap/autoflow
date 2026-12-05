@@ -1,6 +1,7 @@
 import logging
 
 from fastapi import APIRouter
+from app.security.audit import data_read
 from app.api.deps import RetrievalUserDep, SessionDep
 from app.rag.retrievers.knowledge_graph.fusion_retriever import (
     KnowledgeGraphFusionRetriever,
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 @router.post("/retrieve/chunks")
+@data_read
 def retrieve_chunks(
     db_session: SessionDep,
     user: RetrievalUserDep,
@@ -45,6 +47,7 @@ def retrieve_chunks(
 
 
 @router.post("/retrieve/knowledge_graph")
+@data_read
 def retrieve_knowledge_graph(
     db_session: SessionDep,
     user: RetrievalUserDep,

@@ -115,3 +115,54 @@ def test_account_chat_continuation_uses_the_account():
     guest_chat = SimpleNamespace(user_id=None, deleted_at=None, browser_id="h2.fixture")
     assert can_continue_chat(guest_chat, None, "h2.fixture")
     assert not can_continue_chat(guest_chat, owner, "h2.fixture")
+
+
+def test_v2_bearer_migration_has_one_expiry_across_restarts(monkeypatch):
+    import base64
+    import hashlib
+    import secrets
+    from app.auth import browser_session
+
+    now = 1_000_000
+    legacy = "v2." + secrets.token_urlsafe(32)
+    stored = (
+        "h2."
+        + base64.urlsafe_b64encode(hashlib.sha256(legacy.encode()).digest())
+        .rstrip(b"=")
+        .decode()
+    )
+    monkeypatch.setattr(browser_session, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.setattr(settings, "BROWSER_ID_COOKIE_MAX_AGE", 300)
+    monkeypatch.setattr(settings, "BROWSER_V2_MIGRATION_STARTED_AT", now - 200)
+    app, saved = make_app(monkeypatch)
+    with TestClient(app, base_url="https://testserver") as client:
+
+        def send_legacy():
+            client.cookies.clear()
+            client.cookies.set(
+                settings.BROWSER_ID_COOKIE_NAME,
+                legacy,
+                domain="testserver.local",
+                path="/",
+            )
+            return client.post("/fixture")
+
+        migrated = send_legacy()
+        assert saved["chat"].browser_id == stored
+        assert "max-age=100" in migrated.headers["set-cookie"].lower()
+        signed = client.cookies.get(settings.BROWSER_ID_COOKIE_NAME)
+        secret = settings.SECRET_KEY.get_secret_value()
+        assert (
+            browser_session.verify_browser_session(signed, secret, 300, now + 99)
+            == stored
+        )
+        assert (
+            browser_session.verify_browser_session(signed, secret, 300, now + 100)
+            is None
+        )
+        now += 100
+        send_legacy()
+        assert saved["chat"].browser_id != stored
+        monkeypatch.setattr(settings, "BROWSER_V2_MIGRATION_STARTED_AT", None)
+        send_legacy()
+        assert saved["chat"].browser_id != stored

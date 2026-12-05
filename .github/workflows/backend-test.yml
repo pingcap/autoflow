@@ -18,6 +18,9 @@ jobs:
     name: Backend Test
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # The tokenizer opens its packaged assets with a single-link requirement.
+      UV_LINK_MODE: copy
     services:
       redis:
         image: redis:6.0.16@sha256:e6362d235a4663c2db3b5a6e614ec3b13c9b67ed59d0286feeaa07400ac52153
@@ -38,17 +41,30 @@ jobs:
         run: |
           uv run --no-sync ruff check
           uv run --no-sync ruff format --check
+      - name: Set up isolated browser and Redis test fixtures
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y redis-server
+          uv run --no-sync playwright install --with-deps chromium
       - name: Test backend policies and isolated Redis services
         env:
-          TIDB_USER: test_service
+          ENVIRONMENT: local
+          TIDB_HOST: '127.0.0.1'
           TIDB_DATABASE: test
+          TIDB_USER: security_test
+          TIDB_SSL: 'false'
+          OTEL_SDK_DISABLED: 'true'
+          DEEPEVAL_TELEMETRY_OPT_OUT: 'YES'
           LITELLM_LOCAL_MODEL_COST_MAP: 'True'
           AUTOFLOW_TEST_BROKER_ACL: '1'
           AUTOFLOW_TEST_LOGIN_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
         run: |
           SECRET_KEY="$(uv run --no-sync python -c 'import secrets;print(secrets.token_hex(32))')"
-          DATA_ENCRYPTION_KEY="$(openssl rand -base64 32)"
-          TIDB_PASSWORD="$(openssl rand -hex 32)"
+          DATA_ENCRYPTION_KEY="$(uv run --no-sync python -c 'import base64,secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())')"
+          TIDB_PASSWORD="$(uv run --no-sync python -c 'import secrets;print(secrets.token_hex(32))')"
           export SECRET_KEY DATA_ENCRYPTION_KEY TIDB_PASSWORD
           # The provider compatibility tests require live models and provider credentials.
-          uv run --no-sync python -m pytest -q -o log_cli=false tests --ignore=tests/test_llms.py
+          uv run --no-sync python -m pytest -q -o log_cli=false tests --ignore=tests/test_llms.py --ignore=tests/tidb_security --ignore=tests/security
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run --no-sync python -m pytest -q -o log_cli=false tests/security
+      - name: Verify TiDB policies with the owned database fixture
+        run: uv run --no-sync python scripts/test_security_tidb.py

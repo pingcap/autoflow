@@ -9,7 +9,7 @@ from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.auth.api_keys import api_key_manager
-from app.auth.db import UserDatabase
+from app.auth.db import RevokingUserDatabase
 from app.auth.key_policy import ApiKeyGrant
 from app.models import ApiKey, StaffActionLog, User, UserSession
 
@@ -67,7 +67,7 @@ async def check_history_failure_and_reset(database_url="sqlite+aiosqlite://"):
                     )
                 await session.refresh(owner)
                 with pytest.raises(RuntimeError, match="audit unavailable"):
-                    await UserDatabase(session, User).update(
+                    await RevokingUserDatabase(session, User).update(
                         owner, {"is_verified": False}
                     )
             finally:
@@ -93,8 +93,12 @@ async def check_history_failure_and_reset(database_url="sqlite+aiosqlite://"):
             session.add_all(old_rows)
             await session.commit()
             issued_ids = {key_id, *(row.id for row in old_rows[:-1])}
-            await UserDatabase(session, User).update(owner, {"is_verified": False})
-            await UserDatabase(session, User).update(owner, {"is_verified": True})
+            await RevokingUserDatabase(session, User).update(
+                owner, {"is_verified": False}
+            )
+            await RevokingUserDatabase(session, User).update(
+                owner, {"is_verified": True}
+            )
             history = (
                 await session.exec(
                     select(StaffActionLog)

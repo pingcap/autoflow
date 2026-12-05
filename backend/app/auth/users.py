@@ -13,8 +13,7 @@ from fastapi_users.authentication import (
     AuthenticationBackend,
     CookieTransport,
 )
-from fastapi_users.authentication.strategy import DatabaseStrategy
-from fastapi_users_db_sqlmodel import SQLModelUserDatabaseAsync
+from app.auth.session_strategy import VersionedDatabaseStrategy
 from fastapi_users_db_sqlmodel.access_token import SQLModelAccessTokenDatabaseAsync
 from fastapi_users.exceptions import (
     InvalidPasswordException,
@@ -26,12 +25,17 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core.config import AdminRole, settings
 from app.core.db import get_db_async_session
 from app.models import User, UserSession
-from app.auth.db import get_user_db, get_user_session_db
+from app.auth.db import RevokingUserDatabase, get_user_db, get_user_session_db
 from app.auth.api_keys import api_key_manager
 from app.auth.hash_workers import run_bounded_hash
-from app.auth.session_strategy import VersionedDatabaseStrategy
 from app.auth.passwords import PASSWORD_REQUIREMENT, valid_new_password
 from app.auth.schemas import UserCreate, UserUpdate
+from app.security.audit import (
+    audit_context,
+    bind_actor,
+    security_event,
+    token_authentication_flow,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +48,7 @@ _password_slots = BoundedSemaphore(2)
 
 
 class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
+    user_db: RevokingUserDatabase
     reset_password_token_secret = settings.SECRET_KEY
     verification_token_secret = settings.SECRET_KEY
 
@@ -77,25 +82,37 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
             return None
         return user
 
+    async def on_after_login(self, user, request=None, response=None):
+        bind_actor(user, request)
+        security_event("login_succeeded")
+
+    async def reset_password(self, token, password, request=None):
+        with token_authentication_flow("recovery"):
+            return await super().reset_password(token, password, request)
+
+    async def verify(self, token, request=None):
+        with token_authentication_flow("verification"):
+            return await super().verify(token, request)
+
     async def validate_password(self, password: str, user: UserCreate | User) -> None:
         if not valid_new_password(password):
             raise InvalidPasswordException(reason=PASSWORD_REQUIREMENT)
 
     async def on_after_register(self, user: User, request: Optional[Request] = None):
-        print(f"User {user.id} has registered.")
+        logger.info("User registered", extra={"user_id": str(user.id)})
 
     async def on_after_forgot_password(
         self, user: User, token: str, request: Optional[Request] = None
     ):
-        logger.info("Password reset requested for user %s", user.id)
+        logger.info("Password reset requested", extra={"user_id": str(user.id)})
 
     async def on_after_request_verify(
         self, user: User, token: str, request: Optional[Request] = None
     ):
-        logger.info("Verification requested for user %s", user.id)
+        logger.info("Email verification requested", extra={"user_id": str(user.id)})
 
 
-async def get_user_manager(user_db: SQLModelUserDatabaseAsync = Depends(get_user_db)):
+async def get_user_manager(user_db: RevokingUserDatabase = Depends(get_user_db)):
     yield UserManager(user_db)
 
 
@@ -110,7 +127,7 @@ def get_database_strategy(
     user_session_db: SQLModelAccessTokenDatabaseAsync[UserSession] = Depends(
         get_user_session_db
     ),
-) -> DatabaseStrategy:
+) -> VersionedDatabaseStrategy:
     return VersionedDatabaseStrategy(
         user_session_db, lifetime_seconds=settings.SESSION_COOKIE_MAX_AGE
     )
@@ -123,25 +140,9 @@ auth_backend = AuthenticationBackend(
 )
 
 fastapi_users = FastAPIUsers[User, uuid.UUID](get_user_manager, [auth_backend])
-verified_session_user = fastapi_users.current_user(
+verified_browser_user = fastapi_users.current_user(
     optional=True, active=True, verified=True
 )
-
-
-async def current_user(
-    request: Request,
-    user: User | None = Depends(verified_session_user),
-    session: AsyncSession = Depends(get_db_async_session),
-) -> User:
-    if user:
-        # already authenticated with a valid session cookie
-        return user
-
-    # check for an API key
-    user = await api_key_manager.get_active_user_from_request(session, request)
-    if not user:
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED)
-    return user
 
 
 def admin_roles(user: User) -> frozenset[AdminRole]:
@@ -151,13 +152,21 @@ def admin_roles(user: User) -> frozenset[AdminRole]:
 
 
 def require_admin_role(role: AdminRole | None = None):
+    """Require a verified administrator session or the specified delegated role."""
+
     async def authorize(
-        response: Response, user: User | None = Depends(verified_session_user)
+        request: Request,
+        response: Response,
+        user: User | None = Depends(verified_browser_user),
     ) -> User:
         if user is None:
             raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED)
+        bind_actor(user, request)
         if not user.is_superuser and (role is None or role not in admin_roles(user)):
             raise HTTPException(status_code=HTTPStatus.FORBIDDEN)
+        context = audit_context.get()
+        if context:
+            context.privileged = True
         response.headers["Cache-Control"] = "private, no-store"
         return user
 
@@ -166,7 +175,29 @@ def require_admin_role(role: AdminRole | None = None):
 
 current_superuser = require_admin_role()
 usage_analyst = require_admin_role(AdminRole.USAGE_ANALYST)
+model_operator = require_admin_role(AdminRole.MODEL_OPERATOR)
 knowledge_base_operator = require_admin_role(AdminRole.KNOWLEDGE_BASE_OPERATOR)
+
+
+# Following methods are used to get the current user from the request,
+# They all support both session cookies and API keys for authentication,
+# it will first check for a session cookie, if not found, then check for an API key.
+async def current_user(
+    request: Request,
+    user: User = Depends(verified_browser_user),
+    session: AsyncSession = Depends(get_db_async_session),
+) -> User:
+    if user:
+        # already authenticated with a valid session cookie
+        bind_actor(user, request)
+        return user
+
+    # check for an API key
+    user = await api_key_manager.get_active_user_from_request(session, request)
+    if not user:
+        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED)
+    bind_actor(user, request)
+    return user
 
 
 async def retrieval_user(user: User = Depends(current_user)) -> User:
@@ -178,17 +209,18 @@ async def retrieval_user(user: User = Depends(current_user)) -> User:
 
 async def optional_current_user(
     request: Request,
-    user: User = Depends(
-        fastapi_users.current_user(optional=True, active=True, verified=True)
-    ),
+    user: User = Depends(verified_browser_user),
     session: AsyncSession = Depends(get_db_async_session),
 ) -> Optional[User]:
     if user:
         # already authenticated with a valid session cookie
+        bind_actor(user, request)
         return user
 
     # check for an API key
-    return await api_key_manager.get_active_user_from_request(session, request)
+    user = await api_key_manager.get_active_user_from_request(session, request)
+    bind_actor(user, request)
+    return user
 
 
 get_user_db_context = contextlib.asynccontextmanager(get_user_db)
@@ -242,6 +274,9 @@ async def update_user_password(
     except UserNotExists as e:
         logger.error(str(e))
         raise
-    except Exception:
-        logger.error("Failed to update password for user %s", user_id)
+    except Exception as e:
+        logger.error(
+            "Password update failed",
+            extra={"user_id": str(user_id), "error_type": type(e).__name__},
+        )
         raise

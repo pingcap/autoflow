@@ -68,7 +68,7 @@ try:
         try:
             post(endpoint, dict(payload, model="sample/unlisted-model"))
         except HTTPError as error:
-            assert error.code == 400
+            assert error.code == 422
         else:
             raise AssertionError("Unlisted model was accepted")
 

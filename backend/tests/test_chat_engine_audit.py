@@ -71,3 +71,34 @@ def test_failed_engine_audit_rolls_back_default_change(db):
         event.remove(StaffActionLog, "before_insert", unavailable)
     assert db.get(ChatEngine, original_id).is_default
     assert db.exec(select(ChatEngine.id).where(ChatEngine.name == "second")).all() == []
+
+
+def test_staff_operation_keeps_request_and_credential_attribution(db):
+    from app.security.audit import AuditContext, audit_context, install_audit_hooks
+
+    operator = SimpleNamespace(id=uuid4())
+    context = AuditContext(
+        actor_id=str(operator.id),
+        actor_type="api_key",
+        api_key_id=18,
+        method="POST",
+        privileged=True,
+    )
+    install_audit_hooks()
+    token = audit_context.set(context)
+    try:
+        engine = create_chat_engine(db, operator, ChatEngine(name="audit-fixture"))
+    finally:
+        audit_context.reset(token)
+    record = db.exec(
+        select(StaffActionLog).where(
+            StaffActionLog.target_id == engine.id,
+            StaffActionLog.action == "create_chat_engine",
+        )
+    ).one()
+    assert (record.actor_id, record.request_id) == (
+        str(operator.id),
+        context.request_id,
+    )
+    assert (record.actor_type, record.api_key_id) == ("api_key", 18)
+    assert record.changed_fields == ["name"]

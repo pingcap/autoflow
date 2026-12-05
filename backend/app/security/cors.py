@@ -12,7 +12,14 @@ def add_credentialed_cors(app: FastAPI, settings: Settings) -> None:
                 str(origin).rstrip("/") for origin in settings.BACKEND_CORS_ORIGINS
             ],
             allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
+            allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             expose_headers=["X-Recommendations-Cache"],
+            allow_headers=[
+                "Content-Type",
+                "Authorization",
+                "X-CSRF-Guard",
+                "X-Request-ID",
+                "X-Chat-Id",
+                "X-Recaptcha-Token",
+            ],
         )

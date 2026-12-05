@@ -23,6 +23,10 @@ cp .env.example .env
 Edit `.env` to set environment variables. For local HTTP development, set `ENVIRONMENT=local`. To serve Swagger UI, ReDoc, and the OpenAPI schema, set `ENABLE_API_DOCS=true` and restart the backend. Anyone who can reach the backend can read those pages while enabled.
 
 
+Configure independent `SECRET_KEY` and base64 `DATA_ENCRYPTION_KEY` values in the
+private environment file. Existing deployments must follow
+[the security migration instructions](SECURITY_MIGRATION.md) before upgrading.
+
 ### Administrator file uploads
 
 The upload endpoint accepts up to 16 files and 50 MiB of multipart data per request, including the multipart headers and delimiters. Set `UPLOAD_MAX_FILES` and `UPLOAD_MAX_REQUEST_BYTES` on the backend to adjust these limits. The existing `max_upload_file_size` site setting still applies to each file. Send larger batches in separate requests.
@@ -119,8 +123,8 @@ back the schema as well.
 
 For deployment, upgrade the database with Alembic, then replace all API
 instances. Wait for the new instances to serve all authentication traffic
-before relying on password resets to sign people out. Existing sessions and API
-keys keep working through the upgrade until their owner's credentials change.
+before relying on password resets to sign people out. The version columns preserve existing credentials. The separate scoped-key
+migration deactivates legacy API keys. See SECURITY_MIGRATION.md for the full rollout.
 
 Resetting a password through the bootstrap command or the user manager signs
 that account out and deactivates its API keys. Updating its email, verification

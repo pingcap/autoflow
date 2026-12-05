@@ -1,3 +1,4 @@
+from app.auth.chat_access import user_can_view_chat, user_can_edit_chat  # noqa: F401
 from http import HTTPStatus
 import logging
 from collections.abc import Callable
@@ -10,7 +11,6 @@ from pydantic import BaseModel
 from sqlalchemy import text, delete
 from sqlmodel import Session, select, func
 
-from app.auth.chat_access import can_continue_chat
 from app.auth.chat_engines import can_use_private_engines
 from app.api.routes.models import (
     RequiredConfigStatus,
@@ -18,13 +18,11 @@ from app.api.routes.models import (
     NeedMigrationStatus,
 )
 from app.models import (
-    User,
-    ChatVisibility,
-    Chat as DBChat,
     ChatMessage as DBChatMessage,
     KnowledgeBase as DBKnowledgeBase,
     RerankerModel as DBRerankerModel,
     ChatEngine,
+    User,
 )
 from app.models.recommend_question import RecommendQuestion
 from app.rag.chat.retrieve.retrieve_flow import SourceDocument
@@ -47,8 +45,7 @@ from app.rag.types import (
 from app.repositories import chat_engine_repo
 from app.repositories.embedding_model import embedding_model_repo
 from app.repositories.llm import llm_repo
-from app.security.langfuse_settings import read_runtime_configuration
-from llama_index.core.prompts.rich import RichPromptTemplate
+from app.security.prompt_template import SafePromptTemplate
 
 logger = logging.getLogger(__name__)
 
@@ -92,32 +89,6 @@ def get_final_chat_result(
         sources=sources,
         content=content,
     )
-
-
-def user_can_view_chat(
-    chat: DBChat, user: Optional[User], browser_id: str | None = None
-) -> bool:
-    if chat.deleted_at:
-        return False
-    if can_use_private_engines(user):
-        return True
-    return bool(
-        chat.engine
-        and not chat.engine.deleted_at
-        and chat.engine.is_public
-        and (
-            chat.visibility == ChatVisibility.PUBLIC
-            or can_continue_chat(chat, user, browser_id)
-        )
-    )
-
-
-def user_can_edit_chat(chat: DBChat, user: Optional[User]) -> bool:
-    if user is None:
-        return False
-    if user.is_superuser:
-        return True
-    return chat.user_id == user.id
 
 
 def get_graph_data_from_chat_message(
@@ -229,7 +200,15 @@ def check_rag_required_config(session: Session) -> RequiredConfigStatus:
 
 
 def check_rag_optional_config(session: Session) -> OptionalConfigStatus:
-    langfuse = read_runtime_configuration(session).enabled
+    from app.security.langfuse_settings import read_public_configuration
+
+    config = read_public_configuration(session)
+    langfuse = bool(
+        config["configured"]
+        and config["registered"]
+        and config["public_key"]
+        and not config["migration_required"]
+    )
     default_reranker = session.scalar(select(func.count(DBRerankerModel.id))) > 0
     return OptionalConfigStatus(
         langfuse=langfuse,
@@ -273,9 +252,17 @@ def get_chat_message_recommend_questions(
     chat_message: DBChatMessage,
     user: User | None = None,
     *,
+    allow_generate: bool = False,
     refresh: bool = False,
     on_authorized: Callable[[], None] | None = None,
 ) -> List[str]:
+    if not refresh:
+        questions = read_chat_message_recommend_questions(db_session, chat_message.id)
+        if questions is not None:
+            return questions
+    if not allow_generate:
+        return []
+
     # Serialize writers even before there is a cached question row.
     db_session.exec(
         select(DBChatMessage.id)
@@ -289,21 +276,22 @@ def get_chat_message_recommend_questions(
         if questions is not None:
             return questions
 
+    # Bind to the chat's own engine, not a (reusable) engine name.
     chat_engine_config = ChatEngineConfig.from_engine(
         chat_message.chat.engine, need_public=not can_use_private_engines(user)
     )
     if not chat_engine_config.further_questions:
         return []
-    if on_authorized is not None:
+    if on_authorized:
         on_authorized()
     llm = chat_engine_config.get_llama_llm(db_session)
 
-    prompt_template = RichPromptTemplate(
+    prompt_template = SafePromptTemplate(
         chat_engine_config.llm.further_questions_prompt
     )
     recommend_questions = llm.predict(
         prompt_template,
-        chat_message_content=chat_message.content,
+        chat_message_content=chat_message.content[-40000:],
     )
 
     # check the output by if the output with format and the length
@@ -315,7 +303,7 @@ def get_chat_message_recommend_questions(
         regenerate_content = f"""
         Please note that you are generating a question list. You previously generated it incorrectly; try again.
         ----------------------------------------
-        {chat_message.content}
+        {chat_message.content[-40000:]}
         """
         # with format or too long for per question, it's not a question list, generate again
         recommend_questions = llm.predict(
@@ -324,14 +312,24 @@ def get_chat_message_recommend_questions(
         )
 
     recommend_question_list = [
-        q.strip() for q in recommend_questions.splitlines() if q.strip()
-    ]
-    if refresh:
-        db_session.exec(
-            delete(RecommendQuestion).where(
-                RecommendQuestion.chat_message_id == chat_message.id
-            )
+        question.strip()[:500]
+        for question in recommend_questions.splitlines()
+        if question.strip()
+    ][:10]
+    from app.security.generation import current_generation
+
+    generation = current_generation.get()
+    if generation:
+        generation.check()
+    # Preserve the previous cache if generation fails. Replacement and insertion
+    # commit together while holding the message row lock (and, for requests,
+    # the per-chat generation lease).
+    db_session.exec(
+        delete(RecommendQuestion).where(
+            RecommendQuestion.chat_message_id == chat_message.id
         )
+    )
+
     db_session.add(
         RecommendQuestion(
             chat_message_id=chat_message.id,

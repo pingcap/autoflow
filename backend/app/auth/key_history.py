@@ -3,6 +3,7 @@ from uuid import UUID
 from sqlmodel import Session, select, update
 
 from app.models import ApiKey, StaffActionLog
+from app.security.audit import make_audit_record
 
 
 def key_event(
@@ -17,7 +18,9 @@ def key_event(
     # Descriptions, display hints and digests are all omitted. The row ID
     # identifies the key for its entire lifetime without identifying its secret.
     details = {"owner_id": str(owner_id), "source": source}
+    fields = ["is_active"]
     if issued_key is not None:
+        fields = ["scopes", "knowledge_base_ids", "chat_engine_ids", "expires_at"]
         details.update(
             account_credential_version=issued_key.auth_version,
             permission_mode="scoped",
@@ -26,15 +29,14 @@ def key_event(
             chat_engine_ids=issued_key.chat_engine_ids,
             expires_at=issued_key.expires_at.isoformat(),
         )
+    record = make_audit_record(action, "api_keys", key_id, fields)
     if request_id is not None:
+        record.actor_id = str(owner_id)
+        record.actor_type = "user"
+        record.request_id = str(request_id)
         details.update(actor_id=str(owner_id), request_id=str(request_id))
-    return StaffActionLog(
-        action=action,
-        target_type="api_keys",
-        target_id=key_id,
-        before={},
-        after=details,
-    )
+    record.after = details
+    return record
 
 
 def revoke_account_keys(session: Session, owner_id: UUID) -> None:

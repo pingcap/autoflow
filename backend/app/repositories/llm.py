@@ -1,4 +1,5 @@
 from uuid import UUID
+from app.security.provider_config import validate_provider_write
 from typing import Type, Optional
 
 from fastapi import Depends
@@ -40,6 +41,7 @@ class LLMRepo(BaseRepo):
         return db_llm
 
     def create(self, session: Session, llm: LLM, actor_id: UUID | None = None) -> LLM:
+        llm.config = validate_provider_write("llm", llm)
         # If there is no exiting model, the first model is
         # automatically set as the default model.
         if not lock_model_defaults(session, LLM):

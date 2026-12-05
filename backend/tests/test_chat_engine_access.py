@@ -124,7 +124,7 @@ def test_execution_authorizes_before_history_or_creation(
 
     admitted = Mock()
     conversation = Mock(side_effect=ReachedConversation)
-    monkeypatch.setattr(chat_flow.chat_repo, "get_messages", conversation)
+    monkeypatch.setattr(chat_flow.chat_repo, "get_context_messages", conversation)
     monkeypatch.setattr(chat_flow.chat_repo, "create_with_history", conversation)
     conversation_id = None if new else uuid4()
     with pytest.raises(ReachedConversation if allowed else HTTPException) as exc:

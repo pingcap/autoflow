@@ -14,13 +14,13 @@ from sqlmodel import Session, select, update
 from app.core.config import settings
 from app.models.site_setting import SiteSetting
 from app.models.base import get_aes_key
-from app.security.crawl_http import checked_url, origin
+from app.security.provider_config import endpoint_origin
 from app.utils.aes import AESCipher
 
 CONFIG_NAME = "langfuse_config_v1"
 LEGACY_NAMES = {"langfuse_host", "langfuse_public_key", "langfuse_secret_key"}
 DEFAULT_HOST = "https://us.cloud.langfuse.com"
-CLOUD_ORIGINS = {
+PUBLIC_ORIGINS = {
     DEFAULT_HOST,
     "https://cloud.langfuse.com",
     "https://jp.cloud.langfuse.com",
@@ -50,25 +50,27 @@ class RuntimeConfiguration:
     host: str = DEFAULT_HOST
     public_key: str = field(default="", repr=False)
     secret_key: str = field(default="", repr=False)
+    revision: str = field(default="", repr=False)
 
     @property
     def enabled(self):
         return bool(self.public_key and self.secret_key)
 
 
-def validate_host(value):
+def validate_host(host):
     try:
-        url = checked_url(value)
-        registered = CLOUD_ORIGINS | {
-            origin(checked_url(item)) for item in settings.LANGFUSE_ALLOWED_ORIGINS
-        }
-        if not url.query and not url.fragment and origin(url) in registered:
-            return str(url).rstrip("/")
+        origin = endpoint_origin(host)
     except ValueError:
-        pass
-    raise LangfuseConfigurationError(
-        "Use a registered Langfuse origin without credentials, a query or a fragment"
-    )
+        raise LangfuseConfigurationError("Invalid Langfuse host") from None
+    allowed = PUBLIC_ORIGINS | {
+        endpoint_origin(item) for item in settings.LANGFUSE_ALLOWED_ORIGINS
+    }
+    if origin not in allowed:
+        raise LangfuseConfigurationError(
+            "Langfuse host must be registered by the deployment operator"
+        )
+    # Preserve self-hosted base paths, but never accept credentials/query/fragment.
+    return host.rstrip("/")
 
 
 def _context(host, public_key):
@@ -202,7 +204,7 @@ def read_runtime_configuration(session: Session):
         secret = decrypt_secret(record)
     except LangfuseConfigurationError:
         return RuntimeConfiguration()
-    return RuntimeConfiguration(host, record["public_key"], secret)
+    return RuntimeConfiguration(host, record["public_key"], secret, record["revision"])
 
 
 def save_configuration(session: Session, request: LangfuseUpdate, *, key=None):

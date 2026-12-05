@@ -10,8 +10,13 @@ from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import Session, select
 
 from app.models import EmbeddingModel, LLM, RerankerModel
+from app.staff_action import record_admin_change
+from app.security.audit import make_audit_record
 from app.security.model_config_view import withheld_config_revision
-from app.staff_action import create_staff_action_log
+from app.security.provider_config import (
+    prepare_provider_config,
+    ProviderConfigurationError,
+)
 
 
 ProviderModel = TypeVar("ProviderModel", LLM, EmbeddingModel, RerankerModel)
@@ -71,17 +76,13 @@ def record_model_action(session, model, action, actor_id, fields=()):
         "vector_dimension",
         "is_default",
     }
-    return create_staff_action_log(
+    return record_admin_change(
         session,
         action,
         model.__tablename__,
         model.id,
-        before={},
-        after={
-            "actor_id": str(actor_id) if actor_id else None,
-            "fields": sorted(permitted_fields.intersection(fields)),
-        },
-        commit=False,
+        actor_id,
+        permitted_fields.intersection(fields),
     )
 
 
@@ -177,8 +178,21 @@ def update_provider_model(
             supplied = isinstance(replacement, str) and bool(replacement.strip())
         if not supplied and not (keyless and not current.credentials):
             raise HTTPException(
-                400, "Supply new credentials when changing provider connection settings"
+                400, "Changing provider connection settings requires fresh credentials"
             )
+
+    try:
+        validated = prepare_provider_config(
+            kind,
+            current.provider,
+            current.model,
+            proposed,
+            changes.get("credentials", current.credentials),
+        )
+    except ProviderConfigurationError as error:
+        raise HTTPException(400, str(error)) from None
+    if "config" in changes:
+        changes["config"] = validated
 
     changed_fields = {
         field for field, value in changes.items() if getattr(current, field) != value
@@ -187,21 +201,20 @@ def update_provider_model(
         setattr(current, field, value)
         flag_modified(current, field)
     if connection_changed or "credentials" in changes:
-        create_staff_action_log(
-            session,
-            "update_provider_connection",
-            current.__tablename__,
-            current.id,
-            before={"origins": audit_origins(original)},
-            after={
-                "origins": audit_origins(proposed),
-                "actor_id": str(actor_id),
-                "connection_changed": connection_changed,
-                "credentials_submitted": "credentials" in changes,
-                "fields": sorted(changed_fields),
-            },
-            commit=False,
+        fields = changed_fields | (
+            {"credentials"} if "credentials" in changes else set()
         )
+        record = make_audit_record(
+            "update_provider_connection", current.__tablename__, current.id, fields
+        )
+        record.actor_id = str(actor_id)
+        if record.actor_type == "system":
+            record.actor_type = "user"
+        # Keep the general audit trail free of configuration values. Dedicated
+        # connection events carry only canonical origins for operator review.
+        record.before = {"origins": audit_origins(original)}
+        record.after = {"origins": audit_origins(changes.get("config", original))}
+        session.add(record)
     elif changed_fields:
         record_model_action(session, current, "update_model", actor_id, changed_fields)
     session.commit()

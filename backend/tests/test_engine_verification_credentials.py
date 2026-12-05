@@ -291,7 +291,12 @@ def test_unmigrated_token_stays_disabled_during_an_unrelated_options_edit(databa
         )
 
 
-def test_encoded_legacy_options_keep_other_settings_when_the_token_is_removed(database):
+def test_encoded_legacy_options_keep_other_settings_when_the_token_is_removed(
+    database, monkeypatch
+):
+    monkeypatch.setattr(
+        settings, "VERIFICATION_ALLOWED_ORIGINS", ["https://verify.example.test"]
+    )
     import json
     from app.models.chat_engine import ChatEngineOptionsPatch
 
@@ -319,7 +324,14 @@ def test_encoded_legacy_options_keep_other_settings_when_the_token_is_removed(da
             ChatEngineUpdate(engine_options=patch.options),
             options_patch=patch,
         )
-        assert updated.engine_options == {URL: url, "hide_sources": True}
+        assert (
+            updated.engine_options[URL] == url
+            and updated.engine_options["hide_sources"]
+        )
+        assert (
+            TOKEN not in updated.engine_options
+            and SEALED_TOKEN not in updated.engine_options
+        )
 
 
 def test_dispatch_reads_rotated_credentials_and_requires_the_original_destination(

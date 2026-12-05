@@ -19,15 +19,18 @@ def test_default_and_boundary_query_parameters(models):
     )
     assert cfg.retrieval_config.knowledge_graph.depth == 3
     assert (
-        models.KnowledgeNeighborRequest(entities_ids=[], query="example").max_depth == 1
+        models.KnowledgeNeighborRequest(entities_ids=[1], query="example").max_depth
+        == 1
     )
     assert models.KnowledgeRequest(query="example", top_k=100).top_k == 100
-    assert models.KnowledgeChunkRequest(relationships_ids=[]).relationships_ids == []
+    assert models.KnowledgeChunkRequest(relationships_ids=[1]).relationships_ids == [1]
 
 
 @pytest.mark.parametrize(
     "model_name,values",
     [
+        ("KnowledgeNeighborRequest", {"entities_ids": []}),
+        ("KnowledgeChunkRequest", {"relationships_ids": []}),
         ("GraphSearchRequest", {"depth": 4}),
         (
             "KBRetrieveKnowledgeGraphRequest",

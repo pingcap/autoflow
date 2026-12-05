@@ -17,6 +17,7 @@ from app.api.routes.retrieve import routes as retrieval
 from app.auth.users import auth_backend, fastapi_users
 from app.core.config import settings
 from app.core.db import get_db_async_session
+from app.security.audit import AuditMiddleware
 from app.models import ApiKey, StaffActionLog, User, UserSession
 
 
@@ -61,6 +62,7 @@ def test_key_management_requires_an_administrator_session(monkeypatch):
                     yield session
 
             app = FastAPI()
+            app.add_middleware(AuditMiddleware)
             app.include_router(
                 fastapi_users.get_auth_router(auth_backend), prefix="/auth"
             )
@@ -181,6 +183,9 @@ def test_key_management_requires_an_administrator_session(monkeypatch):
                         )
                     ).all()
                     owner = key["user_id"]
+                    assert [
+                        (e.actor_type, e.actor_id, e.request_id) for e in events
+                    ] == [("user", owner, issue_id), ("user", owner, revoke_id)]
                     assert [
                         (e.action, e.target_type, e.target_id, e.before, e.after)
                         for e in events

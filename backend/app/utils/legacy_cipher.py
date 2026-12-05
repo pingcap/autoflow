@@ -1,6 +1,6 @@
 """Legacy decoding for the explicit offline migration; never used by request paths."""
 
-from cryptography.hazmat.primitives.ciphers.modes import CFB
+from cryptography.hazmat.decrepit.ciphers.modes import CFB
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
 

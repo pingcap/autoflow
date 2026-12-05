@@ -34,6 +34,7 @@ jobs:
       - run: uv sync --frozen --python 3.11
       - name: Verify the stream reader and chat response policy
         env:
+          ENVIRONMENT: local
           TIDB_USER: test_service
           TIDB_DATABASE: test
           LITELLM_LOCAL_MODEL_COST_MAP: 'True'
@@ -42,4 +43,4 @@ jobs:
           DATA_ENCRYPTION_KEY="$(openssl rand -base64 32)"
           TIDB_PASSWORD="$(openssl rand -hex 32)"
           export DATA_ENCRYPTION_KEY TIDB_PASSWORD
-          uv run --no-sync python -m pytest -q tests/test_external_chat_stream.py tests/test_chat_source_visibility.py tests/test_chat_verification_persistence.py
+          uv run --no-sync python -m pytest -q tests/security/test_external_engine.py tests/test_external_chat_stream.py tests/test_chat_source_visibility.py tests/test_chat_verification_persistence.py

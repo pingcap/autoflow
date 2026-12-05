@@ -183,6 +183,9 @@ jobs:
         - name: Install dependencies
           run: npm ci
 
+        - name: Check provider configuration
+          run: node --test utils/azure-chat-config.test.cjs
+
         - name: Install Playwright Browsers
           timeout-minutes: 8
           env:
@@ -209,9 +212,16 @@ jobs:
             E2E_LLM_PROVIDER: ${{vars.E2E_LLM_PROVIDER}}
             E2E_LLM_MODEL: ${{vars.E2E_LLM_MODEL || ''}}
             E2E_LLM_CREDENTIALS: ${{secrets.E2E_LLM_CREDENTIALS}}
+            E2E_AZURE_OPENAI_ENDPOINT: ${{ vars.E2E_AZURE_OPENAI_ENDPOINT }}
+            E2E_AZURE_OPENAI_API_VERSION: ${{ vars.E2E_AZURE_OPENAI_API_VERSION }}
+            E2E_AZURE_OPENAI_DEPLOYMENT: ${{ vars.E2E_AZURE_OPENAI_DEPLOYMENT }}
+            E2E_AZURE_OPENAI_V1_BASE_URL: ${{ vars.E2E_AZURE_OPENAI_V1_BASE_URL }}
+            E2E_AZURE_OPENAI_API_KEY: ${{ secrets.E2E_AZURE_OPENAI_API_KEY }}
             E2E_EMBEDDING_PROVIDER: ${{vars.E2E_EMBEDDING_PROVIDER || 'openai'}}
             E2E_EMBEDDING_MODEL: ${{vars.E2E_EMBEDDING_MODEL || ''}}
             E2E_EMBEDDING_CREDENTIALS: ${{secrets.E2E_EMBEDDING_CREDENTIALS}}
             E2E_RERANKER_PROVIDER: ${{vars.E2E_RERANKER_PROVIDER || 'jinaai'}}
             E2E_RERANKER_MODEL: ${{vars.E2E_RERANKER_MODEL || ''}}
             E2E_RERANKER_CREDENTIALS: ${{secrets.E2E_RERANKER_CREDENTIALS}}
+
+        # Credential-backed E2E reports are not uploaded or published.

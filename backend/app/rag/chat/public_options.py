@@ -1,69 +1,64 @@
+"""Project stored options to the features used by public chat clients."""
+
 import json
 
-from pydantic import TypeAdapter
-from typing_extensions import TypedDict
+from pydantic import TypeAdapter, ValidationError
 
 
-class _LinkedBase(TypedDict):
-    id: int
+_BOOLEAN = TypeAdapter(bool)
 
 
-class _KnowledgeBase(TypedDict, total=False):
-    linked_knowledge_base: _LinkedBase | None
-    linked_knowledge_bases: list[_LinkedBase] | None
+def _options(value):
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (ValueError, RecursionError):
+            return None
+    return value if isinstance(value, dict) else None
 
 
-class _KnowledgeGraph(TypedDict, total=False):
-    enabled: bool
-    using_intent_search: bool
-    depth: int
-    include_meta: bool
-    with_degree: bool
-
-
-class _Reranker(TypedDict, total=False):
-    enabled: bool
-    model_id: int | None
-    top_n: int
-
-
-class _VectorSearch(TypedDict, total=False):
-    top_k: int
-    similarity_top_k: int | None
-    oversampling_factor: int | None
-    reranker: _Reranker | None
-
-
-class _ReaderOptions(TypedDict, total=False):
-    knowledge_base: _KnowledgeBase | None
-    knowledge_graph: _KnowledgeGraph | None
-    vector_search: _VectorSearch | None
-    refine_question_with_kg: bool
-    clarify_question: bool
-    further_questions: bool
-    hide_sources: bool
-
-
-_reader_options = TypeAdapter(_ReaderOptions)
-
-
-def public_engine_options(options: dict | str) -> dict:
-    """Project current configuration and saved chat snapshots onto public fields."""
+def sources_visible(value) -> bool:
+    options = _options(value)
+    if options is None:
+        return False
     try:
-        if isinstance(options, str):
-            options = json.loads(options)
-        # Validate raw historical snapshots too. Nested metadata filters and any
-        # fields added to operator configuration stay out of reader responses.
-        public = dict(_reader_options.validate_python(options))
-    except (ValueError, RecursionError):
-        return {"hide_sources": True, "is_external_engine": False}
+        return not _BOOLEAN.validate_python(options.get("hide_sources", False))
+    except ValidationError:
+        return False
 
+
+def public_engine_options(value, *, hide_sources: bool = False) -> dict:
+    options = _options(value)
+    if options is None:
+        return {"hide_sources": True, "is_external_engine": False}
+    hidden = hide_sources or not sources_visible(options)
+    external = options.get("external_engine_config")
+    public = {
+        "hide_sources": hidden,
+        "is_external_engine": (
+            bool(external.get("stream_chat_api_url"))
+            if isinstance(external, dict)
+            else options.get("is_external_engine") is True
+        ),
+    }
+    for key in ("refine_question_with_kg", "clarify_question", "further_questions"):
+        if isinstance(options.get(key), bool):
+            public[key] = options[key]
+    graph = options.get("knowledge_graph")
+    if isinstance(graph, dict):
+        public["knowledge_graph"] = {
+            "enabled": graph.get("enabled", True) is True and not hidden
+        }
     if "llm" in options:
-        # The stored LLM options are private prompt templates.
         public["llm"] = {}
-    service = options.get("external_engine_config")
-    if isinstance(service, dict):
-        public["is_external_engine"] = bool(service.get("stream_chat_api_url"))
-    else:
-        public["is_external_engine"] = options.get("is_external_engine") is True
     return public
+
+
+def chat_sources_visible(chat) -> bool:
+    # A detached model must not lazy-load an engine during response serialization.
+    engine = vars(chat).get("engine")
+    return bool(
+        engine
+        and sources_visible(chat.engine_options)
+        and sources_visible(engine.engine_options)
+    )

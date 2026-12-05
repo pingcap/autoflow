@@ -31,7 +31,7 @@ class RelationshipUpdate(BaseModel):
     weight: Optional[int] = None
 
 
-GraphIDs = Annotated[list[int], Field(max_length=100)]
+GraphIDs = Annotated[list[int], Field(min_length=1, max_length=100)]
 SimilarityThreshold = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
 

@@ -42,10 +42,11 @@ from app.tasks.knowledge_base import (
 from ..models import ChatEngineDescriptor
 
 router = APIRouter()
+operator_router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-@router.post("/admin/knowledge_bases")
+@operator_router.post("/admin/knowledge_bases")
 def create_knowledge_base(
     session: SessionDep, user: KnowledgeBaseOperatorDep, create: KnowledgeBaseCreate
 ) -> KnowledgeBaseDetail | KnowledgeBaseItem:
@@ -130,7 +131,7 @@ def create_knowledge_base(
         raise InternalServerError()
 
 
-@router.get("/admin/knowledge_bases")
+@operator_router.get("/admin/knowledge_bases")
 def list_knowledge_bases(
     session: SessionDep,
     user: KnowledgeBaseOperatorDep,
@@ -141,7 +142,7 @@ def list_knowledge_bases(
     )
 
 
-@router.get("/admin/knowledge_bases/{knowledge_base_id}")
+@operator_router.get("/admin/knowledge_bases/{knowledge_base_id}")
 def get_knowledge_base(
     session: SessionDep,
     user: KnowledgeBaseOperatorDep,

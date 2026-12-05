@@ -106,6 +106,12 @@ def test_usual_response_encodings_share_the_same_output_budget(encoding, monkeyp
         http.read_body(response, headers)
 
 
+def test_mislabeled_document_is_reported_as_a_failed_import():
+    response = SimpleNamespace(iter_stream=lambda: iter([b"Plain fixture text"]))
+    with pytest.raises(CrawlRejected, match="Invalid compressed document"):
+        CrawlHTTP().read_body(response, {"content-encoding": "gzip"})
+
+
 def test_worker_receives_only_its_rendering_environment(monkeypatch):
     from app.security import crawler
 
@@ -191,8 +197,8 @@ def test_web_source_api_rejects_invalid_registration_before_any_write(monkeypatc
     from app.api.admin_routes.knowledge_base.data_source import routes as data_sources
 
     app = FastAPI()
-    app.include_router(knowledge_bases.router)
-    app.include_router(data_sources.router)
+    app.include_router(knowledge_bases.operator_router)
+    app.include_router(data_sources.operator_router)
     session = Mock()
     app.dependency_overrides[deps.get_db_session] = lambda: session
     app.dependency_overrides[deps.knowledge_base_operator] = lambda: SimpleNamespace(

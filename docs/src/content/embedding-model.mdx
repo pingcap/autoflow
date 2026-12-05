@@ -213,7 +213,7 @@ The bundled service loads the following embedding model from its image. Each acc
 
 The bundled service authenticates the backend and worker using the deployment’s `SIDECAR_AUTH_TOKEN`. The same token covers both embedding and reranking. The provider form can keep its default credential placeholder.
 
-The backend sends this token only to the exact `/api/v1/embedding` and `/api/v1/reranker` endpoints under `LOCAL_MODEL_SERVICE_ORIGIN`. The default origin is `http://local-embedding-reranker:5001`. For a host-based backend using the development Compose port, set the origin to `http://127.0.0.1:5002` and use that origin in the saved model URLs. Remote instances require HTTPS. Other custom endpoints receive no deployment credential.
+The backend sends this token only to the exact `/api/v1/embedding` and `/api/v1/reranker` endpoints under `LOCAL_MODEL_SERVICE_ORIGIN`. The default origin is `http://local-embedding-reranker:5001`. For a host-based backend using the development Compose port, set the origin to `http://127.0.0.1:5002` and use that origin in the saved model URLs. Remote instances require HTTPS. Other approved model services use a separate credential from their model registration.
 
 Each inference request accepts up to 32 inputs of 8,192 characters each and 65,536 characters in total. Reranking counts the query once per passage. The backend splits larger batches and preserves result order. One inference runs per model worker. Busy workers return HTTP 429 with a retry interval.
 

@@ -1,6 +1,7 @@
 import asyncio
 import secrets
 from unittest.mock import Mock
+from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,12 +14,21 @@ from local_embedding_reranker import main as service
 from local_embedding_reranker.limits import inference_batches
 
 
+@contextmanager
+def occupied_slot():
+    assert service.INFERENCE_SLOT.acquire(blocking=False)
+    try:
+        yield
+    finally:
+        service.INFERENCE_SLOT.release()
+
+
 @pytest.fixture
 def client(monkeypatch):
     token = secrets.token_urlsafe(32)
     monkeypatch.setenv("SIDECAR_AUTH_TOKEN", token)
-    monkeypatch.setattr(service, "PRE_LOAD_DEFAULT_EMBEDDING_MODEL", False)
-    monkeypatch.setattr(service, "PRE_LOAD_DEFAULT_RERANKER_MODEL", False)
+    monkeypatch.setenv("PRE_LOAD_DEFAULT_EMBEDDING_MODEL", "false")
+    monkeypatch.setenv("PRE_LOAD_DEFAULT_RERANKER_MODEL", "false")
     with TestClient(
         service.app, headers={"Authorization": "Bearer " + token}
     ) as client:
@@ -49,7 +59,7 @@ def test_body_bound_and_shared_capacity_before_model_access(client, monkeypatch)
     monkeypatch.setattr(service, "MAX_BODY_BYTES", 32)
     limited = client.post("/api/v1/embedding", content=iter([b" " * 17, b" " * 16]))
     assert limited.status_code == 413
-    with service.inference_slot():
+    with occupied_slot():
         assert client.get("/api/v1/healthz").status_code == 200
         for name, payload in (
             ("embedding", {"sentences": ["a"]}),
@@ -64,10 +74,10 @@ def test_body_bound_and_shared_capacity_before_model_access(client, monkeypatch)
 def test_compute_capacity_returns_after_error(client, monkeypatch):
     stub = Mock()
     stub.encode.side_effect = ValueError("fixture")
-    monkeypatch.setattr(service, "get_embedding_model", lambda **kw: stub)
-    with pytest.raises(ValueError, match="fixture"):
-        client.post("/api/v1/embedding", json={"sentences": ["hello"]})
-    with service.inference_slot():
+    monkeypatch.setattr(service, "get_embedding_model", lambda model_name: stub)
+    response = client.post("/api/v1/embedding", json={"sentences": ["hello"]})
+    assert response.status_code == 503
+    with occupied_slot():
         pass
 
 
@@ -75,7 +85,7 @@ def test_client_batches_preserve_embedding_order_and_global_ranking(monkeypatch)
     texts = [str(i) for i in range(75)]
     batches = []
 
-    def post(url, operation, payload):
+    def post(url, operation, payload, **kwargs):
         assert url == local_model_endpoint(operation)
         batch = payload.get("sentences", payload.get("passages"))
         batches.append(len(batch))
@@ -83,8 +93,8 @@ def test_client_batches_preserve_embedding_order_and_global_ranking(monkeypatch)
             return {"embeddings": [[float(text)] for text in batch]}
         return {"scores": [float(text) for text in batch]}
 
-    async def apost(*args):
-        return post(*args)
+    async def apost(*args, **kwargs):
+        return post(*args, **kwargs)
 
     monkeypatch.setattr(local_embedding, "post_local_model", post)
     monkeypatch.setattr(local_embedding, "apost_local_model", apost)

@@ -7,7 +7,7 @@ import { formFieldLayout } from '@/components/form/field-layout';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Form, formDomEventHandlers } from '@/components/ui/form.beta';
-import { getErrorMessage } from '@/lib/errors';
+import { isServerError } from '@/lib/request';
 import { useForm } from '@tanstack/react-form';
 import { Loader2Icon } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -38,7 +38,13 @@ export function Signin ({ noRedirect = false, callbackUrl }: { noRedirect?: bool
           router.refresh();
         });
       } catch (error) {
-        setError(getErrorMessage(error));
+        if (isServerError(error, 429)) {
+          setError('Too many login attempts. Wait one minute before trying again.');
+        } else if (isServerError(error, 503)) {
+          setError('Login is temporarily unavailable. Try again shortly.');
+        } else {
+          setError('Could not login with provided credentials.');
+        }
       }
     },
   });
@@ -53,7 +59,7 @@ export function Signin ({ noRedirect = false, callbackUrl }: { noRedirect?: bool
             Failed to login
           </AlertTitle>
           <AlertDescription>
-            Could not login with provided credentials.
+            {error}
           </AlertDescription>
         </Alert>
       )}

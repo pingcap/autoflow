@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Response
 
 from app.api.deps import CurrentUserDep
 from app.auth.schemas import UserRead
-from app.auth.users import admin_roles, verified_session_user
+from app.auth.users import admin_roles, verified_browser_user
 from app.core.config import AdminRole
 from app.models import User
 
@@ -18,7 +18,7 @@ class CurrentUserRead(UserRead):
 @router.get("/users/me", response_model=CurrentUserRead)
 def me(
     user: CurrentUserDep,
-    session_user: Annotated[User | None, Depends(verified_session_user)],
+    session_user: Annotated[User | None, Depends(verified_browser_user)],
     response: Response,
 ):
     response.headers["Cache-Control"] = "private, no-store"

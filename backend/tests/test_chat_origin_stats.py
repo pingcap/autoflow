@@ -43,6 +43,7 @@ def test_chat_creation_passes_only_the_origin_to_storage(monkeypatch, header):
     )
     request.state.browser_id = "fixture"
     flow = Mock()
+    flow.return_value.chat.return_value = iter(())
     monkeypatch.setattr(chat, "ChatFlow", flow)
     monkeypatch.setattr(chat, "get_final_chat_result", lambda _: "done")
     data = SimpleNamespace(

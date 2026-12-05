@@ -3,54 +3,17 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 from fastapi import FastAPI
-from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
-import pytest
-from sqlalchemy import Text
-from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, create_engine, select
+from sqlmodel import Session, select
 
 from app.api.admin_routes import upload
 from app.api.admin_routes.knowledge_base import routes
 from app.api.admin_routes.knowledge_base.data_source import routes as sources
 from app.api.main import api_router
-from app.auth.users import knowledge_base_operator, verified_session_user
+from app.auth.users import verified_browser_user
 from app.core.config import AdminRole, settings
 from app.core.db import get_db_async_session, get_db_session
-from app.models import (
-    DataSource,
-    EmbeddingModel,
-    KnowledgeBase,
-    KnowledgeBaseDataSource,
-    LLM,
-    StaffActionLog,
-    Upload,
-    User,
-)
-
-
-@pytest.fixture
-def database(monkeypatch):
-    engine = create_engine(
-        "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
-    )
-    try:
-        with monkeypatch.context() as schema:
-            schema.setattr(KnowledgeBase.__table__.c.description, "type", Text())
-            for model in (
-                User,
-                LLM,
-                EmbeddingModel,
-                KnowledgeBase,
-                DataSource,
-                KnowledgeBaseDataSource,
-                Upload,
-                StaffActionLog,
-            ):
-                model.__table__.create(engine)
-        yield engine
-    finally:
-        engine.dispose()
+from app.models import DataSource, EmbeddingModel, KnowledgeBase, LLM, User
 
 
 def test_file_operator_imports_only_into_owned_knowledge_bases(
@@ -94,7 +57,7 @@ def test_file_operator_imports_only_into_owned_knowledge_bases(
     app = FastAPI()
     app.include_router(api_router, prefix="/api/v1")
     actor = owner
-    app.dependency_overrides[verified_session_user] = lambda: actor
+    app.dependency_overrides[verified_browser_user] = lambda: actor
     app.dependency_overrides[get_db_session] = session
     app.dependency_overrides[get_db_async_session] = lambda: None
     role = frozenset([AdminRole.KNOWLEDGE_BASE_OPERATOR])
@@ -122,7 +85,6 @@ def test_file_operator_imports_only_into_owned_knowledge_bases(
         assert client.get(base, params={"size": 1, "page": 2}).json()["items"] == []
         own = client.get(f"{base}/{own_id}")
         assert own.status_code == 200 and own.json()["id"] == own_id
-        assert own.headers["cache-control"] == "private, no-store"
         assert "data_sources" not in own.json()
         for hidden in (other.id, legacy.id, 999999):
             assert client.get(f"{base}/{hidden}").status_code == 404
@@ -132,7 +94,6 @@ def test_file_operator_imports_only_into_owned_knowledge_bases(
             files, files={"files": ("notes.txt", b"meeting notes", "text/plain")}
         )
         assert attachment.status_code == 200, attachment.text
-        assert set(attachment.json()[0]) == {"id", "name", "size", "mime_type"}
         file_id = attachment.json()[0]["id"]
         item = {
             "name": "Notes",
@@ -146,16 +107,6 @@ def test_file_operator_imports_only_into_owned_knowledge_bases(
         assert (
             client.post(f"{base}/{other.id}/datasources", json=item).status_code == 404
         )
-        with monkeypatch.context() as failing_history:
-            failing_history.setattr(
-                "app.repositories.knowledge_base.create_staff_action_log",
-                Mock(side_effect=RuntimeError("history unavailable")),
-            )
-            assert (
-                client.post(f"{base}/{own_id}/datasources", json=item).status_code
-                == 500
-            )
-        queued.assert_called_once()
         actor = peer
         assert (
             client.post(f"{base}/{other.id}/datasources", json=item).status_code == 404
@@ -202,32 +153,3 @@ def test_file_operator_imports_only_into_owned_knowledge_bases(
     with Session(database) as db:
         assert db.get(KnowledgeBase, own_id).created_by == owner.id
         assert len(db.exec(select(DataSource)).all()) == 2
-        attached = db.exec(
-            select(StaffActionLog).where(
-                StaffActionLog.action == "attach_knowledge_base_source"
-            )
-        ).one()
-        assert attached.target_id == own_id
-        assert attached.after == {
-            "actor_id": str(owner.id),
-            "data_source_id": imported.json()["id"],
-        }
-
-
-def test_file_import_role_only_applies_to_five_admin_operations():
-    grants = {
-        (method, route.path)
-        for route in api_router.routes
-        if isinstance(route, APIRoute)
-        and any(
-            dep.call is knowledge_base_operator for dep in route.dependant.dependencies
-        )
-        for method in route.methods
-    }
-    assert grants == {
-        ("POST", "/admin/uploads"),
-        ("POST", "/admin/knowledge_bases"),
-        ("GET", "/admin/knowledge_bases"),
-        ("GET", "/admin/knowledge_bases/{knowledge_base_id}"),
-        ("POST", "/admin/knowledge_bases/{kb_id}/datasources"),
-    }

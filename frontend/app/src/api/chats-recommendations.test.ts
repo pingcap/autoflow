@@ -13,12 +13,15 @@ describe('recommended question reads', () => {
   it('lets the owner populate a cache miss once without forcing regeneration', async () => {
     const fetcher = jest.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(result([], true))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ mode: 'off' })))
       .mockResolvedValueOnce(result(['Next?']));
     expect(await getChatMessageRecommendedQuestions(7, 'conversation', true)).toEqual(['Next?']);
-    expect(fetcher.mock.calls).toHaveLength(2);
-    const [url, init] = fetcher.mock.calls[1];
+    expect(fetcher.mock.calls).toHaveLength(3);
+    expect(String(fetcher.mock.calls[1][0])).toMatch(/chat-challenge$/);
+    const [url, init] = fetcher.mock.calls[2];
     expect(String(url)).toMatch(/recommended-questions\?refresh=false$/);
-    expect(init).toMatchObject({ method: 'POST', credentials: 'include', headers: { 'X-Chat-Id': 'conversation' } });
+    expect(init).toMatchObject({ method: 'POST', credentials: 'include' });
+    expect(new Headers(init?.headers).get('X-Chat-Id')).toBe('conversation');
   });
 
   it.each([

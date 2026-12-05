@@ -68,7 +68,7 @@ def test_model_lifecycle_records_only_committed_admin_operations(
         model="fixture",
         provider=provider,
         credentials="private fixture credential",
-        config={"system_prompt": "private prompt"},
+        config={"system_prompt": "private prompt"} if model is LLM else {},
     )
     if model is EmbeddingModel:
         supplied["vector_dimension"] = 32
@@ -108,6 +108,14 @@ def test_model_lifecycle_records_only_committed_admin_operations(
         )
         .order_by(StaffActionLog.id)
     ).all()
+    assert [(row.actor_id, row.actor_type) for row in history] == [
+        (str(creator.id), "user"),
+        (str(editor.id), "user"),
+        (str(creator.id), "user"),
+    ]
+    assert all(
+        row.target_identifier == str(current_id) and row.request_id for row in history
+    )
     assert [(row.action, row.before, row.after) for row in history] == [
         (
             "create_model",

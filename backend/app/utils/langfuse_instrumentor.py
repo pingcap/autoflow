@@ -23,7 +23,7 @@ from llama_index.core.instrumentation.span_handlers import BaseSpanHandler
 
 from app.core.config import settings
 from app.security.langfuse_http import langfuse_http_client
-from app.security.langfuse_settings import RuntimeConfiguration, validate_host
+from app.security.langfuse_settings import DEFAULT_HOST, RuntimeConfiguration
 from app.security.trace_lifecycle import TraceLifecycle
 
 _active = ContextVar("autoflow_langfuse_instrumentor", default=None)
@@ -77,7 +77,7 @@ class BoundLangfuseInstrumentor(LlamaIndexInstrumentor):
     def start(self):
         if self._tokens is not None:
             return
-        host = validate_host(self.config.host)
+        host = self.config.host if self.config.enabled else DEFAULT_HOST
         self._http = langfuse_http_client(host)
         try:
             # This SDK adds a logger handler during construction; track only ours.
@@ -88,8 +88,8 @@ class BoundLangfuseInstrumentor(LlamaIndexInstrumentor):
                 try:
                     self._langfuse = Langfuse(
                         host=host,
-                        public_key=self.config.public_key,
-                        secret_key=self.config.secret_key,
+                        public_key=self.config.public_key or "disabled",
+                        secret_key=self.config.secret_key or "disabled",
                         enabled=self.config.enabled,
                         httpx_client=self._http,
                         threads=1,

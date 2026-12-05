@@ -16,7 +16,7 @@ const nextConfig: NextConfig = {
     }];
   },
   experimental: {
-    optimizePackageImports: ['ai', 'lucide-react'],
+    optimizePackageImports: ['lucide-react'],
     turbo: {
       rules: {
         '*.svg': {

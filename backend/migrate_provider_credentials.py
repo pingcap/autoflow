@@ -133,7 +133,7 @@ def main():
     parser.add_argument(
         "--include-langfuse",
         action="store_true",
-        help="Migrate Langfuse and model credentials in the same transaction",
+        help="Migrate Langfuse settings in the same transaction as provider credentials",
     )
     parser.add_argument(
         "--legacy-site-settings-file",
@@ -143,7 +143,7 @@ def main():
     parser.add_argument(
         "--include-verification",
         action="store_true",
-        help="Migrate engine verification tokens and clean saved chat snapshots in the same transaction",
+        help="Migrate chat engine verification tokens and remove credential fields from historical chat snapshots",
     )
     legacy = parser.add_mutually_exclusive_group()
     legacy.add_argument("--legacy-signing-key-file", type=Path)

@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import text
 from sqlmodel import Session, create_engine
 
+from app.core.config import settings
 from app.models import Chat, ChatEngine, ChatMessage
 from app.rag.chat import chat_flow
 from app.rag.chat.config import ChatEngineConfig
@@ -70,6 +71,9 @@ def test_completed_answer_is_saved_when_verification_is_optional(
     monkeypatch.setattr(chat_flow, "post_service_json", provider)
 
     flow = chat_flow.ChatFlow.__new__(chat_flow.ChatFlow)
+    monkeypatch.setattr(
+        settings, "VERIFICATION_ALLOWED_ORIGINS", ["https://verifier.example.test"]
+    )
     flow.db_chat_engine = saved_engine(engine, verifier_url)
     flow.api_key_id = None
     flow.user = None
@@ -134,6 +138,9 @@ def test_verification_uses_committed_settings_and_server_side_context(
         )
     verifier_url = "https://verifier.example.test/jobs"
     provider = Mock(return_value={"job_id": 42})
+    monkeypatch.setattr(
+        settings, "VERIFICATION_ALLOWED_ORIGINS", ["https://verifier.example.test"]
+    )
     monkeypatch.setattr(chat_flow, "post_service_json", provider)
     flow = chat_flow.ChatFlow.__new__(chat_flow.ChatFlow)
     flow.db_chat_engine = saved_engine(db, verifier_url)

@@ -1,4 +1,5 @@
 from uuid import UUID
+from app.security.provider_config import validate_provider_write
 from typing import Optional
 
 from fastapi_pagination import Params, Page
@@ -48,6 +49,7 @@ class RerankerModelRepo(BaseRepo):
         reranker_model: RerankerModel,
         actor_id: UUID | None = None,
     ) -> RerankerModel:
+        reranker_model.config = validate_provider_write("reranker", reranker_model)
         # If there is no exiting model, the first model will be
         # set as the default model.
         if not lock_model_defaults(session, RerankerModel):

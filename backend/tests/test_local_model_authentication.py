@@ -1,9 +1,10 @@
 import asyncio
 import secrets
-from functools import partial
+from urllib.parse import urlsplit
 from types import SimpleNamespace
 
-import httpx
+import requests
+from app.security.provider_config import ProviderConfigurationError
 import pytest
 from fastapi.testclient import TestClient
 from llama_index.core.schema import NodeWithScore, TextNode
@@ -22,8 +23,8 @@ def service(monkeypatch):
     monkeypatch.setenv("SIDECAR_AUTH_TOKEN", token)
     monkeypatch.setattr(settings, "SIDECAR_AUTH_TOKEN", SecretStr(token))
     monkeypatch.setattr(settings, "LOCAL_MODEL_SERVICE_ORIGIN", "https://model.example")
-    monkeypatch.setattr(sidecar, "PRE_LOAD_DEFAULT_EMBEDDING_MODEL", False)
-    monkeypatch.setattr(sidecar, "PRE_LOAD_DEFAULT_RERANKER_MODEL", False)
+    monkeypatch.setenv("PRE_LOAD_DEFAULT_EMBEDDING_MODEL", "false")
+    monkeypatch.setenv("PRE_LOAD_DEFAULT_RERANKER_MODEL", "false")
     return token
 
 
@@ -60,40 +61,39 @@ def test_authentication_precedes_inference_and_body_validation(service):
 
 
 def test_registered_clients_use_the_authenticated_service(monkeypatch, service):
-    def embed(*, sentences, normalize_embeddings, batch_size):
+    def embed(sentences, *, normalize_embeddings, batch_size, show_progress_bar):
         assert batch_size == 4
         assert sentences == ["example"] and normalize_embeddings is False
         return SimpleNamespace(tolist=lambda: [[0.25]])
 
-    def rank(pairs, *, convert_to_tensor, batch_size):
+    def rank(pairs, *, convert_to_tensor, batch_size, show_progress_bar):
         assert batch_size == 4
         assert pairs == [("example", "first"), ("example", "second")]
         return SimpleNamespace(tolist=lambda: [0.2, 0.8])
 
     monkeypatch.setattr(
-        sidecar, "get_embedding_model", lambda **kw: SimpleNamespace(encode=embed)
+        sidecar, "get_embedding_model", lambda model_name: SimpleNamespace(encode=embed)
     )
     monkeypatch.setattr(
         sidecar, "get_reranker_model", lambda model_name: SimpleNamespace(predict=rank)
     )
     with TestClient(sidecar.app) as server:
 
-        def deliver(request):
+        def deliver(session, request, **kwargs):
             served = server.request(
                 request.method,
-                request.url.path,
-                content=request.content,
-                headers=request.headers,
+                urlsplit(request.url).path,
+                content=request.body,
+                headers=dict(request.headers),
             )
-            return httpx.Response(
-                served.status_code, headers=served.headers, content=served.content
-            )
+            response = requests.Response()
+            response.status_code = served.status_code
+            response._content = served.content
+            response._content_consumed = True
+            response.url = request.url
+            return response
 
-        transport = httpx.MockTransport(deliver)
-        monkeypatch.setattr(httpx, "Client", partial(httpx.Client, transport=transport))
-        monkeypatch.setattr(
-            httpx, "AsyncClient", partial(httpx.AsyncClient, transport=transport)
-        )
+        monkeypatch.setattr(requests.Session, "send", deliver)
         embedding = LocalEmbedding(normalize_embeddings=False)
         assert embedding.get_query_embedding("example") == [0.25]
         assert asyncio.run(embedding.aget_query_embedding("example")) == [0.25]
@@ -116,19 +116,20 @@ def test_token_stays_with_configured_endpoint(monkeypatch, service):
         assert local_model_headers(other, "embedding") == {}
     seen = []
 
-    def redirect(request):
-        seen.append(str(request.url))
-        return httpx.Response(307, headers={"Location": "https://custom.example/next"})
+    def redirect(session, request, **kwargs):
+        seen.append(request.url)
+        response = requests.Response()
+        response.status_code = 307
+        response.headers["Location"] = "https://custom.example/next"
+        response._content = b""
+        response._content_consumed = True
+        return response
 
-    transport = httpx.MockTransport(redirect)
-    monkeypatch.setattr(httpx, "Client", partial(httpx.Client, transport=transport))
-    monkeypatch.setattr(
-        httpx, "AsyncClient", partial(httpx.AsyncClient, transport=transport)
-    )
+    monkeypatch.setattr(requests.Session, "send", redirect)
     model = LocalEmbedding(api_url=url)
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(ProviderConfigurationError, match="redirects"):
         model.get_query_embedding("example")
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(ProviderConfigurationError, match="redirects"):
         asyncio.run(model.aget_query_embedding("example"))
     assert seen == [url, url]
 
@@ -173,3 +174,32 @@ def test_invalid_credentials_fail_without_disclosing_value(monkeypatch, value):
         ValueError, match="^Set a valid SIDECAR_AUTH_TOKEN for the local model service$"
     ):
         local_model_headers(local_model_endpoint("reranker"), "reranker")
+
+
+@pytest.mark.parametrize(
+    "kind,operation", [("embedding", "embedding"), ("reranker", "reranker")]
+)
+def test_model_registration_selects_only_its_configured_credential(
+    monkeypatch, service, kind, operation
+):
+    from app.security.provider_config import prepare_provider_config
+
+    endpoint = local_model_endpoint(operation)
+    assert (
+        prepare_provider_config(kind, "local", "fixture", {}, "dummy")["api_url"]
+        == endpoint
+    )
+    custom = "https://another.example"
+    alternate = {"api_url": f"{custom}/api/v1/{operation}"}
+    with pytest.raises(ProviderConfigurationError):
+        prepare_provider_config(kind, "local", "fixture", alternate, "dummy")
+    monkeypatch.setattr(settings, "PROVIDER_ALLOWED_ORIGINS", [custom])
+    with pytest.raises(ProviderConfigurationError):
+        prepare_provider_config(kind, "local", "fixture", alternate, "dummy")
+    assert (
+        prepare_provider_config(
+            kind, "local", "fixture", alternate, secrets.token_urlsafe(32)
+        )["api_url"]
+        == alternate["api_url"]
+    )
+    assert local_model_headers(alternate["api_url"], operation) == {}

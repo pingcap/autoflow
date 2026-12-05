@@ -1,10 +1,11 @@
 """Send the deployment credential only to its configured inference endpoints."""
 
+import asyncio
 from ipaddress import ip_address
 import re
 from urllib.parse import urlsplit
 
-import httpx
+from app.security.provider_http import ProviderSession
 
 from app.core.config import settings
 from local_embedding_reranker.limits import inference_batches
@@ -16,10 +17,7 @@ def local_model_endpoint(operation: str) -> str:
 
 
 def local_model_batches(url, operation, texts, *, query=""):
-    if url == local_model_endpoint(operation):
-        yield from inference_batches(texts, query=query)
-    elif texts:
-        yield texts
+    yield from inference_batches(texts, query=query)
 
 
 def batch_results(response, field, count):
@@ -31,7 +29,7 @@ def batch_results(response, field, count):
 
 def local_model_headers(url: str, operation: str) -> dict[str, str]:
     if url != local_model_endpoint(operation):
-        # Other Local-provider registrations retain their own, unauthenticated transport.
+        # Other registered endpoints use their own separately configured credential.
         return {}
     origin = settings.LOCAL_MODEL_SERVICE_ORIGIN.removesuffix("/")
     parsed = urlsplit(origin)
@@ -63,21 +61,24 @@ def local_model_headers(url: str, operation: str) -> dict[str, str]:
     return {"Authorization": "Bearer " + secret.get_secret_value()}
 
 
-def post_local_model(url: str, operation: str, payload: dict) -> dict:
-    with httpx.Client(trust_env=False, follow_redirects=False, timeout=180) as client:
-        response = client.post(
-            url, headers=local_model_headers(url, operation), json=payload
-        )
-        response.raise_for_status()
-        return response.json()
+def post_local_model(url: str, operation: str, payload: dict, *, api_key=None) -> dict:
+    if url == local_model_endpoint(operation) and settings.SIDECAR_AUTH_TOKEN:
+        headers = local_model_headers(url, operation)
+    elif isinstance(api_key, str) and re.fullmatch(
+        r"[A-Za-z0-9._~+/-]{32,128}={0,2}", api_key
+    ):
+        headers = {"Authorization": "Bearer " + api_key}
+    else:
+        raise ValueError("An explicit local model credential is required")
+    with ProviderSession(url) as session:
+        with session.post(url, headers=headers, json=payload) as response:
+            response.raise_for_status()
+            return response.json()
 
 
-async def apost_local_model(url: str, operation: str, payload: dict) -> dict:
-    async with httpx.AsyncClient(
-        trust_env=False, follow_redirects=False, timeout=180
-    ) as client:
-        response = await client.post(
-            url, headers=local_model_headers(url, operation), json=payload
-        )
-        response.raise_for_status()
-        return response.json()
+async def apost_local_model(
+    url: str, operation: str, payload: dict, *, api_key=None
+) -> dict:
+    return await asyncio.to_thread(
+        post_local_model, url, operation, payload, api_key=api_key
+    )

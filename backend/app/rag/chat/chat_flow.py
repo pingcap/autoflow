@@ -1,23 +1,20 @@
+from fastapi import HTTPException
 import logging
 from collections.abc import Callable
 from datetime import datetime, UTC
 from typing import List, Optional, Generator, Tuple, Any
 from uuid import UUID
 
-from app.security.service_http import (
-    post_service_json,
-    verification_result_url,
-)
+from app.security.service_http import post_service_json, verification_result_url
+from app.utils.langfuse_instrumentor import BoundLangfuseInstrumentor
 from app.security.langfuse_settings import read_runtime_configuration
 from app.repositories.chat_engine import chat_engine_repo
-from app.utils.langfuse_instrumentor import BoundLangfuseInstrumentor
 from langfuse.llama_index._context import langfuse_instrumentor_context
 from llama_index.core import get_response_synthesizer
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 from llama_index.core.schema import NodeWithScore
-from llama_index.core.prompts.rich import RichPromptTemplate
+from app.security.prompt_template import SafePromptTemplate
 
-from fastapi import HTTPException
 from sqlmodel import Session
 from app.auth.chat_access import can_continue_chat
 from app.auth.chat_engines import can_use_private_engines
@@ -35,7 +32,8 @@ from app.rag.chat.external_stream import (
     task_reference,
 )
 from app.rag.chat.config import ChatEngineConfig
-from app.rag.chat.source_visibility import can_read_verification, chat_sources_visible
+from app.rag.chat.public_options import chat_sources_visible
+from app.rag.chat.source_visibility import can_read_verification
 from app.rag.chat.retrieve.retrieve_flow import SourceDocument, RetrieveFlow
 from app.rag.chat.stream_protocol import (
     ChatEvent,
@@ -46,7 +44,9 @@ from app.rag.llms.dspy import get_dspy_lm_by_llama_llm
 from app.rag.retrievers.knowledge_graph.schema import KnowledgeGraphRetrievalResult
 from app.rag.types import ChatEventType, ChatMessageSate
 from app.rag.utils import parse_goal_response_format
-from app.repositories import chat_repo
+from app.repositories import chat_repo, llm_repo
+from app.repositories.reranker_model import reranker_model_repo
+from app.security.answer_cache import answer_cache_context, answer_goal_key
 from app.site_settings import allow_post_verification
 from app.utils.tracing import LangfuseContextManager
 
@@ -66,14 +66,14 @@ class ChatFlow:
         chat_messages: List[ChatMessage],
         engine_name: str = "default",
         chat_id: Optional[UUID] = None,
-        trusted_evaluation: bool = False,
-        api_key_id: int | None = None,
-        allowed_engine_ids: tuple[int, ...] | None = None,
+        api_key_id: Optional[int] = None,
+        allowed_engine_ids: Optional[List[int]] = None,
         on_authorized: Callable[[UUID], None] | None = None,
+        trusted_evaluation: bool = False,
     ) -> None:
         self.chat_id = chat_id
-        self.api_key_id = api_key_id
         self.db_session = db_session
+        self.api_key_id = api_key_id
         self.user = user
         self.browser_id = browser_id
         self.engine_name = engine_name
@@ -92,19 +92,28 @@ class ChatFlow:
                 not user
                 or self.db_chat_obj.user_id != user.id
                 or self.db_chat_obj.api_key_id != api_key_id
-                or self.db_chat_obj.engine_id not in (allowed_engine_ids or ())
+                or self.db_chat_obj.engine_id not in (allowed_engine_ids or [])
             ):
                 raise ChatNotFound(chat_id)
+            if not self.db_chat_obj.engine:
+                raise ChatNotFound(chat_id)
+            # Bind to the chat's own engine row rather than re-resolving by name.
             self.engine_config = ChatEngineConfig.from_engine(
                 self.db_chat_obj.engine, need_public=need_public
             )
             self.db_chat_engine = self.engine_config.get_db_chat_engine()
-            if on_authorized is not None:
-                on_authorized(chat_id)
+            if api_key_id is not None and self.db_chat_engine.id not in (
+                allowed_engine_ids or []
+            ):
+                raise HTTPException(status_code=404, detail="Chat engine not found")
             logger.info("Initializing an existing chat")
+            if on_authorized:
+                on_authorized(chat_id)
             self.chat_history = [
-                ChatMessage(role=m.role, content=m.content, additional_kwargs={})
-                for m in chat_repo.get_messages(self.db_session, self.db_chat_obj)
+                ChatMessage(role=role, content=content, additional_kwargs={})
+                for role, content in chat_repo.get_context_messages(
+                    self.db_session, self.db_chat_obj, 40000 - len(self.user_question)
+                )
             ]
         else:
             self.engine_config = ChatEngineConfig.load_from_db(
@@ -112,7 +121,7 @@ class ChatFlow:
             )
             self.db_chat_engine = self.engine_config.get_db_chat_engine()
             if api_key_id is not None and self.db_chat_engine.id not in (
-                allowed_engine_ids or ()
+                allowed_engine_ids or []
             ):
                 raise HTTPException(status_code=404, detail="Chat engine not found")
             # Initial context belongs to the caller, including any quoted replies.
@@ -140,10 +149,8 @@ class ChatFlow:
             chat_id = self.db_chat_obj.id
 
         # Init Langfuse for tracing.
-        configuration = read_runtime_configuration(db_session)
-        instrumentor = (
-            BoundLangfuseInstrumentor(configuration) if configuration.enabled else None
-        )
+        config = read_runtime_configuration(db_session)
+        instrumentor = BoundLangfuseInstrumentor(config) if config.enabled else None
         self._trace_manager = LangfuseContextManager(instrumentor)
 
         # Init LLM.
@@ -263,8 +270,9 @@ class ChatFlow:
     ) -> ChatEvent:
         show_verification = bool(
             assistant_message.post_verification_result_url
-            and self.api_key_id is None
-            and can_read_verification(self.db_session, self.user)
+            and can_read_verification(
+                self.db_session, self.user, api_key_id=self.api_key_id
+            )
         )
         return ChatEvent(
             event_type=ChatEventType.DATA_PART,
@@ -369,7 +377,7 @@ class ChatFlow:
                     ),
                 )
 
-            prompt_template = RichPromptTemplate(refined_question_prompt)
+            prompt_template = SafePromptTemplate(refined_question_prompt)
             refined_question = self._fast_llm.predict(
                 prompt_template,
                 graph_knowledges=knowledge_graph_context,
@@ -416,7 +424,7 @@ class ChatFlow:
                 "knowledge_graph_context": knowledge_graph_context,
             },
         ) as span:
-            prompt_template = RichPromptTemplate(
+            prompt_template = SafePromptTemplate(
                 self.engine_config.llm.clarifying_question_prompt
             )
 
@@ -480,7 +488,7 @@ class ChatFlow:
             name="generate_answer", input=user_question
         ) as span:
             # Initialize response synthesizer.
-            text_qa_template = RichPromptTemplate(
+            text_qa_template = SafePromptTemplate(
                 template_str=self.engine_config.llm.text_qa_prompt
             )
             text_qa_template = text_qa_template.partial_format(
@@ -587,7 +595,14 @@ class ChatFlow:
                 return post_verification_link
         except Exception as exc:
             # Verification is optional. Provider error text may contain private data.
-            logger.warning("Post-verification unavailable (%s)", type(exc).__name__)
+            logger.warning(
+                "Post-verification unavailable (%s)",
+                type(exc).__name__,
+                extra={
+                    "event": "post_verification_failed",
+                    "error_type": type(exc).__name__,
+                },
+            )
             return None
 
     def _chat_finish(
@@ -638,16 +653,37 @@ class ChatFlow:
         langfuse_instrumentor_context.get().update(ctx)
 
         cache_messages = None
+        cache_context = None
         goal, response_format = self.user_question, {}
         if settings.ENABLE_QUESTION_CACHE and len(self.chat_history) == 0:
             try:
-                logger.debug("Looking up a cached question")
+                default_model = None
+                if (
+                    not self.engine_config._db_llm
+                    or not self.engine_config._db_fast_llm
+                ):
+                    default_model = llm_repo.get_default(self.db_session)
+                cache_context = answer_cache_context(
+                    self.engine_config,
+                    self.knowledge_bases,
+                    [
+                        self.engine_config._db_llm or default_model,
+                        self.engine_config._db_fast_llm or default_model,
+                        self.engine_config._db_reranker
+                        or reranker_model_repo.get_default(self.db_session),
+                        *[kb.embedding_model for kb in self.knowledge_bases],
+                    ],
+                )
                 cache_messages = chat_repo.find_best_answer_for_question(
-                    self.db_session, self.user_question
+                    self.db_session,
+                    self.user_question,
+                    chat=self.db_chat_obj,
+                    cache_context=cache_context,
                 )
                 if cache_messages and len(cache_messages) > 0:
-                    logger.debug("Found %d cached messages", len(cache_messages))
+                    logger.debug("Scoped question cache hit")
             except Exception as e:
+                cache_context = None
                 logger.warning("Question cache lookup failed (%s)", type(e).__name__)
 
         if not cache_messages or len(cache_messages) == 0:
@@ -673,20 +709,22 @@ class ChatFlow:
                         return
             except Exception as e:
                 goal = self.user_question
-                logger.warning("Goal refinement failed (%s)", type(e).__name__)
+                logger.warning(
+                    "Goal refinement failed; using the question (%s)",
+                    type(e).__name__,
+                )
 
             cache_messages = None
-            if settings.ENABLE_QUESTION_CACHE:
+            if cache_context:
                 try:
-                    logger.debug("Looking up cached responses by goal")
                     cache_messages = chat_repo.find_recent_assistant_messages_by_goal(
                         self.db_session,
-                        {"goal": goal, "Lang": response_format.get("Lang", "English")},
-                        90,
+                        answer_goal_key(goal, response_format),
+                        chat=self.db_chat_obj,
+                        cache_context=cache_context,
                     )
-                    logger.debug("Found %d cached responses", len(cache_messages))
                 except Exception as e:
-                    logger.warning("Goal cache lookup failed (%s)", type(e).__name__)
+                    logger.error("Goal cache lookup failed (%s)", type(e).__name__)
 
         stream_chat_api_url = (
             self.engine_config.external_engine_config.stream_chat_api_url
@@ -732,8 +770,8 @@ class ChatFlow:
             db_assistant_message.post_verification_result_url = (
                 post_verification_result_url
             )
-        except Exception:
-            logger.error("Post verification failed")
+        except Exception as e:
+            logger.error("Post verification failed (%s)", type(e).__name__)
 
         trace_url = task_link(stream_chat_api_url, task_id)
         message_meta = {
@@ -741,6 +779,9 @@ class ChatFlow:
             "task_id": task_id,
             "goal": goal,
         }
+        if cache_context:
+            message_meta["_answer_cache_context"] = cache_context
+            message_meta["_answer_cache_goal"] = answer_goal_key(goal, response_format)
 
         db_assistant_message.content = response_text
         db_assistant_message.trace_url = trace_url

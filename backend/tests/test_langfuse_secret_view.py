@@ -101,7 +101,7 @@ def test_secret_lifecycle_through_settings_routes(engine, monkeypatch):
         with Session(engine) as db:
             logs = db.exec(select(StaffActionLog).order_by(StaffActionLog.id)).all()
             assert [row.after["configured"] for row in logs] == [True, False]
-            assert all(row.after["actor_id"] == str(admin.id) for row in logs)
+            assert all(row.actor_id == str(admin.id) for row in logs)
             history = str([(row.before, row.after) for row in logs])
             assert all(
                 marker not in history for marker in (first, replacement, legacy_default)
@@ -156,7 +156,7 @@ def test_failed_audit_preserves_previous_credential(engine, monkeypatch):
     def unavailable(*args, **kwargs):
         raise RuntimeError("audit storage unavailable")
 
-    monkeypatch.setattr(langfuse, "create_staff_action_log", unavailable)
+    monkeypatch.setattr(langfuse, "make_audit_record", unavailable)
     with (
         Session(engine) as session,
         pytest.raises(RuntimeError, match="audit storage unavailable"),

@@ -9,6 +9,7 @@ from anyio.from_thread import BlockingPortalProvider
 import httpx
 
 from app.security.crawl_http import checked_url, origin
+from app.security.generation import current_generation
 
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_RESPONSE_BYTES = 64 * 1024
@@ -33,7 +34,7 @@ def registered_service_url(endpoint, allowed_origins, *, local_http=False):
     return url
 
 
-async def _post(request, seconds):
+async def _post(request, seconds, generation):
     # The deadline includes DNS, TLS, writing the request and reading the body.
     async with asyncio.timeout(seconds):
         async with httpx.AsyncHTTPTransport(trust_env=False) as transport:
@@ -50,6 +51,8 @@ async def _post(request, seconds):
                     raise ValueError("Service response is too large")
                 content = bytearray()
                 async for chunk in response.aiter_raw():
+                    if generation is not None:
+                        generation.check()
                     if len(content) + len(chunk) > MAX_RESPONSE_BYTES:
                         raise ValueError("Service response is too large")
                     content.extend(chunk)
@@ -74,8 +77,13 @@ def post_service_json(
             raise ValueError("Use HTTPS for a service credential")
         headers["Authorization"] = f"Bearer {token}"
     request = httpx.Request("POST", url, content=body, headers=headers)
+    generation = current_generation.get()
+    if generation is not None:
+        remaining = generation.before_outbound()
+        if remaining is not None:
+            seconds = min(seconds, remaining)
     with _portal as portal:
-        return portal.call(_post, request, seconds)
+        return portal.call(_post, request, seconds, generation)
 
 
 def verification_result_url(endpoint, value):

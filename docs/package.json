@@ -25,6 +25,11 @@
   "pnpm": {
     "patchedDependencies": {
       "nextra-theme-docs@4.6.1": "patches/nextra-theme-docs@4.6.1.patch"
+    },
+    "overrides": {
+      "next>postcss": "^8.5.23",
+      "katex": "^0.18.2",
+      "@xmldom/xmldom": "^0.9.12"
     }
   }
 }

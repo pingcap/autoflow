@@ -1,12 +1,13 @@
 import time
+from app.utils.analytics import safe_analytics_id
 import threading
 import logging
 from sqlmodel import Session, select
 
 from app.models import SiteSetting as DBSiteSetting
-from app.security.langfuse_settings import LEGACY_NAMES
-from app.staff_action import create_staff_action_log
 from app.core.db import engine
+from app.security.langfuse_settings import LEGACY_NAMES
+from app.staff_action import record_admin_change
 from app.site_settings.default import default_settings
 from app.site_settings.types import SettingValue, SettingType
 
@@ -128,20 +129,22 @@ class SiteSettingProxy:
                     group=default_setting.group,
                     client=default_setting.client,
                 )
-        # Redact both sources even if an old cache or a custom default contains a key.
+        # Public configuration never includes tracing connection settings.
+        result["langfuse_host"].client = False
+        result["langfuse_public_key"].client = False
         secret = result["langfuse_secret_key"]
         secret.value = None
         secret.default = ""
         secret.client = False
-        result["langfuse_host"].client = False
-        result["langfuse_public_key"].client = False
         return result
 
     def get_client_settings(self) -> dict:
         # Retrieve all client settings utilized in the frontend.
         # These settings determine the behavior of the frontend and are accessible to all users.
         settings = self.get_all_settings()
-        return {k: s.value for k, s in settings.items() if s.client}
+        public = {k: s.value for k, s in settings.items() if s.client}
+        public["ga_id"] = safe_analytics_id(public.get("ga_id"))
+        return public
 
     def setting_exists(self, name: str) -> bool:
         return default_settings.find_setting(name) is not None
@@ -150,7 +153,9 @@ class SiteSettingProxy:
         self, session: Session, name: str, value: SettingType, *, actor_id=None
     ):
         if name in LEGACY_NAMES:
-            raise ValueError("Save Langfuse settings together through /admin/langfuse")
+            raise ValueError(
+                "Save Langfuse settings together through the Langfuse configuration endpoint"
+            )
         _default_setting = default_settings.find_setting(name)
         if _default_setting is None:
             raise AttributeError(f"Setting {name} does not exist.")
@@ -158,8 +163,11 @@ class SiteSettingProxy:
         if not isinstance(value, type_mapping[_default_setting.data_type]):
             raise ValueError(f"{name} must be of type `{_default_setting.data_type}`.")
 
+        if name == "ga_id" and value and not safe_analytics_id(value):
+            raise ValueError("ga_id must be a Google Analytics measurement ID")
+
         db_setting_obj = session.exec(
-            select(DBSiteSetting).where(DBSiteSetting.name == name)
+            select(DBSiteSetting).filter(DBSiteSetting.name == name)
         ).first()
         if db_setting_obj:
             db_setting_obj.value = value
@@ -169,14 +177,14 @@ class SiteSettingProxy:
             )
             session.add(db_setting_obj)
         session.flush()
-        create_staff_action_log(
+        record_admin_change(
             session,
             "update_site_setting",
             "site_settings",
             db_setting_obj.id,
-            {},
-            {"actor_id": str(actor_id) if actor_id else None, "setting": name},
-            commit=False,
+            actor_id,
+            {"value"},
+            setting=name,
         )
         session.commit()
 

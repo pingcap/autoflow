@@ -4,7 +4,7 @@ import { Callout } from 'nextra/components'
 
 ## Choose the application images
 
-After configuring `.env` as described under [Deploy](#deploy), run `docker compose config --images`. When the selected Compose file references published backend and frontend tags, those images supply the API, worker, frontend and database migration scripts. Match the deployment guide to the release you install. Pulling newer Git commits alone updates only the checkout.
+After configuring `.env` as described under [Deploy](#deploy), run `docker compose config --images`. The default Compose file builds the API and worker from the checkout and pulls the frontend image specified in the file. Use frontend and backend images that support the same configuration and credential formats. The migration scripts come from the selected backend image.
 
 To build the API, worker and frontend from your checkout for a new installation or an isolated upgrade rehearsal, run these commands from the repository root before migrating:
 
@@ -13,61 +13,20 @@ export COMPOSE_FILE=docker-compose.dev.yml
 docker compose build backend background frontend
 ```
 
-Keep `COMPOSE_FILE` set in the same shell for migration, bootstrap and startup. This configuration has a different default Compose project name. Give a rehearsal its own database, Redis data directory and upload storage. Before switching an existing deployment, review the backup and migration instructions and check [volume ownership and the API port](#source-built-backend-images).
+Keep `COMPOSE_FILE` set in the same shell for migration, bootstrap and startup. This configuration has a different default Compose project name. Give a rehearsal its own database, Redis data directory and upload storage. Before switching an existing deployment, review the backup and migration instructions and check the [storage mount](#deploy) and [published API port](#upgrade).
 
 ## Broker credentials
 
 Generate a separate `REDIS_PASSWORD` with `openssl rand -hex 32` and save it in the private `.env` before starting or upgrading the stack. Recreate Redis, the backend and the background worker together when rotating it. To use an external store, set `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` explicitly. For local E2E runs, export a fresh Redis password before running both preparation and test scripts. CI generates one per run.
 
-The bundled Redis account can operate the default and evaluation queues, Celery results and worker-control queues, and the login and generation limiters. Custom queue names or key prefixes require matching ACL rules. Redis 6.0 cannot restrict individual Pub/Sub channels. Use the bundled instance exclusively for AutoFlow.
+The bundled Redis account can operate the default and evaluation queues, Celery results and worker-control queues, and the login and shared generation limiters. Custom queue names or key prefixes require matching ACL rules. Redis 6.0 cannot restrict individual Pub/Sub channels. Use the bundled instance exclusively for AutoFlow.
 
 
 Password sign-in uses Redis to share one-minute limits across API replicas: 10 attempts per normalized account and 60 per client IPv4 address or IPv6 /64. Both successful and unsuccessful submissions count. A limited request receives HTTP 429 with a retry interval. If Redis is unavailable, sign-in returns HTTP 503 and existing sessions can still sign out. Use the same `SECRET_KEY` and Redis service on every API replica. The default is the Celery Redis broker. Set `LOGIN_REDIS_URL` for a separate Redis service or when Celery uses a different broker type.
 
-Chat generation and recommendation generation share one Redis quota across API replicas. Each admitted request counts against its account or guest browser, client address (IPv6 /64), and deployment. The default minute/day request limits are 10/100 per account, 3/20 per guest, 20/200 per client network and 60/1000 across the deployment. Active lease limits are 2, 1, 5 and 20 respectively. A conversation allows one active generation lease. Leases release when requests finish or streams close and expire after five minutes to recover abandoned slots. Request counts last until the current UTC minute or day ends, including when the provider fails.
-
-Use the same Redis database, `SECRET_KEY`, `GENERATION_QUOTA_NAMESPACE` and `GENERATION_LIMITS` JSON on all replicas. For example, `GENERATION_LIMITS='{"guest_per_day":10}'` keeps the other defaults. Set `GENERATION_REDIS_URL` when using a separate Redis database or a non-Redis Celery broker. Before upgrading the API, recreate the bundled Redis service with the updated ACL, or grant the generation commands and `af:gen:*` key pattern from `docker/start-redis.sh` on the external database. Check the API server's trusted proxy configuration so the client address reflects the intended network boundary. Generation returns HTTP 429 when capacity runs out and HTTP 503 when Redis is unavailable. Both include `Retry-After`. Reading cached recommendations requires no capacity.
-
-The recommendations GET endpoint reads saved results. To populate a missing result, the chat owner can POST with `?refresh=false`. Explicit refresh uses POST with the default `refresh=true`. A shared reader supplies the conversation UUID in `X-Chat-Id` when reading cached questions.
-
-### Provider credential encryption
-
-Fresh installations need an independent, persistent `DATA_ENCRYPTION_KEY`. Generate 32 random bytes encoded in Base64 (for example, `openssl rand -base64 32`) and configure the same value on every API, worker and maintenance job. Keep this key in your deployment's secret store. The current signing key can continue serving its existing authentication purposes.
-
-For an existing installation, drain and stop the API, workers and other writers. Keep a restorable database backup and a private copy of the old environment, including the original signing key. With the new backend image and both keys configured, run the normal schema upgrade, then run the commands below in the backend container. Mount a private regular file read-only at the indicated path. Its owner must be the user running the maintenance command (UID 10001 in the bundled image), with permissions such as 0400 or 0600. The first command validates every non-null credential in the chat model, embedding and reranker tables. The second rewrites those needing migration in a single transaction. Check that a final dry run reports zero remaining before restarting the upgraded services.
-
-```bash
-alembic upgrade head
-python migrate_provider_credentials.py --include-langfuse --include-verification --legacy-env-file /run/secrets/previous.env
-python migrate_provider_credentials.py --include-langfuse --include-verification --legacy-env-file /run/secrets/previous.env --apply
-python migrate_provider_credentials.py --include-langfuse --include-verification
-```
-
-To rotate an existing data key, supply its private Base64 file with `--previous-data-key-file` while configuring the new key for the maintenance job. A failure rolls back credential writes. To return to a build that uses legacy encryption, restore the pre-upgrade database and its original configuration together before resuming writes. Legacy encryption provided no authentication of historical records. Review or reissue provider credentials through their issuer if exposure is suspected.
-
-### Post-verification credentials
-
-The maintenance command above also encrypts each chat engine's verification token and removes old token fields from saved chat configuration snapshots. It preserves messages and other engine settings. Stop writers and include this step when upgrading or rotating the data key. Check the dry-run counts for engines and snapshots. After applying the migration, both remaining counts should be zero. Historical backups may still contain plaintext.
-
-The verifier uses a token bound to the engine ID and service URL. Deploy updated API and worker images together. An unmigrated token, a credential that fails authentication, or a withdrawn service origin disables verification for that engine. Chat remains available. Each dispatch reads the current token. An answer already being generated skips verification if its destination changed or its token was removed.
-
-### Langfuse credentials
-
-Use API and worker images containing the encrypted Langfuse settings and the matching frontend. Back up the database and current keys, then stop all API and worker replicas before upgrading or rotating the data key. The provider migration commands above use `--include-langfuse` to check or rewrite both kinds of credential in one transaction. For an existing deployment that has already migrated its model credentials, the tracing-only command is `python migrate_langfuse_credentials.py`. Run it once to preview, once with `--apply`, then once more to verify that zero records need migration. Start the upgraded services together. Restoring the previous release requires restoring its database backup and keys together.
-
-Older releases could read the Langfuse host, public key and secret from `backend/app/site_settings/default_settings.yml`. If your installation used these defaults, mount a private read-only copy of the file from the **previous deployment** at `/run/secrets/previous-site-settings.yml`. Add `--legacy-site-settings-file /run/secrets/previous-site-settings.yml` to the preview and apply commands. The option works with both the combined command and the tracing-only command. A saved database value takes precedence over its YAML default, including an explicitly cleared secret.
-
-A database credential with no recorded host needs the old file to confirm its destination. The migration stops before committing if the effective host is missing. A zero count without the file covers only database settings. If the file is unavailable, enter a replacement key for the confirmed host in **Settings → Integrations → Langfuse**. Remove any plaintext key from active configuration files after checking the new configuration and keep recovery backups private.
-
-Tracing stays disabled for a legacy plaintext key until it has been migrated or replaced. In **Settings → Integrations → Langfuse**, save the registered host, public key and replacement secret together. A blank secret preserves an existing encrypted key for the same destination. **Remove saved key** stops new traces. If the old key may have been read, revoke it with the Langfuse project and restrict access to historical backups. Older frontends and scripts must upgrade to use the atomic configuration endpoint.
-
-
-
-
 Behind a reverse proxy, configure the ASGI server’s `FORWARDED_ALLOW_IPS` with only the addresses of your trusted proxies. The proxy must replace untrusted forwarded headers before passing requests to the API. Without a trusted proxy, clients behind the same connection source share its limit.
 
 Each API worker runs one password derivation at a time and allows one additional check to wait. When both places are occupied, the API returns HTTP 503 with a retry interval. Password login audit events record the outcome and keyed account and network references. Operators can use those references to correlate failures without retaining submitted credentials, email addresses or source IPs in the login event.
-
 
 
 
@@ -95,13 +54,19 @@ Each API worker runs one password derivation at a time and allows one additional
     ```
 
     Replace the following placeholders with your own values:
-    - `SECRET_KEY`: you can generate a random secret key using:
-      ```python
-      `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`
-      ```
+    - `SECRET_KEY`: an independently generated signing secret of at least 32 bytes.
+    - `DATA_ENCRYPTION_KEY`: base64 encoding of 32 independently generated random bytes.
+      Configure both through your secret store and keep `.env` private (`chmod 600 .env`).
+      Never reuse a signing key as an encryption key or commit these values.
     - `TIDB_HOST`, `TIDB_USER`, `TIDB_PASSWORD` and `TIDB_DATABASE`: you can get these values from the TiDB cluster you set up before. Use a dedicated account with a password and privileges on the application database, including the schema changes needed by migrations and knowledge base creation. Before upgrading an existing deployment, configure this account for the API, worker, and migration command. Staging and production refuse to start with a root account or a blank password. Disposable local development environments can select `ENVIRONMENT=local`.
       - Note: if you are using a self-managed TiDB cluster, you need to set `TIDB_SSL=false`.
     - `EMBEDDING_MAX_TOKENS`: set them according to the embedding model you choose before, it can not be changed after the deployment.(We will remove it in the future, and move it to the admin panel)
+
+    Fresh installations use the `autoflow-data` Docker volume from `.env.example`. Development stacks upgrading from a release with `AUTOFLOW_DEV_DATA_MOUNT` continue to use that mount until `AUTOFLOW_DATA_MOUNT` is set. The API and Celery workers share it as UID/GID 10001. Existing installations with no `AUTOFLOW_DATA_MOUNT` setting still mount `./data`. Before upgrading an existing bind mount, stop the API and background workers, back up the directory, and grant UID/GID 10001 access to its existing contents. Keep private uploads and bootstrap files restricted to that identity. Preserve `./data` in the configuration when retaining an existing dataset. Check read and write access before restarting:
+
+    ```bash
+    docker compose run --rm --no-deps backend sh -ec 'test -r /shared/data && test -w /shared/data && test -x /shared/data'
+    ```
 
 3. Migrate the database schema:
 
@@ -112,18 +77,30 @@ Each API worker runs one password derivation at a time and allows one additional
 4. Bootstrap the database with initial data:
 
     ```bash
-    # Create the initial administrator. Enter and confirm the password at the hidden prompt.
-    docker compose run --rm backend python bootstrap.py --email admin@example.com
+    # Enter the administrator password interactively (hidden input).
+    docker compose run --rm backend python bootstrap.py
+
+    # Or mount a private password file for noninteractive setup.
+    docker compose run --rm -v /secure/admin-password:/run/secrets/admin-password:ro backend \
+      python bootstrap.py --email new-admin@example.com --password-file /run/secrets/admin-password
     ```
 
-    New and replacement account passwords must contain 16 to 1024 characters, including at least one non-whitespace character. Spaces and Unicode passphrases are supported. Existing accounts apply this rule at their next password change.
+    Container UID 10001 must be able to read the mounted password file. Set its mode to 600 and use a password of 16–1024 characters. Container logs omit passwords.
 
-    To reset an existing administrator password, run `docker compose run --rm backend python bootstrap.py -r --email admin@example.com` with that administrator’s email. You can omit `--email` when exactly one administrator exists. A missing or ambiguous reset target stops the command before any account is changed. To create the first administrator, use the bootstrap command above.
-    For automation, pass a password from your secret store on standard input:
+    To reset an existing administrator's password and revoke their sessions and API keys, supply the account email. You can omit `--email` when exactly one administrator exists. If the target is missing or ambiguous, the command exits before changing any account.
 
     ```bash
-    docker compose run --rm -T backend python bootstrap.py --password-stdin < /path/to/private/password-file
+    docker compose run --rm backend python bootstrap.py --reset-password --email admin@example.com
     ```
+
+    For automated resets, read the password from your secret store on standard input.
+
+    ```bash
+    docker compose run --rm -T backend python bootstrap.py --reset-password --email admin@example.com --password-stdin < /path/to/private/password-file
+    ```
+
+    Existing deployments must follow the backend `SECURITY_MIGRATION.md` before
+    upgrading; provider credentials require an explicit encryption migration.
 
 5. Start the services:
 
@@ -154,22 +131,6 @@ The background service runs the default and evaluation queues. To open Flower fo
 
 `docker compose logs background` shows the default worker and Supervisor lifecycle events. Docker retains up to six 50 MB log files for this service. Evaluation output can contain user data. Supervisor keeps it in `$HOME/evaluation_worker.log` inside the background container, with owner-only permissions and up to five rotated files of 50 MB each. The current file and its backups are local to the container and expire when it is replaced.
 
-## Source-built backend images
-
-The source-built API and worker run as UID and GID 10001. The API listens on
-8080 inside the container. The development Compose file still serves it on host
-port 8006. When updating a custom deployment to these images, point its proxy
-and container port mapping at 8080. The combined image can also run the worker
-with the existing Supervisor configuration path.
-
-New development installations use a Docker volume shared by the API and workers.
-Existing development environments without `AUTOFLOW_DEV_DATA_MOUNT` continue to
-mount `./data`. Before switching images, back up an existing mount, drain the
-writers and grant UID 10001 access to its existing files and directories. Verify
-that the API can save an upload and a worker can read it before restoring traffic.
-Keep the same mount when rolling back. The versioned release Compose files name
-the image they install; check that release's runtime user before changing permissions.
-
 ## Upgrading API keys
 
 The database upgrade disables existing unrestricted API keys. Before the maintenance window, identify each integration, its owner, the operations it needs and its knowledge base or chat engine IDs. Inventory keys through the API Keys page for each owning administrator. Avoid recording bearer tokens. Pause integrations and drain old API replicas before running `alembic upgrade head`. Deploy the updated backend to every replica before issuing replacements.
@@ -186,13 +147,35 @@ Update each integration's secret, verify its intended operation, then resume it.
 
 ## Configuration
 
-To grant read-only access to the usage dashboard, set `ADMIN_ROLE_GRANTS` to a JSON object mapping an active, verified account's UUID to `["usage_analyst"]`. The account can find its UUID at `GET /api/v1/users/me`. For example, `ADMIN_ROLE_GRANTS='{"00000000-0000-4000-8000-000000000001":["usage_analyst"]}'` grants the role to that example UUID. The default is an empty object. Apply the same configuration to all API replicas and restart them after changing a grant.
-
-The role uses a signed-in browser session and can read daily chat counts by user category and source origin on the **Dashboard**. Administrators can also use these reports through their browser sessions. Before upgrading, migrate any automation using bearer API keys for the two usage reports. Both endpoints require a session after the upgrade.
-
-To delegate file imports, grant the `knowledge_base_operator` role using the same account-UUID mapping. **Knowledge Base Imports** lets a signed-in operator create a knowledge base with the default vector indexing settings, upload files, and attach their uploads to a knowledge base they created. Listing and pagination include only their own knowledge bases. Site administrators retain responsibility for external sources, deletion, and knowledge bases with no recorded creator. Review existing creator assignments before enabling the role. Importing files uses the configured models and can incur provider and storage charges.
-
 Serve the application over HTTPS in staging and production. The login cookie defaults to `Secure` and expires after 24 hours. The backend applies the same lifetime to database sessions, including existing sessions. Users with older sessions will need to sign in again after an upgrade.
+
+New and replacement account passwords must contain 16 to 1024 characters, including at least one non-whitespace character. Spaces and Unicode passphrases are supported. Existing accounts apply this rule at their next password change.
+
+### Upgrading provider credential storage
+
+Set the same independently generated Base64 `DATA_ENCRYPTION_KEY` on every API, worker and maintenance job. The schema upgrade widens the provider credential columns to preserve values near the previous binary size limit. Stop writers, back up the database and old keys, then run the schema upgrade and the combined preflight and migration described in `backend/SECURITY_MIGRATION.md` from the version being installed. It also covers tracing and post-verification credentials. Mount private key files read-only and readable by the maintenance process. The bundled image uses UID 10001.
+
+Chat generation and recommendation generation share one Redis quota across API replicas. Each admitted request counts against its account or guest browser, client address (IPv6 /64), and deployment. The default minute/day request limits are 10/100 per account, 3/20 per guest, 20/200 per client network and 60/1000 across the deployment. Active lease limits are 2, 1, 5 and 20 respectively. A conversation allows one active generation lease. Leases release when requests finish or streams close and expire after the generation deadline plus two minutes (five minutes by default) to recover abandoned slots. Request counts last until the current UTC minute or day ends, including when the provider fails.
+
+Use the same Redis database, `SECRET_KEY`, `GENERATION_QUOTA_NAMESPACE` and `GENERATION_LIMITS` JSON on all replicas. For example, `GENERATION_LIMITS='{"guest_per_day":10}'` keeps the other defaults. Set `GENERATION_REDIS_URL` when using a separate Redis database or a non-Redis Celery broker. Before upgrading the API, recreate the bundled Redis service with the updated ACL, or grant the generation commands and `af:gen:*` key pattern from `docker/start-redis.sh` on the external database. Set GENERATION_TRUSTED_PROXY_CIDRS to the ingress proxy networks when needed. Generation returns HTTP 429 when capacity runs out and HTTP 503 when Redis is unavailable. Both include `Retry-After`. Reading cached recommendations requires no capacity.
+
+The recommendations GET endpoint reads saved results. To populate a missing result, the chat owner can POST with `?refresh=false`. Explicit refresh uses POST with the default `refresh=true`. A shared reader supplies the conversation UUID in `X-Chat-Id` when reading cached questions.
+
+Password sign-in shares the Redis connection and trusted-proxy configuration used by the generation quota. Every API replica must use the same quota namespace and signing secret. Each account can make ten login attempts per minute and each source address sixty. Successful attempts count. A limited request returns HTTP 429 with a retry time and does not extend the window. If Redis is unavailable, sign-in returns HTTP 503. Existing sessions and logout remain available.
+
+Saving shared widget settings, public navigation links, logo URLs or the analytics ID requires a browser sign-in within the last ten minutes. If prompted, open the sign-in link, authenticate with the same administrator account, then return to the original tab and save the pending edit.
+
+Before starting or upgrading a production or staging deployment, provision a dedicated TiDB account with the privileges required on the application schema. Configure its username and nonempty password on the backend and workers. The deployment rejects the root account, including a cluster-prefixed root username. Local development can explicitly select `ENVIRONMENT=local` for a disposable database.
+
+To delegate routine work, set `ADMIN_ROLE_GRANTS` to a JSON object that maps existing account UUIDs to role names. The default is an empty object. A `usage_analyst` can open the dashboard and read daily chat counts by user category and source origin. Before upgrading, migrate automation that sends bearer keys to these two reports. They require browser sessions. A `model_operator` can configure, test, rotate and remove LLM, embedding and reranker models. Model changes can affect availability and provider charges. Grant each role to an active, verified account that uses browser sign-in. Each account can read its UUID from `GET /api/v1/users/me`. Apply the same grants to every API replica and restart all replicas after adding or revoking a grant.
+
+A `knowledge_base_operator` can open **Knowledge Base Imports**, create a knowledge base with the default vector indexing settings, and add files to a knowledge base they created. File imports use the deployment's configured models and can incur storage and provider charges. The API filters the knowledge base list and count by creator. A delegated detail lookup returns summary metadata. The deployment's site administrators manage shared or legacy knowledge bases, external data sources, graph settings and deletion. Review existing creator assignments before delegating this role.
+
+```dotenv
+ADMIN_ROLE_GRANTS='{"00000000-0000-4000-8000-000000000001":["usage_analyst"]}'
+```
+
+The example UUID represents a fixture. Existing superusers retain access to all administration. Use an ordinary account for a delegated role so the account receives only the listed capabilities.
 
 The production frontend sends HSTS for its own host for one year. Its Content Security Policy gives each rendered page a fresh script nonce and prevents other sites from framing the application. Preserve these headers at the reverse proxy and serve dynamic HTML without shared caching. For an embedded chat, use the [JavaScript widget](./javascript.mdx). The policy allows inline styles for the editor and widget, and HTTPS connections for configured verification services and analytics.
 
@@ -216,28 +199,35 @@ After you deploy the application, you need to initialize the application by foll
 
 Connection checks, saved site settings, and chat tracing accept the US, EU, Japan and US HIPAA Langfuse Cloud endpoints. For a self-hosted installation, set `LANGFUSE_ALLOWED_ORIGINS` on the API to a JSON list containing the exact scheme, hostname and port, then restart the API and any chat workers. Existing unregistered hosts disable tracing until the operator registers or replaces them. Chat remains available. A verified administrator session is required to edit the host or credentials. A Langfuse deployment mounted under a path can include that path in the connection form. Use the final service URL because the check sends credentials only to the selected origin and does not follow redirects. [Langfuse data regions](https://langfuse.com/security/data-regions)
 
+### Post-verification credentials
+
+The maintenance command above also encrypts each chat engine's verification token and removes old token fields from saved chat configuration snapshots. It preserves messages and other engine settings. Stop writers and include this step when upgrading or rotating the data key. Check the dry-run counts for engines and snapshots. After applying the migration, both remaining counts should be zero. Historical backups may still contain plaintext.
+
+The verifier uses a token bound to the engine ID and service URL. Deploy updated API and worker images together. An unmigrated token, a credential that fails authentication, or a withdrawn service origin disables verification for that engine. Chat remains available. Each dispatch reads the current token. An answer already being generated skips verification if its destination changed or its token was removed.
+
+### Langfuse credentials
+
+Use API and worker images containing the encrypted Langfuse settings and the matching frontend. Back up the database and current keys, then stop all API and worker replicas before upgrading or rotating the data key. Use `python migrate_provider_credentials.py --include-langfuse --include-verification` for a coordinated dry run of all three credential stores. Supply the documented private legacy key file when upgrading legacy provider rows. Add `--apply` only after the dry run succeeds. For an existing deployment that has already migrated its model credentials, the tracing-only command is `python migrate_langfuse_credentials.py`. Run it once to preview, once with `--apply`, then once more to verify that zero records need migration. Start the upgraded services together. Restoring the previous release requires restoring its database backup and keys together.
+
+Older releases could read the Langfuse host, public key and secret from `backend/app/site_settings/default_settings.yml`. If your installation used these defaults, mount a private read-only copy of the file from the **previous deployment** at `/run/secrets/previous-site-settings.yml`. Add `--legacy-site-settings-file /run/secrets/previous-site-settings.yml` to the preview and apply commands. The option works with both the combined command and the tracing-only command. A saved database value takes precedence over its YAML default, including an explicitly cleared secret.
+
+A database credential with no recorded host needs the old file to confirm its destination. The migration stops before committing if the effective host is missing. A zero count without the file covers only database settings. If the file is unavailable, enter a replacement key for the confirmed host in **Settings → Integrations → Langfuse**. Remove any plaintext key from active configuration files after checking the new configuration and keep recovery backups private.
+
+Tracing stays disabled for a legacy plaintext key until it has been migrated or replaced. In **Settings → Integrations → Langfuse**, save the registered host, public key and replacement secret together. A blank secret preserves an existing encrypted key for the same destination. **Remove saved key** stops new traces. If the old key may have been read, revoke it with the Langfuse project and restrict access to historical backups. Older frontends and scripts must upgrade to use the atomic configuration endpoint.
+
 ## Upgrade
 
 This section will help you upgrade pingcap/autoflow to the new version.
 
-Suppose you want to upgrade pingcap/autoflow from 0.3.0 to 0.3.1. Follow these steps:
+For source-based Compose deployments, update the checkout to a reviewed release and rebuild the two backend targets. The API target excludes the browser. The worker includes the headless Chromium binary for web document imports. The external backend port remains 8000.
 
-1. Edit your docker-compose.yml file to use the new image version.
+1. Keep the existing storage mount and verify its permissions as described above.
 
-    ```yaml
-    services:
-      backend:
-        image: tidbai/backend:0.3.1
-      frontend:
-        image: tidbai/frontend:0.3.1
-      background:
-        image: tidbai/backend:0.3.1
-    ```
-
-2. Pull the new image:
+2. Build the API and worker from the same source revision and pull the frontend image:
 
     ```bash
-    docker compose pull
+    docker compose build backend background
+    docker compose pull frontend
     ```
 
 3. Migrate the database schema:

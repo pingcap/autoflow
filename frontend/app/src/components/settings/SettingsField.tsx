@@ -5,13 +5,14 @@ import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, For
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { getErrorMessage } from '@/lib/errors';
+import { isServerError } from '@/lib/request';
 import { cn } from '@/lib/utils';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { capitalCase } from 'change-case-all';
 import { deepEqual } from 'fast-equals';
 import { CheckIcon, Loader2Icon, TriangleAlertIcon } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { cloneElement, type ReactElement, type ReactNode, useCallback, useDeferredValue, useMemo, useTransition } from 'react';
+import { cloneElement, type ReactElement, type ReactNode, useCallback, useDeferredValue, useMemo, useState, useTransition } from 'react';
 import { type ControllerRenderProps, useForm, useFormState, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z, type ZodType } from 'zod';
@@ -31,6 +32,7 @@ export interface SettingsFieldProps {
  */
 export function SettingsField ({ name, item, arrayItemSchema, objectSchema, onChanged, disabled, children }: SettingsFieldProps) {
   const router = useRouter();
+  const [needsLogin, setNeedsLogin] = useState(false);
   const [transitioning, startTransition] = useTransition();
 
   if (!item) {
@@ -135,6 +137,7 @@ export function SettingsField ({ name, item, arrayItemSchema, objectSchema, onCh
   }, [item.default, item.data_type, children]);
 
   const handleSubmit = form.handleSubmit(async data => {
+    setNeedsLogin(false);
     try {
       await updateSiteSetting(name, data[item.name]);
       form.reset({ [item.name]: data[item.name] });
@@ -145,7 +148,7 @@ export function SettingsField ({ name, item, arrayItemSchema, objectSchema, onCh
       toast.success(`Changes successfully saved.`);
     } catch (e) {
       form.setError(item.name, { type: 'value', message: getErrorMessage(e) });
-      return Promise.reject(e);
+      setNeedsLogin(isServerError(e, 403) && e.response.headers.get('X-Autoflow-Reauthentication') === 'required');
     }
   });
 
@@ -172,6 +175,7 @@ export function SettingsField ({ name, item, arrayItemSchema, objectSchema, onCh
               </FormItem>
             )}
           />
+          {needsLogin && <a className="underline" href="/auth/login" target="_blank" rel="noopener noreferrer">Sign in again in a new tab</a>}
           <Operations name={item.name} defaultValue={item.default} refreshing={transitioning} />
         </fieldset>
       </form>

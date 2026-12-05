@@ -22,10 +22,12 @@ class _APICaller:
         self,
         model: str,
         api_url: str,
+        api_key: str | None = None,
         normalize_embeddings: bool = True,
         **kwargs: Any,
     ) -> None:
         self.api_url = api_url
+        self.api_key = api_key
         self.model = model
         self.normalize_embeddings = normalize_embeddings
 
@@ -39,7 +41,9 @@ class _APICaller:
     def get_embeddings(self, sentences: list[str]) -> List[List[float]]:
         embeddings = []
         for batch in local_model_batches(self.api_url, "embedding", sentences):
-            response = post_local_model(self.api_url, "embedding", self.payload(batch))
+            response = post_local_model(
+                self.api_url, "embedding", self.payload(batch), api_key=self.api_key
+            )
             embeddings.extend(batch_results(response, "embeddings", len(batch)))
         return embeddings
 
@@ -47,7 +51,7 @@ class _APICaller:
         embeddings = []
         for batch in local_model_batches(self.api_url, "embedding", sentences):
             response = await apost_local_model(
-                self.api_url, "embedding", self.payload(batch)
+                self.api_url, "embedding", self.payload(batch), api_key=self.api_key
             )
             embeddings.extend(batch_results(response, "embeddings", len(batch)))
         return embeddings
@@ -67,6 +71,7 @@ class LocalEmbedding(BaseEmbedding):
         self,
         model: str = "BAAI/bge-m3",
         api_url: str | None = None,
+        api_key: str | None = None,
         normalize_embeddings: bool = True,
         embed_batch_size: int = DEFAULT_EMBED_BATCH_SIZE,
         callback_manager: Optional[CallbackManager] = None,
@@ -81,6 +86,7 @@ class LocalEmbedding(BaseEmbedding):
         self._api: _APICaller = _APICaller(
             model=model,
             api_url=api_url or local_model_endpoint("embedding"),
+            api_key=api_key,
             normalize_embeddings=normalize_embeddings,
         )
 

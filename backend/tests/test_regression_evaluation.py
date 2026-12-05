@@ -96,7 +96,9 @@ async def test_worker_persists_scores_from_the_ragas_executor(
     from app.tasks import evaluate as worker
 
     engine, _ = worker_db
-    monkeypatch.setattr(worker.settings, "EVALUATION_OPENAI_API_KEY", "test-only")
+    monkeypatch.setattr(
+        worker.settings, "EVALUATION_OPENAI_API_KEY", SecretStr("test-only")
+    )
     provider = Mock(return_value=("Answer", []))
     monkeypatch.setattr(worker, "generate_answer_by_autoflow", provider)
     worker.add_evaluation_task_item.run(1)
@@ -297,6 +299,21 @@ def test_csv_failures_resume_without_writing_query_or_provider_text(
     assert "Evaluation answer unavailable" in caplog.text
 
 
+def test_csv_missing_scoped_key_does_not_mark_rows_as_failed(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(evals.settings, "TIDB_AI_API_KEY", None)
+    source = tmp_path / "questions.csv"
+    source.write_text("query,reference\nQuestion,Answer\n")
+    runner = evals.Evaluation.__new__(evals.Evaluation)
+    runner.tidb_ai_chat_engine = "example"
+    post = Mock()
+    monkeypatch.setattr(evals.requests, "post", post)
+    with pytest.raises(evals.EvaluationConfigurationError):
+        runner.runeval_dataset(str(source))
+    post.assert_not_called()
+    assert list(tmp_path.iterdir()) == [source]
+
+
 def test_interrupted_report_preserves_previous_contents(tmp_path):
     target = tmp_path / "checkpoint.json"
     with evals.private_report(target) as report:
@@ -398,16 +415,22 @@ def test_chat_requests_use_the_configured_credential(credential, monkeypatch):
     runner = evals.Evaluation.__new__(evals.Evaluation)
     runner.chat_endpoint = evals.evaluation_chat_endpoint(allow_remote=True)
     runner.tidb_ai_chat_engine = "example"
+    if not credential:
+        for generate in (
+            runner._generate_answer_by_tidb_ai,
+            runner.generate_answer_by_tidb_ai,
+        ):
+            with pytest.raises(evals.EvaluationConfigurationError):
+                generate([])
+        post.assert_not_called()
+        return
     assert runner._generate_answer_by_tidb_ai([]) == ("Example", None)
     assert runner.generate_answer_by_tidb_ai([]) == "Example"
     for request in post.call_args_list:
         assert request.args == ("https://example.test/chat",)
         assert request.kwargs["allow_redirects"] is False
         headers = request.kwargs["headers"]
-        if credential:
-            assert headers["Authorization"] == f"Bearer {credential}"
-        else:
-            assert "Authorization" not in headers
+        assert headers["Authorization"] == f"Bearer {credential}"
 
 
 @pytest.mark.parametrize(
@@ -476,6 +499,7 @@ def test_evaluation_rejects_inappropriate_destinations(url, monkeypatch):
 
 
 def test_evaluation_chat_redirects_are_refused(monkeypatch):
+    monkeypatch.setattr(evals.settings, "TIDB_AI_API_KEY", SecretStr("fixture-chat"))
     post = Mock()
     post.return_value.status_code = 307
     monkeypatch.setattr(evals.requests, "post", post)

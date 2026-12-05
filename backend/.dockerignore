@@ -2,7 +2,7 @@
 .DS_Store
 
 # Environment
-.env
+.env*
 .venv
 
 # Git

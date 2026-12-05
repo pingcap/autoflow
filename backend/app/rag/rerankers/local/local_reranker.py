@@ -7,7 +7,7 @@ from app.rag.local_model_http import (
     post_local_model,
 )
 
-from llama_index.core.bridge.pydantic import Field
+from llama_index.core.bridge.pydantic import Field, PrivateAttr
 from llama_index.core.callbacks import CBEventType, EventPayload
 from llama_index.core.instrumentation import get_dispatcher
 from llama_index.core.instrumentation.events.rerank import (
@@ -32,14 +32,18 @@ class LocalRerank(BaseNodePostprocessor):
 
     top_n: int = Field(description="Top N nodes to return.")
 
+    _api_key: str | None = PrivateAttr(default=None)
+
     def __init__(
         self,
         top_n: int = 2,
         model: str = "BAAI/bge-reranker-v2-m3",
         api_url: str | None = None,
+        api_key: str | None = None,
     ):
         super().__init__(top_n=top_n, model=model)
         self.api_url = api_url or self.api_url
+        self._api_key = api_key
         self.model = model
 
     @classmethod
@@ -87,6 +91,7 @@ class LocalRerank(BaseNodePostprocessor):
                     self.api_url,
                     "reranker",
                     {"query": query, "model": self.model, "passages": batch},
+                    api_key=self._api_key,
                 )
                 scores.extend(batch_results(response, "scores", len(batch)))
 

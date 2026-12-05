@@ -35,6 +35,57 @@ def test_login_formatter_rejects_unreviewed_fields(sender, args):
     )
 
 
+def test_model_verification_exposes_only_known_stages_and_error_types():
+    template = "Model test failed (%s, %s)"
+    for stage, error, expected in [
+        ("llm", "AuthenticationError", "Model test failed (llm, AuthenticationError)"),
+        (
+            "configuration",
+            "ProviderConfigurationError",
+            "Model test failed (configuration, ProviderConfigurationError)",
+        ),
+        ("dspy", "FixturePrivate", "Model test failed (dspy, OtherError)"),
+        ("llm", object(), "Model test failed (llm, OtherError)"),
+        ("fixture-stage", "AuthenticationError", "Application diagnostic"),
+    ]:
+        assert (
+            formatted("api_server", template, (stage, error))
+            == "WARNING api_server " + expected
+        )
+    assert formatted("app.example", template, ("llm", "AuthenticationError")).endswith(
+        "Application diagnostic"
+    )
+
+
+def test_rejected_model_verification_retains_its_category(monkeypatch, caplog):
+    from unittest.mock import Mock
+    import httpx
+    from openai import AuthenticationError
+
+    response = httpx.Response(
+        401, request=httpx.Request("POST", "https://example.invalid")
+    )
+    rejection = AuthenticationError(
+        "private fixture response", response=response, body=None
+    )
+    model = Mock()
+    model.chat.side_effect = rejection
+    monkeypatch.setattr(llms, "resolve_llm", lambda **kwargs: model)
+    caplog.set_level(logging.INFO, logger=llms.logger.name)
+    result = llms.test_llm(
+        SimpleNamespace(
+            provider="openai", model="fixture", config={}, credentials="private fixture"
+        ),
+        object(),
+    )
+    assert result.success is False
+    records = [record for record in caplog.records if record.name == llms.logger.name]
+    formatter = RequestDiagnosticFormatter("%(message)s")
+    assert [formatter.format(record) for record in records] == [
+        "Model test failed (llm, AuthenticationError)"
+    ]
+
+
 def test_access_event_preserves_method_and_status():
     args = ("fixture-peer", "POST", "/fixture?question=fixture-text", "1.1", 200)
     assert (

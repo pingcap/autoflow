@@ -6,13 +6,14 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core.db import get_db_session, get_db_async_session
 from app.models import User
 from app.auth.users import (
-    fastapi_users,
     current_user,
+    require_admin_role,
     current_superuser,
     retrieval_user,
-    usage_analyst,
-    knowledge_base_operator,
     optional_current_user,
+    model_operator,
+    knowledge_base_operator,
+    usage_analyst,
 )
 
 
@@ -26,11 +27,9 @@ OptionalUserDep = Annotated[User | None, Depends(optional_current_user)]
 CurrentUserDep = Annotated[User, Depends(current_user)]
 CurrentSuperuserDep = Annotated[User, Depends(current_superuser)]
 RetrievalUserDep = Annotated[User, Depends(retrieval_user)]
-UsageAnalystDep = Annotated[User, Depends(usage_analyst)]
-KnowledgeBaseOperatorDep = Annotated[User, Depends(knowledge_base_operator)]
 
-# Sensitive administrative writes require the verified browser session.
-AdminSessionDep = Annotated[
-    User,
-    Depends(fastapi_users.current_user(active=True, verified=True, superuser=True)),
-]
+KnowledgeBaseOperatorDep = Annotated[User, Depends(knowledge_base_operator)]
+ModelOperatorDep = Annotated[User, Depends(model_operator)]
+UsageAnalystDep = Annotated[User, Depends(usage_analyst)]
+
+AdminSessionDep = Annotated[User, Depends(require_admin_role())]

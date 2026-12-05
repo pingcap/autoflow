@@ -77,8 +77,8 @@ def test_registration_validates_all_uploads_before_persisting(
 ):
     db, owner = files
     app = FastAPI()
-    app.include_router(knowledge_bases.router)
-    app.include_router(sources.router)
+    app.include_router(knowledge_bases.operator_router)
+    app.include_router(sources.operator_router)
 
     def session():
         with Session(db) as s:
@@ -89,7 +89,9 @@ def test_registration_validates_all_uploads_before_persisting(
         id=owner, is_superuser=True
     )
     monkeypatch.setattr(
-        sources.knowledge_base_repo, "must_get", lambda *_, **__: SimpleNamespace(id=8)
+        sources.knowledge_base_repo,
+        "must_get",
+        lambda *args, **kwargs: SimpleNamespace(id=8),
     )
 
     def add(session, kb, item, *, actor_id):

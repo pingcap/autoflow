@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from pydantic import SecretStr
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from redis import Redis
@@ -85,7 +86,7 @@ def redis_store(monkeypatch):
     if not url:
         pytest.skip("Set AUTOFLOW_TEST_LOGIN_REDIS_URL to an isolated Redis instance")
     store = Redis.from_url(url, socket_connect_timeout=2, socket_timeout=2)
-    monkeypatch.setattr(settings, "SECRET_KEY", secrets.token_urlsafe(32))
+    monkeypatch.setattr(settings, "SECRET_KEY", SecretStr(secrets.token_urlsafe(32)))
     monkeypatch.setattr(login_limits, "get_login_redis", lambda: store)
     try:
         yield store

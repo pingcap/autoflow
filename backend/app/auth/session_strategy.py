@@ -1,12 +1,24 @@
 import hashlib
+
 from datetime import datetime, timedelta, UTC
+
+from sqlalchemy import func
 
 from fastapi_users import exceptions
 from fastapi_users.authentication.strategy import DatabaseStrategy
+from app.security.audit import bind_actor, security_event
 
 
 def session_token_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def session_time_ago(session, seconds):
+    # TiDB stores the database connection's CURRENT_TIMESTAMP in a DATETIME.
+    # Compare in that same time zone when checking expiry and recent sign-in.
+    if session.get_bind().dialect.name in {"mysql", "mariadb", "tidb"}:
+        return func.from_unixtime(func.unix_timestamp() - seconds)
+    return datetime.now(UTC) - timedelta(seconds=seconds)
 
 
 class VersionedDatabaseStrategy(DatabaseStrategy):
@@ -29,19 +41,25 @@ class VersionedDatabaseStrategy(DatabaseStrategy):
 
     async def read_token(self, token, user_manager):
         if not token or len(token) > 43:
+            if token:
+                security_event("session_rejected")
             return None
-        max_age = (
-            datetime.now(UTC) - timedelta(seconds=self.lifetime_seconds)
-            if self.lifetime_seconds
-            else None
-        )
-        credential = await self.database.get_by_token(
+        max_age = None
+        if self.lifetime_seconds is not None:
+            max_age = session_time_ago(self.database.session, self.lifetime_seconds)
+        access_token = await self.database.get_by_token(
             session_token_digest(token), max_age
         )
-        if credential is None:
+        if access_token is None:
+            security_event("session_rejected")
             return None
         try:
-            user = await user_manager.get(user_manager.parse_id(credential.user_id))
+            user = await user_manager.get(user_manager.parse_id(access_token.user_id))
         except (exceptions.UserNotExists, exceptions.InvalidID):
+            security_event("session_rejected")
             return None
-        return user if credential.auth_version == user.auth_version else None
+        if user.auth_version != access_token.auth_version:
+            security_event("session_rejected")
+            return None
+        bind_actor(user)
+        return user

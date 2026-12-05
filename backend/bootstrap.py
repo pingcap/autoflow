@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 import sys
 from sqlmodel import select, func
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -10,18 +11,29 @@ from app.core.db import get_db_async_session_context
 from app.models import User, ChatEngine
 
 
-def admin_password(value: str | None) -> str:
-    if value is None:
-        if not sys.stdin.isatty():
-            raise click.ClickException(
-                "Provide an administrator password with --password-stdin."
-            )
+def require_password(value: str | None) -> str:
+    if value is None and sys.stdin.isatty():
         value = click.prompt(
             "Administrator password", hide_input=True, confirmation_prompt=True
+        )
+    if value is None:
+        raise click.ClickException(
+            "Supply a 16–1024 character password using --password-file, --password-stdin or an interactive terminal"
         )
     if not valid_new_password(value):
         raise click.ClickException(PASSWORD_REQUIREMENT)
     return value
+
+
+def read_private_password(path: Path) -> str:
+    import stat
+
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size > 4096:
+        raise click.ClickException(
+            "Password file must be a private regular file (chmod 600)"
+        )
+    return require_password(path.read_text().rstrip("\r\n"))
 
 
 async def ensure_admin_user(
@@ -36,7 +48,7 @@ async def ensure_admin_user(
         await create_user(
             session,
             email=admin_email,
-            password=admin_password(password),
+            password=require_password(password),
             is_active=True,
             is_verified=True,
             is_superuser=True,
@@ -53,7 +65,7 @@ async def reset_admin_password(
     from app.auth.users import update_user_password
 
     # Read the password before taking a database lock at an interactive prompt.
-    password = admin_password(new_password)
+    password = require_password(new_password)
     query = select(User.id).where(User.is_superuser.is_(True))
     if email is not None:
         query = query.where(func.lower(User.email) == email.strip().lower())
@@ -103,24 +115,28 @@ async def bootstrap(
     "--email", default=None, help="Administrator email for creation or password reset."
 )
 @click.option(
-    "--password",
-    default=None,
-    help="Admin password. Prefer the terminal prompt or --password-stdin.",
+    "--password-file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Read the administrator password from a private file.",
 )
 @click.option(
     "--password-stdin", is_flag=True, help="Read one password line from standard input."
 )
 @click.option("--reset-password", "-r", is_flag=True, help="Reset admin user password.")
 def main(
-    email: str | None, password: str | None, password_stdin: bool, reset_password: bool
+    email: str | None,
+    password_file: Path | None,
+    password_stdin: bool,
+    reset_password: bool,
 ):
     """Bootstrap the application with optional admin credentials."""
+    if password_file and password_stdin:
+        raise click.UsageError("Choose one password input method.")
+    password = read_private_password(password_file) if password_file else None
     if password_stdin:
-        if password is not None:
-            raise click.UsageError("Choose one password input method.")
-        password = click.get_text_stream("stdin").readline().rstrip("\r\n")
-        if not password:
-            raise click.UsageError("Expected a password on standard input.")
+        password = require_password(
+            click.get_text_stream("stdin").readline().rstrip("\r\n")
+        )
     print(Fore.GREEN + "Bootstrapping the application..." + Style.RESET_ALL)
     asyncio.run(bootstrap(email, password, reset_password))
     print(Fore.GREEN + "Bootstrapping completed." + Style.RESET_ALL)

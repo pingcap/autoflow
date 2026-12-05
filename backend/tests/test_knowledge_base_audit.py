@@ -131,6 +131,14 @@ def test_knowledge_base_operations_and_audit_commit_together(db, monkeypatch):
         )
         .order_by(StaffActionLog.id)
     ).all()
+    assert [row.actor_id for row in history] == [
+        str(creator.id),
+        str(editor.id),
+        str(creator.id),
+    ]
+    assert all(
+        row.actor_type == "user" and row.knowledge_base_id == kb_id for row in history
+    )
     assert [(row.action, row.before, row.after) for row in history] == [
         (
             "create_knowledge_base",

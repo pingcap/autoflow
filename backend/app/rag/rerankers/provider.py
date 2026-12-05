@@ -82,7 +82,7 @@ reranker_provider_options: List[RerankerProviderOption] = [
         },
         config_description="api_url is the url of the tidb ai local reranker server.",
         credentials_display_name="Local Reranker API Key",
-        credentials_description="The bundled service uses the deployment's SIDECAR_AUTH_TOKEN. Keep this field at its default.",
+        credentials_description="The bundled service uses the deployment's SIDECAR_AUTH_TOKEN. For another approved service, enter its dedicated token.",
         credentials_type="str",
         default_credentials="dummy",
     ),

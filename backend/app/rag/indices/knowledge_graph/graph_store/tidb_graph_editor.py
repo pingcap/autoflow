@@ -41,23 +41,6 @@ class TiDBGraphEditor:
                 model=OpenAIEmbeddingModelType.TEXT_EMBED_3_SMALL
             )
 
-    def _record_update(self, session, target_type, record, before, actor_id):
-        after = record.screenshot()
-        changed_fields = sorted(key for key in after if before.get(key) != after[key])
-        create_staff_action_log(
-            session,
-            "update",
-            target_type,
-            record.id,
-            {},
-            {
-                "knowledge_base_id": self.knowledge_base_id,
-                "changed_fields": changed_fields,
-                "actor_id": str(actor_id) if actor_id is not None else None,
-            },
-            commit=False,
-        )
-
     def get_entity(self, session: Session, entity_id: int) -> Optional[SQLModel]:
         return session.get(self._entity_db_model, entity_id)
 
@@ -98,7 +81,18 @@ class TiDBGraphEditor:
                 self._embed_model,
             )
             session.add(relationship)
-        self._record_update(session, "entity", entity, old_entity_dict, actor_id)
+        new_entity_dict = entity.screenshot()
+        create_staff_action_log(
+            session,
+            "update",
+            "entity",
+            entity.id,
+            old_entity_dict,
+            new_entity_dict,
+            commit=False,
+            knowledge_base_id=self.knowledge_base_id,
+            actor_id=actor_id,
+        )
         session.commit()
         session.refresh(entity)
         return entity
@@ -159,8 +153,17 @@ class TiDBGraphEditor:
             relationship.description,
             self._embed_model,
         )
-        self._record_update(
-            session, "relationship", relationship, old_relationship_dict, actor_id
+        new_relationship_dict = relationship.screenshot()
+        create_staff_action_log(
+            session,
+            "update",
+            "relationship",
+            relationship.id,
+            old_relationship_dict,
+            new_relationship_dict,
+            commit=False,
+            knowledge_base_id=self.knowledge_base_id,
+            actor_id=actor_id,
         )
         session.commit()
         session.refresh(relationship)
@@ -225,11 +228,10 @@ class TiDBGraphEditor:
             "entity",
             synopsis_entity.id,
             {},
-            {
-                "knowledge_base_id": self.knowledge_base_id,
-                "actor_id": str(actor_id) if actor_id is not None else None,
-            },
+            synopsis_entity.screenshot(),
             commit=False,
+            knowledge_base_id=self.knowledge_base_id,
+            actor_id=actor_id,
         )
         session.commit()
         return synopsis_entity

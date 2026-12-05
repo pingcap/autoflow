@@ -13,6 +13,7 @@ from sqlmodel import (
 )
 
 from .base import IntEnumType, UUIDBaseModel, UpdatableBaseModel
+from app.rag.chat.public_options import chat_sources_visible, public_engine_options
 
 
 class ChatVisibility(int, enum.Enum):
@@ -21,8 +22,8 @@ class ChatVisibility(int, enum.Enum):
 
 
 class Chat(UUIDBaseModel, UpdatableBaseModel, table=True):
-    api_key_id: Optional[int] = Field(default=None, exclude=True)
     title: str = Field(max_length=256)
+    api_key_id: Optional[int] = Field(default=None, exclude=True)
     engine_id: int = Field(foreign_key="chat_engines.id", nullable=True)
     engine: "ChatEngine" = SQLRelationship(  # noqa:F821
         sa_relationship_kwargs={
@@ -50,12 +51,15 @@ class Chat(UUIDBaseModel, UpdatableBaseModel, table=True):
         )
     )
 
-    @field_serializer("browser_id")
-    def serialize_browser_id(self, value) -> None:
-        # Keep the existing nullable response field for older clients.
-        return None
-
     __tablename__ = "chats"
+
+    @field_serializer("engine_options", when_used="json")
+    def public_options(self, value):
+        return public_engine_options(value, hide_sources=not chat_sources_visible(self))
+
+    @field_serializer("browser_id", "api_key_id")
+    def private_browser_id(self, value) -> None:
+        return None
 
 
 class ChatUpdate(BaseModel):

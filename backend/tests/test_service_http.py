@@ -222,3 +222,29 @@ def test_invalid_scores_return_safe_provider_error(monkeypatch, model, payload):
     with pytest.raises(RuntimeError, match="reranking") as exc:
         model.postprocess_nodes(nodes, query_bundle=QueryBundle("question"))
     assert stream.closed and "private fixture detail" not in str(exc.value)
+
+
+def test_active_generation_counts_attempts_and_limits_service_deadline(monkeypatch):
+    from unittest.mock import Mock
+    from app.security.generation import current_generation
+    from app.security.generation_limits import GenerationExpired
+
+    stream, requests = mock_reply(monkeypatch, 200, {}, [0.15, b"{}"])
+    generation = Mock()
+    generation.before_outbound.return_value = 0.04
+    scope = current_generation.set(generation)
+    try:
+        with pytest.raises(TimeoutError):
+            service_http.post_service_json(
+                ORIGIN, {}, allowed_origins=[ORIGIN], seconds=10
+            )
+        assert stream.closed and len(requests) == 1
+        generation.before_outbound.assert_called_once_with()
+        generation.before_outbound.side_effect = GenerationExpired("Generation ended")
+        with pytest.raises(GenerationExpired):
+            service_http.post_service_json(
+                ORIGIN, {}, allowed_origins=[ORIGIN], seconds=10
+            )
+        assert len(requests) == 1
+    finally:
+        current_generation.reset(scope)

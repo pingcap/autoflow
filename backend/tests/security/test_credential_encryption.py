@@ -3,7 +3,7 @@ import json
 import os
 
 import pytest
-from cryptography.hazmat.primitives.ciphers.modes import CFB
+from cryptography.hazmat.decrepit.ciphers.modes import CFB
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
 from sqlalchemy import create_engine, text
@@ -124,6 +124,25 @@ def test_authenticated_key_rotation_requires_the_previous_key():
         changed = connection.execute(text("SELECT credentials FROM llms")).scalar_one()
         assert AESCipher(new, context="llms.credentials").decrypt(changed) == value
     engine.dispose()
+
+
+def test_configuration_representations_hide_signing_provider_and_database_secrets():
+    signing = "fixture-signing-secret-" + os.urandom(32).hex()
+    encryption = base64.b64encode(os.urandom(32)).decode()
+    database_password = "fixture-database-password"
+    provider = "fixture-provider-secret"
+    config = Settings(
+        _env_file=None,
+        SECRET_KEY=signing,
+        DATA_ENCRYPTION_KEY=encryption,
+        TIDB_DATABASE="test",
+        TIDB_PASSWORD=database_password,
+        EVALUATION_OPENAI_API_KEY=provider,
+    )
+    serialized = repr(config) + config.model_dump_json()
+    for secret in [signing, encryption, database_password, provider]:
+        assert secret not in serialized
+    assert database_password in str(config.SQLALCHEMY_DATABASE_URI)
 
 
 def test_data_key_must_be_independent_of_current_and_retired_signing_keys():

@@ -150,6 +150,10 @@ def test_empty_cached_list_requires_no_generation(db, message):
 def test_disabled_engine_skips_generation_and_preserves_saved_questions(
     db, message, monkeypatch, options
 ):
+    limiter = Mock()
+    monkeypatch.setattr(
+        "app.security.generation.get_generation_limiter", lambda: limiter
+    )
     message.chat.engine.engine_options = options
     message.chat.engine.llm = None
     message.chat.engine.fast_llm = None
@@ -166,6 +170,7 @@ def test_disabled_engine_skips_generation_and_preserves_saved_questions(
     assert routes.refresh_recommended_questions(*args) == []
     assert routes.get_recommended_questions(*args) == ["Previously saved?"]
     resolve_model.assert_not_called()
+    limiter.acquire.assert_not_called()
 
 
 def test_feedback_requires_current_chat_access_and_ownership(message, monkeypatch):

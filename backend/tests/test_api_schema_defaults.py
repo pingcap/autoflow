@@ -24,6 +24,7 @@ def test_environment_and_schema_defaults(monkeypatch):
 @pytest.mark.parametrize("module_name", ["app.api_server", "main"])
 @pytest.mark.parametrize("enabled", [False, True])
 def test_server_documentation_routes(module_name, enabled):
+    server = importlib.import_module("app.api_server")
     module = importlib.import_module(module_name)
     # Configure the newly constructed app the same way as a process restart.
     try:
@@ -31,7 +32,8 @@ def test_server_documentation_routes(module_name, enabled):
             patch.object(settings, "ENABLE_API_DOCS", enabled),
             patch.object(settings, "ENVIRONMENT", Environment.PRODUCTION),
         ):
-            app = importlib.reload(module).app
+            importlib.reload(server)
+            app = server.app if module is server else importlib.reload(module).app
             client = TestClient(app)
             for path in (
                 "/docs",
@@ -53,7 +55,9 @@ def test_server_documentation_routes(module_name, enabled):
                 assert response.headers["X-Content-Type-Options"] == "nosniff"
             assert settings.API_V1_STR + "/admin/llms" in app.openapi()["paths"]
     finally:
-        importlib.reload(module)
+        importlib.reload(server)
+        if module is not server:
+            importlib.reload(module)
 
 
 def test_deployed_api_headers_on_errors_and_streams(monkeypatch):

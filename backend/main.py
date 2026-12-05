@@ -1,65 +1,11 @@
 import warnings
-import logging
-from contextlib import asynccontextmanager
 
 import click
 import uvicorn
-from fastapi import FastAPI
-from fastapi.routing import APIRoute
-from dotenv import load_dotenv
 
-from app.security.cors import add_credentialed_cors
-from app.security.api_headers import ApiApplication
-from app.security.telemetry import configure_sentry
-from app.security.generation_body import GenerationBodyLimitMiddleware
-from app.api.main import api_router
-from app.core.config import settings, Environment
-from app.logger import configure_logging, protect_server_logs
-from app.site_settings import SiteSetting
-from app.auth.browser_session import identify_browser
-
-_LOG_LEVEL = (
-    logging.DEBUG if settings.ENVIRONMENT == Environment.LOCAL else logging.INFO
-)
-configure_logging(_LOG_LEVEL)
-
-
-logger = logging.getLogger(__name__)
-
-
-load_dotenv()
-
-
-def custom_generate_unique_id(route: APIRoute) -> str:
-    return f"{route.tags[0]}-{route.name}"
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    protect_server_logs()
-    SiteSetting.update_db_cache()
-    yield
-
-
-app = ApiApplication(
-    title=settings.PROJECT_NAME,
-    openapi_url=settings.openapi_url,
-    generate_unique_id_function=custom_generate_unique_id,
-    lifespan=lifespan,
-)
-
-
-app.add_middleware(GenerationBodyLimitMiddleware, prefix=settings.API_V1_STR)
-
-
-add_credentialed_cors(app, settings)
-
-
-app.middleware("http")(identify_browser)
-
-
-app.include_router(api_router, prefix=settings.API_V1_STR)
-configure_sentry(app.routes)
+# Every server entry point must use the same authentication, cookie and CORS
+# middleware. Keep the CLI commands here, not a second FastAPI application.
+from app.api_server import app  # noqa: F401
 
 
 @click.group(context_settings={"max_content_width": 150})
@@ -83,6 +29,7 @@ def runserver(host, port, workers):
         log_config=None,
         log_level="debug",
         workers=workers,
+        proxy_headers=False,
     )
 
 

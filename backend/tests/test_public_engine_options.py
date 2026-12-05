@@ -15,22 +15,28 @@ from app.rag.chat.stream_protocol import ChatStreamDataPayload
 
 
 @pytest.fixture
-def configured_options():
+def configured_options(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(
+        settings,
+        "EXTERNAL_ENGINE_ALLOWED_ORIGINS",
+        ["https://stream.example.test"],
+    )
+    monkeypatch.setattr(
+        settings, "VERIFICATION_ALLOWED_ORIGINS", ["https://verifier.example.test"]
+    )
     return {
         "hide_sources": True,
         "further_questions": True,
-        "knowledge_base": {
-            "linked_knowledge_base": {"id": 2, "operator_note": "sample note"},
-            "linked_knowledge_bases": [{"id": 3, "operator_note": "sample note"}],
-        },
+        "knowledge_base": {"linked_knowledge_bases": [{"id": 3}]},
         "knowledge_graph": {
             "enabled": True,
-            "metadata_filter": {"enabled": True, "filters": {"group": "sample group"}},
+            "metadata_filter": {"filters": {"group": "sample group"}},
         },
         "vector_search": {
             "top_k": 4,
-            "reranker": {"top_n": 3, "operator_note": "sample note"},
-            "metadata_filter": {"enabled": True, "filters": {"group": "sample group"}},
+            "metadata_filter": {"filters": {"group": "sample group"}},
         },
         "llm": {"text_qa_prompt": "operator-template"},
         "external_engine_config": {
@@ -45,14 +51,9 @@ def assert_reader_options(options):
     assert options["is_external_engine"] is True
     assert options["hide_sources"] is True
     assert options["further_questions"] is True
-    assert options["knowledge_graph"]["enabled"] is True
-    assert options["knowledge_base"]["linked_knowledge_base"] == {"id": 2}
-    assert options["knowledge_base"]["linked_knowledge_bases"] == [{"id": 3}]
-    assert options["vector_search"]["top_k"] == 4
-    assert options["vector_search"]["reranker"]["top_n"] == 3
-    assert "metadata_filter" not in options["knowledge_graph"]
-    assert "metadata_filter" not in options["vector_search"]
-    assert "operator_note" not in options["vector_search"]["reranker"]
+    assert options["knowledge_graph"] == {"enabled": False}
+    assert "knowledge_base" not in options
+    assert "vector_search" not in options
     assert options["llm"] == {}
     assert (
         not {
@@ -136,9 +137,10 @@ def test_unreadable_saved_options_have_private_defaults():
     }
 
 
-def test_malformed_nested_snapshot_uses_private_defaults():
-    options = {"knowledge_graph": {"depth": {"unexpected": "sample note"}}}
-    assert public_engine_options(options) == {
-        "hide_sources": True,
-        "is_external_engine": False,
-    }
+def test_visible_sources_only_expose_graph_enablement(configured_options):
+    raw = dict(configured_options, hide_sources=False)
+    public = public_engine_options(raw)
+    assert public["knowledge_graph"] == {"enabled": True}
+    assert "knowledge_base" not in public
+    assert "vector_search" not in public
+    assert public_engine_options(public) == public

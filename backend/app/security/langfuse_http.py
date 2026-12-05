@@ -4,7 +4,7 @@ import time
 import httpx
 
 from app.security.langfuse_settings import (
-    CLOUD_ORIGINS,
+    PUBLIC_ORIGINS,
     LangfuseConfigurationError,
     validate_host,
 )
@@ -22,7 +22,7 @@ class LangfuseTransport(httpx.HTTPTransport):
             limits=httpx.Limits(max_connections=5, max_keepalive_connections=2),
         )
         self.origin = origin(checked_url(validate_host(host)))
-        self.network = TraceNetworkBackend(public_only=self.origin in CLOUD_ORIGINS)
+        self.network = TraceNetworkBackend(public_only=self.origin in PUBLIC_ORIGINS)
         # HTTPX does not expose httpcore's network_backend argument. This pinned
         # transport is covered by real HTTP/TLS and SDK lifecycle regressions.
         self._pool._network_backend = self.network

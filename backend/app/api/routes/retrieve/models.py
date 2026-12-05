@@ -37,7 +37,7 @@ class GraphSearchRetrieverConfig(KnowledgeGraphRetrieverConfig):
 
 
 class FusionRequestConfig(FusionRetrievalBaseConfig):
-    knowledge_base_ids: list[int] = Field(max_length=10)
+    knowledge_base_ids: list[int] = Field(min_length=1, max_length=10)
 
 
 # Chunks retrieval

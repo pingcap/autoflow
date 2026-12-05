@@ -1,22 +1,24 @@
+import string
+import secrets
 import hashlib
 import re
-import secrets
-import string
-from datetime import UTC, datetime, timedelta
-from typing import Optional, Tuple
-from uuid import UUID
-
-from fastapi import HTTPException, Request
-from fastapi_pagination import Page, Params
-from fastapi_pagination.ext.sqlmodel import paginate
+from datetime import datetime, timedelta, UTC
 from pydantic import ValidationError
-from sqlmodel import Session, select, update
-from sqlmodel.ext.asyncio.session import AsyncSession
-
+from fastapi import HTTPException
 from app.auth.key_history import key_event
 from app.auth.key_policy import ApiKeyGrant
 from app.core.config import settings
-from app.models import ApiKey, Chat, ChatEngine, KnowledgeBase, User
+from typing import Optional, Tuple
+
+from fastapi import Request
+from sqlmodel import Session, select, update
+from sqlmodel.ext.asyncio.session import AsyncSession
+from fastapi_pagination import Params, Page
+from fastapi_pagination.ext.sqlmodel import apaginate
+
+from app.models import ApiKey, User, KnowledgeBase, Chat, ChatEngine
+from uuid import UUID
+from app.security.audit import bind_actor, security_event
 
 
 def generate_api_key(length=50):
@@ -157,6 +159,8 @@ class ApiKeyManager:
         self, session: AsyncSession, api_key: str
     ) -> Optional[User]:
         authenticated = await self._authenticate(session, api_key)
+        if not authenticated:
+            security_event("api_key_rejected")
         return authenticated[1] if authenticated else None
 
     async def get_active_user_from_request(
@@ -165,12 +169,16 @@ class ApiKeyManager:
         raw_key = get_api_key_from_request(request)
         if raw_key is None:
             if request.headers.get(API_KEY_HEADER) is not None:
+                security_event("api_key_rejected")
                 raise HTTPException(status_code=401, detail="Invalid API key")
             return None
         authenticated = await self._authenticate(session, raw_key)
         if not authenticated:
+            security_event("api_key_rejected")
             raise HTTPException(status_code=401, detail="Invalid API key")
         key, user = authenticated
+        request.state.api_key_id = key.id
+        bind_actor(user, request)
         required_scope = {
             f"{settings.API_V1_STR}/chats": "chat:write",
             f"{settings.API_V1_STR}/retrieve/chunks": "retrieve:chunks",
@@ -199,7 +207,7 @@ class ApiKeyManager:
                 ids = payload["retrieval_config"]["knowledge_base_ids"]
                 if (
                     not isinstance(ids, list)
-                    or not 1 <= len(ids) <= 10
+                    or not 1 <= len(ids) <= 100
                     or any(type(item) is not int or item <= 0 for item in ids)
                 ):
                     raise ValueError()
@@ -225,6 +233,8 @@ class ApiKeyManager:
         request.state.auth_method = "api_key"
         request.state.api_key_id = key.id
         request.state.user_id = str(user.id)
+        bind_actor(user, request)
+        security_event("api_key_accepted")
         return user
 
     async def _authorize_chat(self, session, request, payload, key, user):
@@ -273,7 +283,7 @@ class ApiKeyManager:
     async def list_api_keys(
         self, session: AsyncSession, user: User, params: Params
     ) -> Page[ApiKey]:
-        api_keys = await paginate(
+        api_keys = await apaginate(
             session,
             select(ApiKey)
             .where(

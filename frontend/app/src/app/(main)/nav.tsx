@@ -60,7 +60,20 @@ function NavContent () {
     },
   ];
 
-  const dashboard = { href: '/stats/trending', title: 'Dashboard', icon: ActivitySquareIcon };
+  const dashboard: NavItem = { href: '/stats/trending', title: 'Dashboard', icon: ActivitySquareIcon };
+  const models: NavItem = {
+    parent: true,
+    key: 'models',
+    title: 'Models',
+    icon: ComponentIcon,
+    details: (!required.default_llm || !required.default_embedding_model) && <NavWarningDetails />,
+    children: [
+      { href: '/llms', title: 'LLMs', icon: BrainCircuitIcon, details: !required.default_llm ? <NavWarningDetails>You need to configure at least one Default LLM.</NavWarningDetails> : undefined },
+      { href: '/embedding-models', title: 'Embedding Models', icon: BinaryIcon, details: !required.default_embedding_model && <NavWarningDetails>You need to configure at least one Default Embedding Model.</NavWarningDetails> },
+      { href: '/reranker-models', title: 'Reranker Models', icon: ShuffleIcon },
+    ],
+  };
+
   if (user?.is_superuser) {
     groups.push({
       title: 'Admin',
@@ -86,18 +99,7 @@ function NavContent () {
               ? <NavWarningDetails>You need to configure default Chat Engine.</NavWarningDetails>
               : <ChatEnginesNavDetails />,
         },
-        {
-          parent: true,
-          key: 'models',
-          title: 'Models',
-          icon: ComponentIcon,
-          details: (!required.default_llm || !required.default_embedding_model) && <NavWarningDetails />,
-          children: [
-            { href: '/llms', title: 'LLMs', icon: BrainCircuitIcon, details: !required.default_llm ? <NavWarningDetails>You need to configure at least one Default LLM.</NavWarningDetails> : undefined },
-            { href: '/embedding-models', title: 'Embedding Models', icon: BinaryIcon, details: !required.default_embedding_model && <NavWarningDetails>You need to configure at least one Default Embedding Model.</NavWarningDetails> },
-            { href: '/reranker-models', title: 'Reranker Models', icon: ShuffleIcon },
-          ],
-        },
+        models,
         { href: '/feedbacks', title: 'Feedbacks', icon: MessageCircleQuestionIcon },
         {
           parent: true,
@@ -116,10 +118,9 @@ function NavContent () {
   } else {
     const items: NavItem[] = [];
     if (hasAdminRole(user, 'usage_analyst')) items.push(dashboard);
-    if (hasAdminRole(user, 'knowledge_base_operator')) {
-      items.push({ href: '/knowledge-base-imports', title: 'Knowledge Base Imports', icon: LibraryIcon });
-    }
-    if (items.length) groups.push({ title: 'Admin', items, sectionProps: { className: 'mt-auto mb-0' } });
+    if (hasAdminRole(user, 'model_operator')) items.push(models);
+    if (hasAdminRole(user, 'knowledge_base_operator')) items.push({ href: '/knowledge-base-imports', title: 'Knowledge Base Imports', icon: LibraryIcon });
+    if (items.length) groups.push({ title: 'Admin', items });
   }
 
   if (user?.is_superuser) {

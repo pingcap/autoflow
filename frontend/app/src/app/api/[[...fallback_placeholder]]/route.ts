@@ -24,6 +24,15 @@ function handler (request: NextRequest) {
   requestHeaders.delete('X-Invoke-Query');
   requestHeaders.delete('X-Middleware-Invoke');
 
+  // Verify browser provenance at this origin before forwarding cookie writes.
+  // Cross-origin requests retain their Origin for the backend's exact allowlist.
+  if (request.headers.get('Origin') === request.nextUrl.origin) {
+    requestHeaders.delete('Origin');
+    requestHeaders.delete('Referer');
+    requestHeaders.set('X-CSRF-Guard', '1');
+  }
+
+
   return fetch(newUrl, {
     cache: 'no-cache',
     method: request.method,
@@ -35,7 +44,7 @@ function handler (request: NextRequest) {
     return response;
   }, () => {
     console.error('[proxy]', request.method, 'Upstream request failed');
-    throw new Error('Upstream request failed');
+    return new Response(JSON.stringify({ detail: 'Upstream service unavailable' }), { status: 502, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   });
 }
 

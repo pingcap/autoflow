@@ -74,10 +74,10 @@ def test_synopsis_commits_entity_edge_and_scoped_audit(graph):
             "entity",
             created_id,
         )
-        assert log.before == {} and log.after == {
-            "knowledge_base_id": 17,
-            "actor_id": str(actor_id),
-        }
+        assert log.knowledge_base_id == 17
+        assert "name" in log.changed_fields
+        assert log.before == {} and log.after == {}
+        assert (log.actor_type, log.actor_id) == ("user", str(actor_id))
 
 
 def test_audit_failure_rolls_back_entity_and_edge(graph):
@@ -190,11 +190,10 @@ def test_update_and_audit_share_one_transaction(graph, target_type, audit_availa
             assert len(logs) == 1
             assert (logs[0].target_type, logs[0].target_id) == (target_type, record_id)
             assert logs[0].before == {}
-            assert logs[0].after == {
-                "knowledge_base_id": 17,
-                "changed_fields": ["description"],
-                "actor_id": str(actor_id),
-            }
+            assert logs[0].after == {}
+            assert logs[0].knowledge_base_id == 17
+            assert logs[0].changed_fields == ["description"]
+            assert (logs[0].actor_type, logs[0].actor_id) == ("user", str(actor_id))
         else:
             assert logs == []
 
@@ -241,7 +240,7 @@ def test_graph_http_edits_record_the_authenticated_operator(graph, monkeypatch):
 
     with Session(database) as db:
         events = db.exec(select(StaffActionLog).order_by(StaffActionLog.id)).all()
-        assert [(e.action, e.target_type, e.after["actor_id"]) for e in events] == [
+        assert [(e.action, e.target_type, e.actor_id) for e in events] == [
             ("create_synopsis_entity", "entity", str(creator.id)),
             ("update", "entity", str(reviser.id)),
             ("update", "relationship", str(reviser.id)),

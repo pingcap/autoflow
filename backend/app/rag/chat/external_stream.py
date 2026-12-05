@@ -11,6 +11,9 @@ from uuid import UUID
 import httpx
 from anyio.from_thread import BlockingPortalProvider
 
+from app.security.external_engine import validate_external_endpoint
+from app.security.generation import current_generation
+
 
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_LINE_BYTES = 64 * 1024
@@ -67,7 +70,7 @@ def parse_part(line: bytes) -> ExternalPart | None:
     return None
 
 
-async def _read(url: str, body: bytes) -> AsyncIterator[ExternalPart]:
+async def _read(url: str, body: bytes, generation) -> AsyncIterator[ExternalPart]:
     timeout = httpx.Timeout(15, connect=10)
     # The transport skips client-level URL logging and any ambient proxy or credentials.
     request = httpx.Request(
@@ -92,6 +95,8 @@ async def _read(url: str, body: bytes) -> AsyncIterator[ExternalPart]:
             total = frames = 0
             pending = bytearray()
             async for chunk in response.aiter_raw():
+                if generation is not None:
+                    generation.check()
                 total += len(chunk)
                 if total > MAX_RESPONSE_BYTES:
                     raise ValueError("External response is too large")
@@ -119,14 +124,22 @@ async def _read(url: str, body: bytes) -> AsyncIterator[ExternalPart]:
 
 
 def external_answer_parts(url: str, params: dict) -> Iterator[ExternalPart]:
+    validate_external_endpoint(url)
     body = json.dumps(params, ensure_ascii=False, allow_nan=False).encode()
     if len(body) > MAX_REQUEST_BYTES:
         raise ValueError("External request is too large")
 
-    deadline = time.monotonic() + MAX_SECONDS
-    stream = _read(url, body)
+    generation = current_generation.get()
+    lease_seconds = generation.before_outbound() if generation is not None else None
+    seconds = (
+        min(MAX_SECONDS, lease_seconds) if lease_seconds is not None else MAX_SECONDS
+    )
+    deadline = time.monotonic() + seconds
+    stream = _read(url, body, generation)
 
     async def next_part():
+        if generation is not None:
+            generation.check()
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("External chat deadline exceeded")

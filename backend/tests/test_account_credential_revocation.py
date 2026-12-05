@@ -11,7 +11,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from fastapi_users_db_sqlmodel.access_token import SQLModelAccessTokenDatabaseAsync
 
 from app.auth.api_keys import api_key_manager
-from app.auth.db import UserDatabase
+from app.auth.db import RevokingUserDatabase
 from app.auth.key_policy import ApiKeyGrant
 from app.auth.users import UserManager, get_database_strategy, update_user_password
 from app.models import ApiKey, StaffActionLog, User, UserSession
@@ -33,7 +33,7 @@ async def check_reset(*, fail_revoke=False, database_url="sqlite+aiosqlite://"):
                 )
             )
         async with AsyncSession(engine, expire_on_commit=False) as session:
-            manager = UserManager(UserDatabase(session, User))
+            manager = UserManager(RevokingUserDatabase(session, User))
             grant = ApiKeyGrant(scopes=["retrieve:chunks"], knowledge_base_ids=[1])
             strategy = get_database_strategy(
                 SQLModelAccessTokenDatabaseAsync(session, UserSession)

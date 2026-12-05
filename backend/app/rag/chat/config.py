@@ -1,18 +1,23 @@
+from app.security.prompt_template import validate_prompt
+from app.security.external_engine import (
+    validate_external_endpoint,
+    validate_verification_endpoint,
+)
+from pydantic import Field, field_validator
+from app.security.verification_credentials import (
+    open_options,
+    stored_options,
+    VerificationCredentialError,
+    SEALED_TOKEN,
+    TOKEN,
+    URL,
+)
+
 from fastapi import HTTPException
 import dspy
 
 from typing import Optional, List
-from pydantic import BaseModel, Field
-from app.core.config import settings
-from app.security.service_http import registered_service_url
-from app.security.verification_credentials import (
-    TOKEN,
-    SEALED_TOKEN,
-    URL,
-    VerificationCredentialError,
-    open_options,
-    stored_options,
-)
+from pydantic import BaseModel
 from app.models.chat_engine import KnowledgeBaseOption
 from sqlmodel import Session
 
@@ -46,6 +51,11 @@ from app.rag.default_prompt import (
 
 
 class LLMOption(BaseModel):
+    @field_validator("*", mode="after")
+    @classmethod
+    def validate_templates(cls, value):
+        return validate_prompt(value)
+
     intent_graph_knowledge: str = DEFAULT_INTENT_GRAPH_KNOWLEDGE
     normal_graph_knowledge: str = DEFAULT_NORMAL_GRAPH_KNOWLEDGE
     condense_question_prompt: str = DEFAULT_CONDENSE_QUESTION_PROMPT
@@ -68,6 +78,10 @@ class ExternalChatEngine(BaseModel):
     # TODO: add enable flag for this config.
     stream_chat_api_url: str = None
 
+    _validate_endpoint = field_validator("stream_chat_api_url")(
+        validate_external_endpoint
+    )
+
 
 class ChatEngineConfig(BaseModel):
     external_engine_config: Optional[ExternalChatEngine] = None
@@ -85,6 +99,10 @@ class ChatEngineConfig(BaseModel):
     post_verification_url: Optional[str] = None
     post_verification_token: Optional[str] = Field(default=None, repr=False)
     hide_sources: bool = False
+
+    _validate_verification = field_validator("post_verification_url")(
+        validate_verification_endpoint
+    )
 
     _db_chat_engine: Optional[DBChatEngine] = None
     _db_llm: Optional[DBLLM] = None
@@ -137,10 +155,7 @@ class ChatEngineConfig(BaseModel):
         except VerificationCredentialError as error:
             raise HTTPException(409, str(error)) from None
         try:
-            if options.get(URL):
-                registered_service_url(
-                    options[URL], settings.VERIFICATION_ALLOWED_ORIGINS
-                )
+            validate_verification_endpoint(options.get(URL))
         except ValueError:
             # Removing a verifier from deployment policy disables this optional step.
             options = {

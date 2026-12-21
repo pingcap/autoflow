@@ -11,7 +11,7 @@ from app.models import (
     KgIndexStatus,
 )
 from app.models.chunk import get_kb_chunk_model
-from app.models.index_result import index_failure
+from app.models.index_result import IndexFailure, index_failure
 from app.models.knowledge_base import IndexMethod
 from app.rag.build_index import IndexService
 from app.rag.knowledge_base.config import get_kb_llm, get_kb_embed_model
@@ -44,6 +44,12 @@ def build_index_for_document(self, knowledge_base_id: int, document_id: int):
             DocIndexTaskStatus.NOT_STARTED,
         ):
             logger.info(f"Document #{document_id} is not in pending state")
+            return
+
+        if not db_document.content.strip():
+            db_document.index_status = DocIndexTaskStatus.FAILED
+            db_document.index_result = IndexFailure.EMPTY_DOCUMENT.value
+            session.commit()
             return
 
         # Init knowledge base index service。

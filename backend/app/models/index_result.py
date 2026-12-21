@@ -11,6 +11,9 @@ class IndexFailure(StrEnum):
     TIMEOUT = "Indexing timed out. Retry the indexing task."
     CONNECTION = "Indexing could not reach a dependency. Check connectivity and retry."
     STORAGE = "Indexing could not save its results. Check database health and retry."
+    EMPTY_DOCUMENT = (
+        "No text could be extracted. For scanned PDFs, run OCR before uploading again."
+    )
     INPUT = "Indexing could not use the input or configuration. Check both and retry."
     UNKNOWN = "Indexing failed. Check the indexing configuration and retry."
 

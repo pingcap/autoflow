@@ -335,3 +335,32 @@ def test_model_initialization_hides_provider_values(
                 == IndexFailure.TIMEOUT
             )
     assert "private-" not in caplog.text
+
+
+@pytest.mark.parametrize("content", ["", "  \n\n\t"])
+def test_empty_document_reports_ocr_hint_before_model_setup(
+    index, monkeypatch, content
+):
+    with Session(index.db) as session:
+        session.exec(
+            update(Document)
+            .where(Document.id == 12)
+            .values(content=content, index_status=DocIndexTaskStatus.PENDING)
+        )
+        session.commit()
+
+    get_llm = Mock()
+    monkeypatch.setattr(build_index, "get_kb_llm", get_llm)
+    build_index.build_index_for_document.run(index.kb.id, 12)
+
+    get_llm.assert_not_called()
+    index.queued.assert_not_called()
+    with Session(index.db) as session:
+        status, result = session.exec(
+            select(Document.index_status, Document.index_result).where(
+                Document.id == 12
+            )
+        ).one()
+        assert status == DocIndexTaskStatus.FAILED
+        assert result == IndexFailure.EMPTY_DOCUMENT
+        assert "OCR" in result

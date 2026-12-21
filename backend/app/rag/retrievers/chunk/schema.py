@@ -1,7 +1,7 @@
 from abc import ABC
 from typing import Any, Dict, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.models import Document
 
@@ -19,6 +19,11 @@ class MetadataFilterConfig(BaseModel):
 
 class VectorSearchRetrieverConfig(BaseModel):
     top_k: int = 10
+    score_threshold: Optional[float] = Field(
+        default=None,
+        allow_inf_nan=False,
+        description="Minimum chunk score (inclusive) after optional reranking.",
+    )
     similarity_top_k: Optional[int] = None
     oversampling_factor: Optional[int] = 5
     reranker: Optional[RerankerConfig] = None

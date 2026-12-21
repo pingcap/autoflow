@@ -2,6 +2,7 @@ import logging
 
 from typing import List, Optional, Type
 
+from llama_index.core.postprocessor import SimilarityPostprocessor
 from llama_index.core.callbacks import CallbackManager
 from llama_index.core.indices.utils import log_vector_store_query_result
 from llama_index.core.vector_stores import VectorStoreQuery, VectorStoreQueryResult
@@ -76,6 +77,11 @@ class ChunkSimpleRetriever(BaseRetriever, ChunkRetriever):
                 db_session, reranker_config.model_id, reranker_config.top_n
             )
             node_postprocessors.append(reranker)
+
+        if config.score_threshold is not None:
+            node_postprocessors.append(
+                SimilarityPostprocessor(similarity_cutoff=config.score_threshold)
+            )
 
         self._node_postprocessors = node_postprocessors
 

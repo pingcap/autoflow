@@ -37,7 +37,10 @@ def client(monkeypatch):
 
 def test_registered_chunk_request_accepts_defaults_and_explicit_limits(client):
     http, chunks, _, _ = client
-    for vector in ({}, {"top_k": 100, "oversampling_factor": None}):
+    for vector in (
+        {},
+        {"top_k": 100, "oversampling_factor": None, "score_threshold": 0.5},
+    ):
         response = http.post(
             "/retrieve/chunks",
             json={
@@ -51,6 +54,7 @@ def test_registered_chunk_request_accepts_defaults_and_explicit_limits(client):
         assert response.status_code == 200
         config = chunks.call_args.kwargs["config"]
         assert config.oversampling_factor == 5
+        assert config.score_threshold == vector.get("score_threshold")
         assert config.top_k == vector.get("top_k", 10)
 
 

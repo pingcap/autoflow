@@ -1,5 +1,7 @@
 <!-- markdownlint-disable MD033 MD041 -->
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 <div align="center">
 <h1>AutoFlow</h1>
   <a href='https://www.pingcap.com/tidb-cloud-serverless/?utm_source=tidb.ai&utm_medium=community'>
